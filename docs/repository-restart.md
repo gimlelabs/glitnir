@@ -76,8 +76,9 @@ own branch/release approvals are separate from the core release.
 3. Give this repo a fresh root commit and bind new releases to
    `gimlelabs/glitnir`. Keep `arnovich/glitnir` and its old releases reachable
    because installed older VSIXs pin that origin. **Done:** public `main` starts at single-root commit `3aaf1a6`.
-4. Require the complete core and plugin checks, package and installed-host
-   checks, and exact candidate asset verification. Configure a Marketplace
+4. Require the complete core checks, package and installed-host checks, and exact
+   candidate asset verification. Private plugin checks and deployment qualification
+   gate its later release independently. Configure a Marketplace
    Trusted Publishing policy for publisher `gimle`, repository
    `gimlelabs/glitnir`, workflow `marketplace.yml`, and environment
    `marketplace`. Publish the reviewed GitHub release's exact VSIX through
