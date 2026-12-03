@@ -439,6 +439,41 @@ def prepared_lean_project(tmp_path, project_toolchain):
     return build_example_project(tmp_path / "project", project_toolchain)
 
 
+@pytest.fixture
+def freshness_project(tmp_path: Path, project_toolchain: Path) -> Path:
+    """Build a checked claim over two imports and one embedded text input."""
+    import subprocess
+
+    from glitnir.lean.project_inspection import TOOLCHAIN
+
+    root = tmp_path / "freshness"
+    modules = root / "src/Example"
+    modules.mkdir(parents=True)
+    (root / "lean-toolchain").write_text(TOOLCHAIN + "\n")
+    (root / "lakefile.toml").write_text(
+        'name = "freshness"\n[[lean_lib]]\nname = "Example"\nsrcDir = "src"\n'
+    )
+    (modules / "payload.txt").write_text("before")
+    (modules / "Leaf.lean").write_text(
+        'def payload : String := include_str "payload.txt"\n'
+    )
+    (modules / "Helper.lean").write_text(
+        "import Example.Leaf\ndef wrapped : String := payload\n"
+    )
+    (root / "src/Example.lean").write_text(
+        'import Example.Helper\ntheorem result : wrapped = "before" := rfl\n'
+    )
+    subprocess.run(
+        [str(project_toolchain / "bin/lake"), "--keep-toolchain", "build", "Example"],
+        cwd=root,
+        check=True,
+        capture_output=True,
+        timeout=180,
+        env={**os.environ, "LEAN_SYSROOT": str(project_toolchain)},
+    )
+    return root
+
+
 @pytest.fixture(scope="session")
 def replay_records(tmp_path_factory):
     """Record each base closure's full replay once per session, on first use.
