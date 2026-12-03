@@ -106,8 +106,8 @@ Then:
    checksum and installs it with uv into its own environment.
 
 Marketplace installs update automatically. After an update, Glitnir offers once
-to set up the new version's backend and reinstall your extension packages, in
-one click.
+to set up the new version's backend. Earlier optional provider packages are
+listed for manual reinstall from their trusted distribution sources.
 
 Views, evidence and decisions can come from optional provider packages.
 The **Forseti plugin** is privately distributed for projects built on the

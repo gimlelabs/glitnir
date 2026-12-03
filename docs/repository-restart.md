@@ -13,11 +13,12 @@ pushed to the public repository. No old commits or tags are imported.
 The [old worktree port audit](old-worktree-port-audit.md) records the completed
 Task026 port and the disposition of the historical worktrees.
 
-The old repository's current public `main`, `1988d0e`, adds one documentation
+The old repository's current `main`, `1988d0e`, adds one documentation
 correction after the export point. That correction is carried into this fresh
 tree in `docs/lean-extension-plan.md`. The old extraction branch remains;
-the Task026 tip is preserved by an archive tag. The restart does not remove
-the other historical worktrees.
+the Task026 tip is preserved by an archive tag. The historical worktrees were
+subsequently audited and removed with every tip retained in verified backups.
+The old primary checkout is now retired, as described in the port audit.
 
 An authenticated check on 2026-12-03 confirmed the old `v0.2.1` release assets
 remain available. The old repository is currently private, so anonymous access
@@ -63,17 +64,21 @@ own branch/release approvals are separate from the core release.
    Taskvalet's fetched `origin/main` at `34dec72` includes PR #49 and commit
    `b5e1153`, which add explicitly selected split-runtime support to the worker,
    operator and pool profiles while preserving legacy recovery bindings.
-   Before a public core release, deploy that compatible server and install the
-   paired core/private wheels on worker/operator hosts. Verify profile/template
+   Before switching Taskvalet deployments to the split runtime, deploy that
+   compatible server and install the paired core/private wheels on worker/operator
+   hosts. Verify profile/template
    selection and qualify a live upgraded-checker handoff. Task026 successor tools
    and Task410 deployment scripts still need a deployment audit or explicit
    old-core pin. Recover old queued jobs and receipts with their matching runtime;
    the new combined core/plugin checker digest intentionally differs.
+   Taskvalet plugin release and deployment cutover are deferred by the owner;
+   standalone core validation does not certify those private integrations.
 3. Give this repo a fresh root commit and bind new releases to
    `gimlelabs/glitnir`. Keep `arnovich/glitnir` and its old releases reachable
-   because installed older VSIXs pin that origin. **Reviewed tree ready for a final single-root publication.**
-4. Require the complete core and plugin checks, package and installed-host
-   checks, and exact candidate asset verification. Configure a Marketplace
+   because installed older VSIXs pin that origin. **Done:** public `main` starts at single-root commit `3aaf1a6`.
+4. Require the complete core checks, package and installed-host checks, and exact
+   candidate asset verification. Private plugin checks and deployment qualification
+   gate its later release independently. Configure a Marketplace
    Trusted Publishing policy for publisher `gimle`, repository
    `gimlelabs/glitnir`, workflow `marketplace.yml`, and environment
    `marketplace`. Publish the reviewed GitHub release's exact VSIX through
@@ -94,6 +99,35 @@ if another candidate is needed after a tag is created.
 | Server and operator | **Code support is in fetched Taskvalet `origin/main` at `34dec72` (PR #49, implementation `b5e1153`).** Deploy and qualify its explicit split-runtime profiles with the paired wheels; audit Task026 successor and Task410 deployment tools. Preserve legacy worker recovery bindings. |
 | Public docs and release | Taskvalet setup and research documentation moved to the private package. Create `gimlelabs/glitnir`, push the reviewed fresh history, then configure the existing candidate and Marketplace workflows and verify an anonymous install. |
 
-The local Python core and private package commits have no configured Git remotes
-and have not been pushed. The private Taskvalet package stays under `arnovich`;
-this plan does not create a `gimlelabs/glitnir-taskvalet` repository.
+The public core is pushed to `gimlelabs/glitnir` with one initial commit and
+no preparation history or old tags. The private integration is pushed to
+`arnovich/glitnir-taskvalet`; its companion extraction is reviewed in PR #1.
+There is no `gimlelabs/glitnir-taskvalet` repository.
+
+## Repository and deployment cutover status
+
+On 2026-12-03 the new public repository enabled required CI/PR checks on `main`,
+immutable releases, private vulnerability reporting, and a reviewed `marketplace`
+environment limited to `main` and version tags. Version tags cannot be updated
+or deleted. Candidate generation remains disabled during initial qualification.
+The owner approved and created the active Microsoft Marketplace Trusted Publishing
+policy for owner `gimlelabs`, repository `glitnir`, workflow `marketplace.yml`,
+and environment `marketplace`. This grants the scoped workflow permission;
+it does not publish an extension. No release has been published from the new repo.
+
+The Task048 staging build retains its own approved source pins and
+lifecycle. An initial local comparison confirmed the core's 68 checker-related
+Python/Lean source files and the private package's 19 Python source files are
+byte-identical to the build's original `86fece22`/`e5867c50` inputs. Editor extraction
+changes the packaged renderer and adds a companion VSIX; it does not change those
+checking sources. Staging subsequently selected private plugin commit `514c3a8`,
+which changes the prepared-context budgets; the earlier equivalence comparison
+does not describe that newer runtime. Its branch and worktree remain intact.
+Combining that work with companion PR #1 and qualifying the final private pair
+are deferred. No private plugin release or merge is implied by the core release.
+
+The renewed source/history audit found no missing old product work. It also found
+an old-history source pin in the bundled Counter walkthrough. The source bytes
+match public root `3aaf1a6`; the outline and atlas now pin that public commit.
+A regression vendors the example from a clone containing only reachable history,
+so local preparation or old-repository objects cannot satisfy the source pin.

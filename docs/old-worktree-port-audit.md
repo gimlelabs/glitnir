@@ -52,3 +52,41 @@ tracked source was modified and the only untracked paths were generated
 A verified independent bundle and JSON manifest are stored under
 `../glitnir-migration-backups/2026-12-03/worktree-cleanup/`.
 The old primary checkout and all branch/tag references remain intact.
+
+## Renewed audit and retirement
+
+The owner requested another audit before publication and asked that the old local
+checkout be retired to prevent new work landing in it. An authenticated recheck
+found old local and remote `main` both at `1988d0e`, no open old-repository PRs,
+no remote feature branches, and no tracked local edits. No newer local work was
+found in its reflogs or unreachable commits.
+
+The source comparison accounted for all 485 old-main paths: 372 remain identical
+in core, 49 were adapted, and all 64 removed from core have destinations or
+replacement interfaces in the private package. All 1,397 distinct old Python test
+function names remain represented across the split. These counts establish
+coverage, not identical behavior or release qualification. Independent history,
+feature-coverage and release reviewers found no missing old product work.
+
+The history review also inspected 51 unreachable commit objects. Forty-four are
+reachable from existing backup bundle heads. Seven additional amended/stash
+objects contain equivalent or superseded work already represented in the source.
+Before retirement, a complete copy of the old Git database was saved in
+`glitnir-migration-backups/2026-12-03/renewed-audit/old-git-database.tar.gz` and
+restored into a temporary directory to verify the old HEAD and all 51 objects.
+The old database has stale commit-graph entries; its source objects and those
+backup checks remain available without repairing or discarding history.
+
+The whole old checkout is preserved at
+`glitnir-migration-backups/2026-12-03/retired-old-glitnir`. Its original local path
+contains only retirement instructions pointing to `glitnir-gimlelabs` for core
+and `glitnir-taskvalet` for the private integration. The archive has rejecting
+commit/push hooks and a disabled origin push URL. This retirement changes no
+old GitHub repository, release or source commit.
+
+The private integration remains active and private. Companion extraction PR #1
+is open with automatic merge disabled; newer prepared-context commit `514c3a8`
+remains on its own branch/worktree. The owner deferred its release. Its known
+cache-fixture failure, browser research-view gap and deployment qualifications
+are recorded for that later work. The research reader API and VS Code companion
+are preserved; full standalone browser research-view parity is not claimed.
