@@ -71,7 +71,7 @@ own branch/release approvals are separate from the core release.
    the new combined core/plugin checker digest intentionally differs.
 3. Give this repo a fresh root commit and bind new releases to
    `gimlelabs/glitnir`. Keep `arnovich/glitnir` and its old releases reachable
-   because installed older VSIXs pin that origin. **Reviewed tree ready for a final single-root publication.**
+   because installed older VSIXs pin that origin. **Done:** public `main` starts at single-root commit `3aaf1a6`.
 4. Require the complete core and plugin checks, package and installed-host
    checks, and exact candidate asset verification. Configure a Marketplace
    Trusted Publishing policy for publisher `gimle`, repository
@@ -94,6 +94,25 @@ if another candidate is needed after a tag is created.
 | Server and operator | **Code support is in fetched Taskvalet `origin/main` at `34dec72` (PR #49, implementation `b5e1153`).** Deploy and qualify its explicit split-runtime profiles with the paired wheels; audit Task026 successor and Task410 deployment tools. Preserve legacy worker recovery bindings. |
 | Public docs and release | Taskvalet setup and research documentation moved to the private package. Create `gimlelabs/glitnir`, push the reviewed fresh history, then configure the existing candidate and Marketplace workflows and verify an anonymous install. |
 
-The local Python core and private package commits have no configured Git remotes
-and have not been pushed. The private Taskvalet package stays under `arnovich`;
-this plan does not create a `gimlelabs/glitnir-taskvalet` repository.
+The public core is pushed to `gimlelabs/glitnir` with one initial commit and
+no preparation history or old tags. The private integration is pushed to
+`arnovich/glitnir-taskvalet`; its companion extraction is reviewed in PR #1.
+There is no `gimlelabs/glitnir-taskvalet` repository.
+
+## Repository and deployment cutover status
+
+On 2026-12-03 the new public repository enabled required CI/PR checks on `main`,
+immutable releases, private vulnerability reporting, and a reviewed `marketplace`
+environment limited to `main` and version tags. Version tags cannot be updated
+or deleted. Candidate generation remains disabled during initial qualification.
+The Microsoft Marketplace Trusted Publishing policy still needs publisher login
+and verification for owner `gimlelabs`, repository `glitnir`, workflow
+`marketplace.yml`, and environment `marketplace`.
+
+The active Task048 staging build retains its own approved source pins and
+lifecycle. A local comparison confirms the current core's 68 checker-related
+Python/Lean source files and the private package's 19 Python source files are
+byte-identical to that build's `86fece22`/`e5867c50` inputs. Editor extraction
+changes the packaged renderer and adds a companion VSIX; it does not change those
+checking sources. This equivalence does not replace the live Linux/systemd and
+recovery qualification owned by that staging build.
