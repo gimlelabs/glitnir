@@ -1,0 +1,261 @@
+"""One cancellable, historical proof observation owned by an editor preview."""
+
+import hashlib
+import threading
+import time
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+from glitnir.lean.environment import MAX_SOURCE_BYTES
+from glitnir.lean.project import describe_project, read_regular
+from glitnir.lean.project_inspection import lean_support
+from glitnir.lean.proof_trace import trace_file, trace_freshness
+from glitnir.notebook.proof_observations import (
+    load_observation,
+    save_observation,
+    validate_observation,
+)
+
+
+class ProofSteps:
+    """Run Lean only for explicit requests; keep no independent proof status."""
+
+    @staticmethod
+    def _public_trace(
+        trace: dict[str, Any], freshness: dict[str, str]
+    ) -> dict[str, Any]:
+        """Withhold recorded content until its inputs have been compared."""
+        visible = {**trace, "freshness": freshness}
+        if freshness["status"] in ("checking", "stale"):
+            visible.update(nodes=[], explanations=[], errors=[], warnings=[])
+        return visible
+
+    def __init__(self, path: Path, *, timeout_ms: int | None = None) -> None:
+        """Create an idle observer without starting a worker."""
+        self.path = path
+        self._timeout_ms = timeout_ms
+        self._lock = threading.Lock()
+        self._cancel = threading.Event()
+        self._worker: threading.Thread | None = None
+        self._freshness_cancel = threading.Event()
+        self._freshness_worker: threading.Thread | None = None
+        self._freshness_result: tuple[dict[str, Any], dict[str, str]] | None = None
+        self._closed = False
+        self._saved_trace = load_observation(path)
+        self._result: dict[str, Any] = (
+            {
+                **{
+                    key: self._saved_trace[key]
+                    for key in (
+                        "id",
+                        "status",
+                        "source_sha256",
+                        "environment",
+                        "producer",
+                        "created",
+                    )
+                },
+                "nodes": [],
+                "explanations": [],
+                "errors": [],
+                "warnings": [],
+                "saved": True,
+                "message": "Saved proof observation; comparing its inputs.",
+            }
+            if self._saved_trace is not None
+            else {"status": "idle", "nodes": []}
+        )
+
+    def snapshot(self) -> dict[str, Any]:
+        """Poll a comparison without making the request wait for file hashing."""
+        with self._lock:
+            result = dict(self._result)
+            if result.get("status") not in ("ready", "partial") or self._closed:
+                return result
+            if self._freshness_result is not None:
+                visible, freshness = self._freshness_result
+                self._freshness_result = None
+                return self._public_trace(visible, freshness)
+            if self._freshness_worker is None or not self._freshness_worker.is_alive():
+                self._freshness_cancel = threading.Event()
+                self._freshness_worker = threading.Thread(
+                    target=self._compare,
+                    args=(result, self._freshness_cancel, self._saved_trace),
+                    daemon=True,
+                )
+                self._freshness_worker.start()
+            return self._public_trace(
+                result,
+                {
+                    "status": "checking",
+                    "message": "Comparing captured inputs with the saved project.",
+                },
+            )
+
+    def _compare(
+        self,
+        result: dict[str, Any],
+        cancel: threading.Event,
+        saved_trace: dict[str, Any] | None,
+    ) -> None:
+        """Keep expensive input comparison separate from HTTP and Lean runs."""
+        visible = result
+        try:
+            if saved_trace is not None:
+                try:
+                    validated = validate_observation(self.path, saved_trace)
+                except Exception:
+                    visible = {
+                        "id": result["id"],
+                        "source_sha256": result["source_sha256"],
+                        "status": "unavailable",
+                        "nodes": [],
+                        "message": (
+                            "Saved proof observation is invalid. "
+                            "Select Show proof steps to record it again."
+                        ),
+                    }
+                else:
+                    if validated is not None:
+                        visible = {**validated, "created": saved_trace["created"]}
+                    else:
+                        visible = {
+                            **result,
+                            "nodes": [],
+                            "explanations": [],
+                            "errors": [],
+                            "warnings": [],
+                        }
+            if visible["status"] != "unavailable":
+                freshness = trace_freshness(
+                    self.path, visible, timeout_ms=self._timeout_ms, cancel=cancel
+                )
+            else:
+                freshness = {"status": "unavailable", "message": visible["message"]}
+        except Exception as error:
+            freshness = {"status": "unavailable", "message": str(error)}
+        if freshness["status"] == "unavailable":
+            try:
+                saved = (
+                    read_regular(self.path, MAX_SOURCE_BYTES)
+                    .decode()
+                    .replace("\r\n", "\n")
+                )
+                source_matches = hashlib.sha256(
+                    saved.encode()
+                ).hexdigest() == visible.get("source_sha256")
+            except (OSError, UnicodeError, ValueError):
+                source_matches = False
+            if not source_matches and visible["status"] in ("ready", "partial"):
+                freshness = {
+                    "status": "stale",
+                    "message": "The saved source is unavailable or changed.",
+                }
+        with self._lock:
+            if not cancel.is_set() and self._result.get("id") == result.get("id"):
+                self._result = visible
+                self._freshness_result = (visible, freshness)
+
+    def start(self, digest: str) -> dict[str, Any]:
+        """Start at most one bounded observation at a time."""
+        if len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
+            raise ValueError("Send the saved source sha256.")
+        # Refused before any worker, slot or Lean run, as every Lean request.
+        support = lean_support(describe_project(self.path))
+        if not support["supported"]:
+            raise ValueError(support["message"])
+        with self._lock:
+            if self._closed:
+                raise ValueError("This preview is closed.")
+            if self._worker is not None and self._worker.is_alive():
+                raise ValueError(
+                    "A proof observation is running. Cancel or wait first."
+                )
+            self._freshness_cancel.set()
+            self._freshness_result = None
+            self._saved_trace = None
+            self._cancel = threading.Event()
+            identity = uuid4().hex
+            self._result = {
+                "id": identity,
+                "status": "running",
+                "source_sha256": digest,
+                "nodes": [],
+                "message": "Preparing proof steps",
+            }
+            self._worker = threading.Thread(
+                target=self._work, args=(digest, identity), daemon=False
+            )
+            self._worker.start()
+            return dict(self._result)
+
+    def _work(self, digest: str, identity: str) -> None:
+        def progress(message: str) -> None:
+            with self._lock:
+                self._result = {**self._result, "message": message}
+
+        try:
+            result = trace_file(
+                self.path,
+                expected_sha256=digest,
+                timeout_ms=self._timeout_ms,
+                cancel=self._cancel,
+                progress=progress,
+            )
+        except Exception as error:
+            result = {"status": "unavailable", "nodes": [], "message": str(error)}
+        result = {**result, "id": identity, "source_sha256": digest}
+        finished = result.get("status") in ("ready", "partial")
+        with self._lock:
+            cancelled = self._cancel.is_set()
+            if finished and not cancelled:
+                self._result = {
+                    "id": identity,
+                    "source_sha256": digest,
+                    "status": "saving",
+                    "nodes": [],
+                    "message": "Saving proof observation",
+                }
+        if finished and not cancelled:
+            try:
+                created = save_observation(self.path, result)
+                result = {**result, "saved": True, "created": created}
+            except (OSError, ValueError, TypeError) as error:
+                result = {**result, "save_error": str(error)[:500]}
+        with self._lock:
+            if not finished:
+                cancelled = self._cancel.is_set()
+            self._result = result
+            if cancelled:
+                self._result.update(
+                    status="cancelled", nodes=[], message="Proof observation cancelled."
+                )
+
+    def cancel(self) -> str:
+        """Report whether recording, comparison or no active work was stopped."""
+        with self._lock:
+            status = self._result.get("status", "idle")
+            if status == "running":
+                self._cancel.set()
+                answer = "cancelling"
+            elif status in ("ready", "partial"):
+                answer = "comparison_stopped"
+            else:
+                answer = status
+            self._freshness_cancel.set()
+            self._freshness_result = None
+            return answer
+
+    def close(self) -> None:
+        """Cancel the process before deleting its private snapshot."""
+        with self._lock:
+            self._closed = True
+            self._cancel.set()
+            self._freshness_cancel.set()
+            worker = self._worker
+            freshness_worker = self._freshness_worker
+        deadline = time.monotonic() + 55
+        for active in (worker, freshness_worker):
+            if active is not None:
+                active.join(timeout=max(0, deadline - time.monotonic()))
