@@ -33,10 +33,10 @@ claims after it, and 2 when checking is unavailable.
 The editor's **Check saved file** additionally saves results to
 `<Notebook>.glitnir.json`.
 
-For operator preparation of a reusable Lean source module before a remote check,
-see [checked-source handoffs](../docs/lemma-handoffs.md). The Linux preparation
-command builds real Lake artifacts and preflights a worker copy without submitting
-a compute job or changing proof authority.
+Remote compute and checked-source handoffs belong to optional execution
+providers. The private
+[Taskvalet integration](https://github.com/arnovich/glitnir-taskvalet)
+owns its operator commands and handoff documentation.
 
 See the [Glitnir README](https://github.com/gimlelabs/glitnir#readme) for
 installation and the notebook format, and
@@ -45,7 +45,13 @@ for development.
 
 ## Taskvalet research links
 
-The preview optionally reads `<Notebook>.research.json` beside a Lean notebook:
+The private Taskvalet Python provider optionally reads
+`<Notebook>.research.json` beside a Lean notebook. It is not included in this
+backend. Its companion extension supplies the research view in VS Code;
+standalone browser previews currently have no research view. Taskvalet plugin
+publication and browser UI support are deferred independently of the core.
+
+With that provider installed, a research-link file has this shape:
 
 ```json
 {

@@ -1,6 +1,7 @@
 """Exercise the skill's worked example against real Lean and source mappings."""
 
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -16,6 +17,56 @@ EXAMPLE = (
     Path(__file__).resolve().parents[2]
     / "skills/glitnir-notebooks/assets/counter-example"
 )
+
+
+def test_worked_walkthrough_vendors_from_public_history(
+    walkthrough_example: Path,
+) -> None:
+    """The shipped source pin must resolve without old or local-only Git objects."""
+    repository = walkthrough_example / "public-history"
+    subprocess.run(
+        [
+            "git",
+            "clone",
+            "--quiet",
+            "--no-local",
+            "--no-checkout",
+            "--single-branch",
+            str(EXAMPLE.parents[3]),
+            str(repository),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    root = walkthrough_example / "counter-walkthrough"
+    destination = root / "vendor-counter"
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            str(EXAMPLE.parents[1] / "scripts/walkthrough.py"),
+            "vendor",
+            str(root / "outline.json"),
+            "--out",
+            str(destination),
+            "--source-repository",
+            str(repository),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    for name in ("Counter.lean", "lean-toolchain", "lakefile.toml"):
+        assert (destination / name).read_bytes() == (
+            walkthrough_example / "counter" / name
+        ).read_bytes()
+    outline = json.loads((root / "outline.json").read_text())
+    atlas = json.loads((root / "atlas.json").read_text())
+    assert outline["project"]["repository"] == "https://github.com/gimlelabs/glitnir"
+    assert atlas["commit"] == outline["project"]["commit"]
 
 
 def test_live_counter_example_source(tmp_path: Path, project_toolchain: Path) -> None:
