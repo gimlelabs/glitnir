@@ -137,9 +137,9 @@ def test_mutation_during_comparison_never_matches(
     digest = inputs._digest
     changed = False
 
-    def mutate(path, deadline, remaining):
+    def mutate(path, deadline, remaining, paths):
         nonlocal changed
-        result = digest(path, deadline, remaining)
+        result = digest(path, deadline, remaining, paths)
         if path == artifact and not changed:
             changed = True
             if mutation == "remove":
@@ -402,3 +402,110 @@ def test_v6_toolchain_only_identity_is_pinned(
         found["stable_sha256"]
         == "002f35d667e74798a4482ce3bebe053b17c92f9694ed2729900c23c90e3dfcde"
     )
+
+
+def test_sibling_inputs_share_directory_walks(checked_input_capture, monkeypatch):
+    """More sibling files must not multiply full ancestor-directory walks."""
+    capture, roots, _, _, _ = checked_input_capture
+    original = os.open
+    opened = []
+
+    def counted(path, flags, *args, **kwargs):
+        if flags & os.O_DIRECTORY:
+            opened.append(path)
+        return original(path, flags, *args, **kwargs)
+
+    manifest = capture()
+    with monkeypatch.context() as patch:
+        patch.setattr(inputs.os, "open", counted)
+        assert inputs.verify(manifest, roots)["inputs_match"] is True
+    baseline = len(opened)
+    for number in range(20):
+        (roots["toolchain"] / f"lib/lean/Sibling{number}.olean").write_bytes(b"input")
+    manifest = capture()
+    opened.clear()
+    with monkeypatch.context() as patch:
+        patch.setattr(inputs.os, "open", counted)
+        assert inputs.verify(manifest, roots)["inputs_match"] is True
+    assert len(opened) < baseline * 2
+
+
+def test_optimized_inventory_preserves_dotfile_selection(checked_input_capture):
+    capture, roots, _, _, _ = checked_input_capture
+    for name in (".a", ".lean", "X.a", "X.lean", ".dot.lean"):
+        (roots["toolchain"] / "lib/lean" / name).write_bytes(b"input")
+        (roots["project"] / name).write_bytes(b"input")
+    assert inputs.verify(capture(), roots)["inputs_match"] is True
+
+
+@pytest.mark.parametrize("replacement", ["directory", "symlink"])
+def test_cached_parent_replacement_during_comparison_is_unverified(
+    checked_input_capture, monkeypatch, replacement
+):
+    capture, roots, _, artifact, _ = checked_input_capture
+    manifest = capture()
+    digest = inputs._digest
+    changed = False
+
+    def replace_parent(path, *args, **kwargs):
+        nonlocal changed
+        result = digest(path, *args, **kwargs)
+        if path == artifact and not changed:
+            changed = True
+            parent = roots["project"]
+            moved = parent.with_name("detached")
+            parent.rename(moved)
+            if replacement == "symlink":
+                parent.symlink_to(moved, target_is_directory=True)
+            else:
+                shutil.copytree(moved, parent)
+        return result
+
+    monkeypatch.setattr(inputs, "_digest", replace_parent)
+    assert inputs.verify(manifest, roots)["status"] == "unverified"
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_directory_cache_is_bounded_and_closes_descriptors(
+    checked_input_capture, monkeypatch, changed
+):
+    capture, roots, _, artifact, _ = checked_input_capture
+    manifest = capture()
+    if changed:
+        artifact.write_bytes(b"different")
+    monkeypatch.setattr(inputs, "MAX_OPEN_DIRECTORIES", 3)
+    original = os.open
+    directories = set()
+
+    def opened(path, flags, *args, **kwargs):
+        fd = original(path, flags, *args, **kwargs)
+        if flags & os.O_DIRECTORY:
+            directories.add(fd)
+        return fd
+
+    monkeypatch.setattr(inputs.os, "open", opened)
+    result = inputs.verify(manifest, roots)
+    assert result["inputs_match"] is (not changed)
+    for fd in directories:
+        with pytest.raises(OSError):
+            os.fstat(fd)
+
+
+def test_deep_input_path_does_not_escape_comparison(checked_input_capture):
+    capture, roots, _, _, _ = checked_input_capture
+    manifest = capture()
+    present = next(item for item in manifest["files"] if item["digest"] != "absent")
+    present["path"] = "/".join(["d"] * 1100 + ["missing"])
+    assert inputs.valid_manifest(manifest)
+    result = inputs.verify(manifest, roots)
+    assert result["status"] in ("changed", "unverified")
+    assert result["inputs_match"] is not True
+
+
+def test_directory_identity_inventory_is_bounded(checked_input_capture, monkeypatch):
+    capture, roots, _, _, _ = checked_input_capture
+    manifest = capture()
+    monkeypatch.setattr(inputs, "MAX_TRACKED_DIRECTORIES", 2)
+    result = inputs.verify(manifest, roots)
+    assert result["status"] == "unverified"
+    assert "directory limit" in result["message"]

@@ -98,7 +98,9 @@ The repository has three parts:
   Readers compare captured artifact/toolchain/source/configuration contents and
   inventory membership without invoking Lean, Lake or project code. Descriptor
   traversal refuses symbolic links/nonregular files, enforces resource limits,
-  and rechecks mutations. A bounded process-local LRU reuses a digest only while
+  and rechecks mutations. Within one comparison, a bounded parent-descriptor
+  LRU avoids repeated ancestor walks while retaining final binding checks. A
+  bounded process-local LRU reuses a digest only while
   its inode, device, size, mode, mtime, ctime and link count still match. No stat
   signature or absolute path enters a portable identity.
   Missing, foreign, malformed, raced or unsupported provenance is unverified.

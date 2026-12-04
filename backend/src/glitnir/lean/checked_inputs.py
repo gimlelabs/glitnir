@@ -13,6 +13,7 @@ import stat
 import threading
 import time
 from collections import OrderedDict
+from contextlib import closing
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal, NotRequired, TypedDict
 
@@ -30,6 +31,8 @@ MAX_BYTES = 32 * 1024**3
 MAX_FILE_BYTES = 1024**3
 VERIFY_SECONDS = 90
 MAX_CACHE = 150_000
+MAX_OPEN_DIRECTORIES = 32
+MAX_TRACKED_DIRECTORIES = MAX_FILES
 _CACHE: OrderedDict[str, tuple[tuple[int, ...], str]] = OrderedDict()
 _LOCK = threading.Lock()
 
@@ -281,13 +284,117 @@ def _signature(info: os.stat_result) -> tuple[int, ...]:
     )
 
 
+class _ReadPaths:
+    """Reuse a bounded set of pinned parents during one comparison only.
+
+    Every ancestor is opened without following links. Eviction/reopening checks
+    its recorded identity; the final reverse walk rechecks each child binding
+    before its ancestors. Directory timestamps belong to inventory scans, not
+    unrelated ancestor directories such as /tmp.
+    """
+
+    def __init__(self, deadline: float) -> None:
+        self._deadline = deadline
+        self._fds: OrderedDict[Path, int] = OrderedDict()
+        self._identities: dict[Path, tuple[int, int, int]] = {}
+
+    @staticmethod
+    def _identity(info: os.stat_result) -> tuple[int, int, int]:
+        return info.st_dev, info.st_ino, info.st_mode
+
+    def directory(self, path: Path) -> int:
+        """Return a pinned parent, rejecting replacements even after eviction."""
+        if time.monotonic() >= self._deadline:
+            raise ValueError("Input comparison exceeded its time limit")
+        path = path.absolute()
+        if path in self._fds:
+            self._fds.move_to_end(path)
+            return self._fds[path]
+        missing = []
+        ancestor = path
+        while ancestor not in self._fds:
+            if time.monotonic() >= self._deadline:
+                raise ValueError("Input comparison exceeded its time limit")
+            missing.append(ancestor)
+            if ancestor.parent == ancestor:
+                break
+            ancestor = ancestor.parent
+        parent = self._fds.get(ancestor)
+        if parent is not None:
+            self._fds.move_to_end(ancestor)
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        for selected in reversed(missing):
+            if time.monotonic() >= self._deadline:
+                raise ValueError("Input comparison exceeded its time limit")
+            name = selected.anchor if parent is None else selected.name
+            fd = os.open(name, flags, dir_fd=parent)
+            try:
+                identity = self._identity(os.fstat(fd))
+                current = os.stat(name, dir_fd=parent, follow_symlinks=False)
+                if identity != self._identity(
+                    current
+                ) or identity != self._identities.get(selected, identity):
+                    raise ValueError(
+                        "An input directory was replaced during comparison"
+                    )
+                if (
+                    selected not in self._identities
+                    and len(self._identities) >= MAX_TRACKED_DIRECTORIES
+                ):
+                    raise ValueError("Input comparison exceeded its directory limit")
+                self._identities[selected] = identity
+                self._fds[selected] = fd
+            except BaseException:
+                os.close(fd)
+                raise
+            while len(self._fds) > MAX_OPEN_DIRECTORIES:
+                _, expired = self._fds.popitem(last=False)
+                os.close(expired)
+            parent = fd
+        return self._fds[path]
+
+    def open(self, path: Path) -> int:
+        """Open a leaf without following links through its pinned parent."""
+        return os.open(
+            path.name,
+            os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW,
+            dir_fd=self.directory(path.parent),
+        )
+
+    def stat(self, path: Path) -> os.stat_result:
+        """Inspect the leaf itself, refusing replacement with a link."""
+        return os.stat(
+            path.name, dir_fd=self.directory(path.parent), follow_symlinks=False
+        )
+
+    def verify(self) -> None:
+        """Check original directory bindings from children back to ancestors."""
+        for path, identity in reversed(list(self._identities.items())):
+            if time.monotonic() >= self._deadline:
+                raise ValueError("Input comparison exceeded its time limit")
+            parent = None if path.parent == path else self.directory(path.parent)
+            current = os.stat(
+                path.anchor if parent is None else path.name,
+                dir_fd=parent,
+                follow_symlinks=False,
+            )
+            if identity != self._identity(current):
+                raise ValueError("An input directory changed during comparison")
+
+    def close(self) -> None:
+        """Release all remaining descriptors on success, mismatch or exception."""
+        while self._fds:
+            _, fd = self._fds.popitem()
+            os.close(fd)
+
+
 def _digest(
-    path: Path, deadline: float, remaining: int
+    path: Path, deadline: float, remaining: int, paths: _ReadPaths
 ) -> tuple[str, tuple[int, ...], int]:
     """Hash through descriptors, refusing links, replacement and mid-read writes."""
     if time.monotonic() >= deadline:
         raise ValueError("Input comparison exceeded its time limit")
-    fd = _open_regular(path)
+    fd = paths.open(path)
     with os.fdopen(fd, "rb") as stream:
         before = os.fstat(stream.fileno())
         signature = _signature(before)
@@ -316,12 +423,8 @@ def _digest(
             digest = hasher.hexdigest()
         if _signature(os.fstat(stream.fileno())) != signature:
             raise ValueError("An input changed while being read")
-        check = _open_regular(path)
-        try:
-            if _signature(os.fstat(check)) != signature:
-                raise ValueError("An input was replaced while being read")
-        finally:
-            os.close(check)
+        if _signature(paths.stat(path)) != signature:
+            raise ValueError("An input was replaced while being read")
         with _LOCK:
             _CACHE[key] = (signature, digest)
             _CACHE.move_to_end(key)
@@ -345,66 +448,70 @@ def verify(manifest: InputManifest | None, roots: dict[str, Path]) -> InputVerif
     observations: list[tuple[Path, tuple[int, ...] | None]] = []
     total = 0
     try:
-        inventories = {
-            label: _inventory(roots[label], label, deadline)
-            for label in manifest["inventory"]
-        }
-        if inventories != manifest["inventory"]:
-            result.update(
-                {
-                    "status": "changed",
-                    "inputs_match": False,
-                    "message": "The checking input inventory changed.",
-                    "observed_sha256": hashlib.sha256(
-                        json.dumps(inventories, sort_keys=True).encode()
-                    ).hexdigest(),
-                }
-            )
-            return result
-        for item in manifest["files"]:
-            root = roots.get(item["root"])
-            if root is None:
-                raise ValueError("A recorded input root is unavailable")
-            path = root / item["path"]
-            try:
-                digest, signature, read = _digest(path, deadline, MAX_BYTES - total)
-                total += signature[3]
-                result["hashed_bytes"] += read
-            except FileNotFoundError:
-                digest, signature = "absent", None
-            observations.append((path, signature))
-            result["files"] += 1
-            if digest != item["digest"]:
+        with closing(_ReadPaths(deadline)) as paths:
+            inventories = {
+                label: _inventory(roots[label], label, deadline, paths)
+                for label in manifest["inventory"]
+            }
+            if inventories != manifest["inventory"]:
                 result.update(
                     {
                         "status": "changed",
                         "inputs_match": False,
-                        "message": "A recorded checking input changed.",
+                        "message": "The checking input inventory changed.",
                         "observed_sha256": hashlib.sha256(
-                            (item["name"] + "\0" + digest).encode()
+                            json.dumps(inventories, sort_keys=True).encode()
                         ).hexdigest(),
                     }
                 )
                 return result
-        for path, signature in observations:
-            if time.monotonic() >= deadline:
-                raise ValueError("Input comparison exceeded its time limit")
-            try:
-                fd = _open_regular(path)
-            except FileNotFoundError:
-                if signature is not None:
-                    raise ValueError("An input disappeared during comparison")
-                continue
-            try:
-                if signature is None or _signature(os.fstat(fd)) != signature:
+            for item in manifest["files"]:
+                root = roots.get(item["root"])
+                if root is None:
+                    raise ValueError("A recorded input root is unavailable")
+                path = root / item["path"]
+                try:
+                    digest, signature, read = _digest(
+                        path, deadline, MAX_BYTES - total, paths
+                    )
+                    total += signature[3]
+                    result["hashed_bytes"] += read
+                except FileNotFoundError:
+                    digest, signature = "absent", None
+                observations.append((path, signature))
+                result["files"] += 1
+                if digest != item["digest"]:
+                    result.update(
+                        {
+                            "status": "changed",
+                            "inputs_match": False,
+                            "message": "A recorded checking input changed.",
+                            "observed_sha256": hashlib.sha256(
+                                (item["name"] + "\0" + digest).encode()
+                            ).hexdigest(),
+                        }
+                    )
+                    return result
+            for path, signature in observations:
+                if time.monotonic() >= deadline:
+                    raise ValueError("Input comparison exceeded its time limit")
+                try:
+                    info = paths.stat(path)
+                except FileNotFoundError:
+                    if signature is not None:
+                        raise ValueError("An input disappeared during comparison")
+                    continue
+                if signature is None or _signature(info) != signature:
                     raise ValueError("An input changed during comparison")
-            finally:
-                os.close(fd)
-        if inventories != {
-            label: _inventory(roots[label], label, deadline) for label in inventories
-        }:
-            raise ValueError("The checking input inventory changed during comparison")
+            if inventories != {
+                label: _inventory(roots[label], label, deadline, paths)
+                for label in inventories
+            }:
+                raise ValueError(
+                    "The checking input inventory changed during comparison"
+                )
 
+            paths.verify()
     except (OSError, ValueError, KeyError) as error:
         result["message"] = f"Checking inputs could not be verified: {error}."
         return result
@@ -426,65 +533,63 @@ def verify(manifest: InputManifest | None, roots: dict[str, Path]) -> InputVerif
     return result
 
 
-def _inventory(root: Path, label: str, deadline: float) -> str:
+def _inventory(root: Path, label: str, deadline: float, handles: _ReadPaths) -> str:
     """Guard bounded membership with directory signatures and nofollow traversal."""
-    paths: list[str] = []
+    names: list[str] = []
     start = root / "lib" if label == "toolchain" else root
-    pending = [start]
+    pending = [(start, "lib" if label == "toolchain" else "")]
     observed: list[tuple[Path, tuple[int, ...]]] = []
     visited = 0
     while pending:
         if time.monotonic() >= deadline:
             raise ValueError("Checking input inventory exceeded its time limit")
-        parent = pending.pop()
-        directory = _open_directory(parent)
-        try:
-            before = _signature(os.fstat(directory))
-            with os.scandir(directory) as entries:
-                for entry in entries:
-                    visited += 1
-                    if visited > MAX_TRAVERSAL_ENTRIES or time.monotonic() >= deadline:
+        parent, relative_parent = pending.pop()
+        directory = handles.directory(parent)
+        before = _signature(os.fstat(directory))
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                visited += 1
+                if visited > MAX_TRAVERSAL_ENTRIES or time.monotonic() >= deadline:
+                    raise ValueError(
+                        "Input inventory exceeded its time or traversal limit"
+                    )
+                relative = (
+                    f"{relative_parent}/{entry.name}" if relative_parent else entry.name
+                )
+                # Match Path.suffix, including extensionless dotfiles.
+                prefix, _, ending = entry.name.rpartition(".")
+                suffix = "." + ending if prefix else ""
+                if entry.is_dir(follow_symlinks=False):
+                    ignored = entry.name in (
+                        ".git",
+                        ".venv",
+                        "node_modules",
+                        "__pycache__",
+                    )
+                    lake_build = entry.name == "build" and parent.name == ".lake"
+                    if not ignored and not lake_build:
+                        pending.append((parent / entry.name, relative))
+                elif (
+                    suffix not in (".a", ".ilean", ".tbd")
+                    if label == "toolchain"
+                    else suffix == ".lean"
+                    or entry.name
+                    in ("lakefile.toml", "lean-toolchain", "lake-manifest.json")
+                ):
+                    names.append(relative)
+                    if len(names) > MAX_FILES:
                         raise ValueError(
-                            "Input inventory exceeded its time or traversal limit"
+                            "Checking input inventory exceeds its file limit"
                         )
-                    path = parent / entry.name
-                    if entry.is_dir(follow_symlinks=False):
-                        ignored = entry.name in (
-                            ".git",
-                            ".venv",
-                            "node_modules",
-                            "__pycache__",
-                        )
-                        lake_build = entry.name == "build" and parent.name == ".lake"
-                        if not ignored and not lake_build:
-                            pending.append(path)
-                    elif (
-                        path.suffix not in (".a", ".ilean", ".tbd")
-                        if label == "toolchain"
-                        else path.suffix == ".lean"
-                        or path.name
-                        in ("lakefile.toml", "lean-toolchain", "lake-manifest.json")
-                    ):
-                        paths.append(path.relative_to(root).as_posix())
-                        if len(paths) > MAX_FILES:
-                            raise ValueError(
-                                "Checking input inventory exceeds its file limit"
-                            )
-            if before != _signature(os.fstat(directory)):
-                raise ValueError("Checking input directory changed during traversal")
-            observed.append((parent, before))
-        finally:
-            os.close(directory)
+        if before != _signature(os.fstat(directory)):
+            raise ValueError("Checking input directory changed during traversal")
+        observed.append((parent, before))
     for path, before in observed:
         if time.monotonic() >= deadline:
             raise ValueError("Checking input inventory exceeded its time limit")
-        directory = _open_directory(path)
-        try:
-            if before != _signature(os.fstat(directory)):
-                raise ValueError("Checking input directory changed during traversal")
-        finally:
-            os.close(directory)
-    return _inventory_digest(paths)
+        if before != _signature(os.fstat(handles.directory(path))):
+            raise ValueError("Checking input directory changed during traversal")
+    return _inventory_digest(names)
 
 
 def _inventory_digest(paths: list[str]) -> str:

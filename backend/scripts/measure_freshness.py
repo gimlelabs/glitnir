@@ -45,6 +45,7 @@ def main() -> None:
             {
                 "platform": platform.platform(),
                 "python": platform.python_version(),
+                "logical_cpus": os.cpu_count(),
                 "backend_version": version("glitnir"),
                 "source_sha256": hashlib.sha256(text.encode()).hexdigest(),
                 "max_rss_bytes": (

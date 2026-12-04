@@ -225,6 +225,48 @@ jobs:
       # JSON Glitnir reads from it.
       - name: Elaborate the Lean helper programs
         run: .venv/bin/python backend/scripts/check_helpers.py
+      # This job's runner does no competing test/build work during measurement.
+      # The fixture records actual captured bytes, not a proof verdict. The
+      # measurement runs in a new process; OS caches are deliberately not flushed.
+      - name: Measure first-process and repeated input verification
+        run: |
+          .venv/bin/python - <<'PY'
+          import os
+          import threading
+          from pathlib import Path
+          from glitnir.lean.checked_inputs import record, save_manifest
+          from glitnir.lean.fingerprint import header_identity
+          from glitnir.lean.project_inspection import _toolchain
+          from glitnir.lean.project_snapshot import capture
+          root = Path(os.environ["RUNNER_TEMP"]) / "freshness-benchmark"
+          root.mkdir()
+          source = root / "Plain.lean"
+          text = "theorem plain : True := True.intro\n"
+          source.write_text(text)
+          destination = root / "snapshot"
+          destination.mkdir()
+          setup = {"name": "GlitnirStandalone", "isModule": False,
+                   "importArts": {}, "plugins": [], "dynlibs": [], "options": {}}
+          snapshot = capture(destination, source, setup, _toolchain(), None, threading.Event())
+          save_manifest(source, record(snapshot, source, header_identity(text)))
+          PY
+          .venv/bin/python backend/scripts/measure_freshness.py \
+            "$RUNNER_TEMP/freshness-benchmark/Plain.lean" > freshness-timing.json
+          cat freshness-timing.json
+          .venv/bin/python - <<'PY'
+          import json
+          result = json.load(open("freshness-timing.json"))
+          assert all(m["verification"]["inputs_match"] is True for m in result["measurements"]), \
+              "A partial/unverified comparison does not qualify full-input timing"
+          PY
+      - name: Retain input verification timing
+        if: ${{ !cancelled() && hashFiles('freshness-timing.json') != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: glitnir-freshness-${{ github.run_attempt }}
+          path: freshness-timing.json
+          if-no-files-found: error
+          retention-days: 7
   candidate:
     needs: [extension, live, helpers]
     # Release candidates are created only once RELEASE_CANDIDATES is set to true.

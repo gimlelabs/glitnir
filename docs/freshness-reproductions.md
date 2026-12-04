@@ -103,3 +103,42 @@ binding for supported loose files. Kernel replay and cache proof authority are
 unchanged. Complete test counts and remaining CI/qualification are recorded in
 the review PR; representative Mathlib/platform/reader qualification and normal-load
 latency remain launch gates.
+
+
+## Cost reduction before merge
+
+The [paired follow-up measurements](freshness-first-open-optimized.json) alternate
+baseline/optimized/optimized/baseline processes over the same source and input-map
+digests. Each process hashes all 2,723,289,017 bytes on its first comparison; each
+repeat hashes zero bytes. Every comparison fully matches all 12,958 files.
+
+| Reader | First process comparison | Repeated comparison median |
+| --- | ---: | ---: |
+| PR initial implementation | 8.494–10.326 s | 5.632 s |
+| Reused directory descriptors + relative-name inventory | 2.150–4.680 s | 0.868 s |
+
+These are shared-Mac measurements after the large competing Lean builds ended
+(load averages 3.28–4.02), not a pristine quiet-host or cold-disk claim. The first
+process range remains sensitive to OS caching and background activity. Warm
+comparison is about 6.5 times faster in these paired runs. Python profiling found
+977,105 `open` calls across two baseline comparisons and substantial repeated
+`Path.relative_to` work. The optimized reader opens parents through a per-comparison
+32-descriptor LRU, retains bounded ancestor identities, and verifies child bindings
+before ancestors at completion. Inventory scans compose portable relative names
+directly. Symlink refusal, byte hashes, ctime-aware digest reuse, mutations,
+budgets, cleanup and the persisted v6 identity remain unchanged.
+
+The `helpers` CI job now measures the same operation on its own runner after
+helper elaboration ends. It captures installed toolchain bytes into a disposable
+fixture without creating any proof verdict, then benchmarks in a separate fresh
+process and retains the JSON artifact. A partial comparison cannot qualify timing.
+Use dedicated-runner evidence with green CI before merging; the Mac data alone
+is not the requested isolated-machine qualification.
+
+Remaining cost is explicit: first-process verification still reads the complete
+capture, and repeated comparisons still inspect every file. For further launch
+responsiveness, move comparison off the snapshot request path with an explicit
+pending/Unverified state, cancellation and bounded coalescing. A smaller capture
+inventory needs authoritative access/provenance evidence; inferred trace paths
+or a time-based cache cannot replace actual input validation. Representative
+Mathlib bytes and multiple open notebooks still need qualification.

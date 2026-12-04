@@ -4,13 +4,21 @@ const {readFileSync} = require('node:fs');
 const path = require('node:path');
 const vscode = require('vscode');
 
-// Save a checked candidate as a decision run would. The host has no Lean, so
-// the checker's verdict is written here; everything after it is real.
+// The host has no Lean. Proof verdict and known-input identity are fixtures;
+// production unknown-input behavior is covered by backend tests. The transport,
+// candidate lookup, editor insertion and save below are real.
+const HOST_FINGERPRINT = 'f'.repeat(64);
+const SERVE_CANDIDATE = `
+import sys
+from glitnir.preview import snapshot
+from glitnir.service.cli import main
+snapshot.environment_fingerprint = lambda *a, **k: {"sha256": "${HOST_FINGERPRINT}"}
+raise SystemExit(main(["serve", sys.argv[1], "--port", "0"]))
+`;
 const SAVE_CANDIDATE = `
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
-from glitnir.lean.fingerprint import environment_fingerprint
 from glitnir.notebook.check_records import (
     decision_prefix_sha256, load_records, save_records, with_decision)
 from glitnir.providers.outcomes import checked_decision
@@ -19,7 +27,7 @@ text = path.read_text()
 outcome = checked_decision({"status": "proven", "block": block, "theorem": "four"})
 entry = {
     "prefix_sha256": decision_prefix_sha256(text, end),
-    "fingerprint": environment_fingerprint(path, text)["sha256"],
+    "fingerprint": "${HOST_FINGERPRINT}",
     "provider": "demo",
     "created": datetime.now(UTC).isoformat(timespec="seconds"),
     "outcome": outcome,
@@ -39,7 +47,7 @@ async function acceptCandidate(extension, root) {
   const {Backend} = require(path.join(dist, 'backend.js'));
   const {acceptDecision} = require(path.join(dist, 'accept-decision.js'));
   const backend = new Backend({python, cwd: root.fsPath, env: process.env,
-    args: ['-I', '-B', '-u', '-m', 'glitnir.notebook', 'serve', notebook.fsPath, '--port', '0']});
+    args: ['-I', '-B', '-u', '-c', SERVE_CANDIDATE, notebook.fsPath]});
   try {
     await backend.ready;
     const card = async () => (await backend.request('/api/notebook')).json.decisions[0];
