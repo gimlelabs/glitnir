@@ -1,0 +1,16 @@
+[project]
+name = "glitnir-sample-provider"
+version = "1.0.0"
+description = "A frozen sample Glitnir provider that consumes the provider interfaces"
+requires-python = ">=3.12"
+dependencies = ["glitnir>=0.2.3,<2"]
+
+[project.entry-points."glitnir.providers"]
+sample = "glitnir_sample_provider:providers"
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/glitnir_sample_provider"]

@@ -6,9 +6,17 @@ import zipfile
 from pathlib import Path
 
 import pytest
-from conftest import COMPAT
+from conftest import COMPAT, SAMPLE_PROVIDER
 
-from glitnir.notebook.check_records import claim_views, load_records
+from glitnir.notebook.check_records import (
+    claim_views,
+    load_records,
+    saved_decision_failures,
+    saved_decisions,
+    saved_evidence,
+    saved_evidence_failures,
+    saved_views,
+)
 from glitnir.service.static_export import SavedNotebook
 
 SETS = ("dev-build-0.1.9", "glitnir-0.2.3")
@@ -18,7 +26,7 @@ PINNED = [
     ("assumed_claim", "assumptions"),
 ]
 #: Directories whose text files must hold no machine-specific text.
-TEXT_ROOTS = (COMPAT,)
+TEXT_ROOTS = (COMPAT, SAMPLE_PROVIDER)
 FORBIDDEN = ("/Users/", "/home/", "/private/", "/var/folders/", "@gmail.")
 
 
@@ -38,6 +46,13 @@ def _loaded(name: str) -> tuple[str, dict]:
 def _statuses(views: list) -> list[tuple[str, str]]:
     """Name and status of every view that is not an example."""
     return [(v["name"], v["status"]) for v in views if not v.get("example")]
+
+
+def _claims(records: dict) -> list[tuple[str, str, bool]]:
+    """Name, status and example flag of every saved claim, in order."""
+    return [
+        (c["name"], c["status"], c.get("example", False)) for c in records["claims"]
+    ]
 
 
 @pytest.mark.parametrize("name", SETS)
@@ -108,6 +123,26 @@ def test_static_export_reads_frozen_records(name, tmp_path):
     with SavedNotebook(project / "Compat.lean") as saved:
         snapshot = saved.snapshot()
     assert snapshot["preview"]["recorded"] is True
+
+
+def test_frozen_provider_sections_load():
+    """The provider set's evidence, decision, view and failure sections load.
+
+    Each holds the one entry the 0.2.3 service saved for the notebook's one
+    directive of its kind. The claims were checked by the same build from the
+    same source as the core set's, so they and their statuses are the same.
+    """
+    _, records = _loaded("glitnir-0.2.3-provider")
+    _, core = _loaded("glitnir-0.2.3")
+    for read in (
+        saved_evidence,
+        saved_decisions,
+        saved_views,
+        saved_evidence_failures,
+        saved_decision_failures,
+    ):
+        assert len(read(records)) == 1, read.__name__
+    assert _claims(records) == _claims(core)
 
 
 def test_the_corpus_source_is_identical_in_every_set():

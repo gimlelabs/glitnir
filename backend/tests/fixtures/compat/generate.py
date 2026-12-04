@@ -4,14 +4,19 @@ The corpus is a small dependency-free Lake project whose notebook, `Compat.lean`
 is embedded below so every set is checked from the same bytes. The generator
 installs the given wheel into a throwaway venv, builds the project with the
 toolchain that wheel supports, and runs that wheel's own check (and, with
-`--observation`, its proof observation) to write the sidecars. It copies the
-project and the sidecars to `--out` with a `provenance.json`, and refuses to
-touch a set that already has one: a committed set is never regenerated.
+`--observation`, its proof observation) to write the sidecars. With
+`--provider-wheel`, the frozen sample provider is installed beside it, and the
+wheel's own notebook service then runs the notebook's evidence, decision and
+view directives through the routes the editor uses, as described at
+`PROVIDER_NOTE`. It copies the project and the sidecars to `--out` with a
+`provenance.json`, and refuses to touch a set that already has one: a
+committed set is never regenerated.
 
 Tests never run this script. Run it by hand, one Lean job at a time:
 
     python backend/tests/fixtures/compat/generate.py \
-        --wheel WHEEL --out DIR --toolchain 4.36.0 [--observation]
+        --wheel WHEEL --out DIR --toolchain 4.36.0 [--observation] \
+        [--provider-wheel PROVIDER_WHEEL]
 """
 
 import argparse
@@ -19,13 +24,20 @@ import base64
 import hashlib
 import json
 import os
+import re
+import secrets
+import select
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
+import urllib.request
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 #: Wheels this generator may use, by file name. `lean` is the one Lean version
 #: the wheel supports, or None where it was not known when the entry was added
@@ -69,6 +81,59 @@ OBSERVATION_NOTE = (
     "hex) and the source_sha256, exactly as the wheel's own "
     "glitnir/service/proof_steps.py does before saving a run."
 )
+
+#: The frozen sample provider and the digest of its one wheel.
+SAMPLE_PROVIDER = Path(__file__).resolve().parents[1] / "sample_provider"
+PROVIDER_SUMS = SAMPLE_PROVIDER / "SHA256SUMS"
+#: Set to `1`, it makes the sample provider refuse every evidence and decision run.
+FAIL_VARIABLE = "GLITNIR_SAMPLE_PROVIDER_FAIL"
+#: The sections a set written with `--provider-wheel` holds one entry in.
+PROVIDER_SECTIONS = (
+    "evidence",
+    "decisions",
+    "views",
+    "evidence_failures",
+    "decision_failures",
+)
+
+#: Added to the notes of a set written with `--provider-wheel`.
+PROVIDER_NOTE = (
+    "The evidence, decisions, views, evidence_failures and decision_failures "
+    "sections were written by this wheel's own notebook service (its "
+    "glitnir.service.cli serve, which python -m glitnir.notebook serve runs, with "
+    "its replay cache and artifact store in the temporary directory as for the "
+    "check), serving the checked project with the sample provider wheel "
+    "installed beside it, through the routes the editor uses with the X-Glitnir "
+    "header: POST /api/evidence/run and POST /api/decide/run, polled through GET "
+    "/api/notebook, then GET /api/view and GET /api/view/job. A second service, "
+    f"started with {FAIL_VARIABLE}=1, ran the evidence and decision directives "
+    "again: the provider refused both, and the service saved each refusal as a "
+    "failure beside the earlier success. No section was written by calling the "
+    "wheel's with_* functions directly."
+)
+
+#: How long one evidence, decision or view run may take, in seconds.
+RUN_SECONDS = 1800
+
+#: Serves the notebook with the wheel's own service, as `python -m
+#: glitnir.notebook serve FILE --port 0` does, with the caches the check uses.
+SERVER = """\
+import sys
+from pathlib import Path
+
+from glitnir.lean import artifact_store, replay_cache
+
+cache = Path(sys.argv[2])
+replay_cache.cache_directory = lambda: cache / "replay"
+artifact_store.store_directory = lambda: cache / "artifacts"
+
+from glitnir.service.cli import main
+
+sys.exit(main(["serve", sys.argv[1], "--port", "0"]))
+"""
+
+#: Talks to the local service directly, never through a configured proxy.
+_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 LAKEFILE = """\
 name = "compat"
@@ -229,18 +294,225 @@ def _run(arguments: list[str], **kwargs: object) -> subprocess.CompletedProcess:
     return result
 
 
-def _command(wheel: str, out: Path, version: str, observation: bool) -> str:
-    """Describe the generating command without naming any local location."""
+def _provider_sha256(wheel: Path) -> str:
+    """Return the sample provider wheel's digest, verified against SHA256SUMS."""
+    recorded = {}
+    for line in PROVIDER_SUMS.read_text(encoding="utf-8").splitlines():
+        digest, name = line.split(maxsplit=1)
+        recorded[name] = digest
+    if wheel.name not in recorded:
+        raise SystemExit(f"{wheel.name} is not listed in {PROVIDER_SUMS.name}.")
+    actual = _sha256(wheel)
+    if actual != recorded[wheel.name]:
+        raise SystemExit(
+            f"{wheel.name} has SHA-256 {actual}, not {recorded[wheel.name]}."
+        )
+    return actual
+
+
+class _Service:
+    """The wheel's notebook service, serving one notebook until it is closed."""
+
+    def __init__(
+        self, python: Path, notebook: Path, cache: Path, log: Path, *, fail: bool
+    ) -> None:
+        """Start serving `notebook`; with `fail`, the sample provider refuses."""
+        self._token = secrets.token_hex(32)
+        environment = {**os.environ, "GLITNIR_SERVER_TOKEN": self._token}
+        environment.pop(FAIL_VARIABLE, None)
+        if fail:
+            environment[FAIL_VARIABLE] = "1"
+        self._log = log.open("a", encoding="utf-8")
+        self._process = subprocess.Popen(
+            [str(python), "-I", "-u", "-c", SERVER, str(notebook), str(cache)],
+            stdout=subprocess.PIPE,
+            stderr=self._log,
+            text=True,
+            cwd=cache.parent,
+            env=environment,
+        )
+        try:
+            self._port = self._address()
+        except BaseException:
+            self.close()
+            raise
+
+    def _address(self) -> int:
+        """Read the port from the line the service prints once it listens."""
+        assert self._process.stdout is not None
+        ready, _, _ = select.select([self._process.stdout], [], [], 120)
+        line = self._process.stdout.readline() if ready else ""
+        match = re.search(r"http://127\.0\.0\.1:(\d+)/", line)
+        if match is None:
+            raise SystemExit(f"The notebook service did not start: {line!r}")
+        return int(match.group(1))
+
+    def __enter__(self) -> "_Service":
+        """Return the running service."""
+        return self
+
+    def __exit__(self, *exception: object) -> None:
+        """Stop the service."""
+        self.close()
+
+    def close(self) -> None:
+        """Stop the service as Ctrl-C does, so it closes its preview."""
+        if self._process.poll() is None:
+            self._process.send_signal(signal.SIGINT)
+            try:
+                self._process.wait(timeout=120)
+            except subprocess.TimeoutExpired:
+                self._process.kill()
+                self._process.wait()
+        self._log.close()
+
+    def request(self, route: str, body: dict[str, Any] | None = None) -> Any:
+        """GET `route`, or POST `body` to it, as the editor does; return its JSON."""
+        data = None if body is None else json.dumps(body).encode("utf-8")
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{self._port}{route}",
+            data=data,
+            method="GET" if body is None else "POST",
+        )
+        request.add_header("X-Glitnir", self._token)
+        if body is not None:
+            request.add_header("Content-Type", "application/json")
+        try:
+            with _OPENER.open(request, timeout=300) as response:
+                return json.loads(response.read())
+        except urllib.error.HTTPError as error:
+            raise SystemExit(
+                f"{route} answered {error.code}: {error.read().decode()}"
+            ) from None
+
+    def _card(self, section: str, line: int) -> dict[str, Any]:
+        """Return the snapshot's evidence or decision card at `line`."""
+        snapshot = self.request("/api/notebook")
+        [card] = [card for card in snapshot[section] if card["line"] == line]
+        return card
+
+    def run(self, section: str, line: int) -> dict[str, Any]:
+        """Run the evidence or decision directive at `line`; return its settled card.
+
+        Started through `POST /api/evidence/run` or `/api/decide/run`, and
+        polled through `GET /api/notebook` until its card is no longer running.
+        """
+        route = "/api/evidence/run" if section == "evidence" else "/api/decide/run"
+        sha256 = self.request("/api/notebook")["sha256"]
+        self.request(route, {"sha256": sha256, "line": line})
+        deadline = time.monotonic() + RUN_SECONDS
+        while time.monotonic() < deadline:
+            card = self._card(section, line)
+            if card["status"] != "running":
+                return card
+            time.sleep(2)
+        raise SystemExit(f"The {section} run at line {line} did not end.")
+
+    def draw(self, line: int) -> dict[str, Any]:
+        """Draw the view directive at `line` through `GET /api/view`; return it.
+
+        A drawing in progress is polled through `GET /api/view/job`; a view
+        that waited for another one is asked for again once that one ends.
+        """
+        [view] = [
+            v for v in self.request("/api/notebook")["views"] if v["line"] == line
+        ]
+        asked = f"/api/view?cell={view['cell']}&line={line}"
+        answer = self.request(asked)
+        deadline = time.monotonic() + RUN_SECONDS
+        while answer.get("status") in ("drawing", "queued"):
+            if time.monotonic() > deadline:
+                raise SystemExit(f"The view at line {line} was not drawn.")
+            time.sleep(2)
+            polled = self.request(f"/api/view/job?id={answer['job']}")
+            if polled.get("status") in ("drawing", "queued"):
+                continue
+            answer = self.request(asked) if answer["status"] == "queued" else polled
+        return answer
+
+
+def _directive_line(text: str, prefix: str) -> int:
+    """Return the one-based number of the one line of `text` that starts so."""
+    [line] = [
+        number
+        for number, item in enumerate(text.split("\n"), start=1)
+        if item.startswith(prefix)
+    ]
+    return line
+
+
+def _write_provider_sections(python: Path, scratch: Path, project: Path) -> str:
+    """Run every directive of the checked project through the wheel's service.
+
+    The first service saves the evidence, the decision and the drawing; a
+    second, with the provider asked to fail, saves the evidence and decision
+    failures beside them. Returns a summary of what was saved.
+    """
+    notebook = project / "Compat.lean"
+    cache, log = scratch / "cache", scratch / "service.log"
+    evidence = _directive_line(COMPAT, "-- @evidence ")
+    decision = _directive_line(COMPAT, "-- @decide ")
+    view = _directive_line(COMPAT, "-- @view ")
+    with _Service(python, notebook, cache, log, fail=False) as service:
+        card = service.run("evidence", evidence)
+        if card["status"] != "current" or card["run_error"] is not None:
+            raise SystemExit(f"The evidence run failed: {card}")
+        card = service.run("decisions", decision)
+        verification = card["verification"] or {}
+        if card["run_error"] is not None or verification.get("status") != "checked":
+            raise SystemExit(f"The decision run failed: {card}")
+        drawing = service.draw(view)
+        if "svg" not in drawing or drawing.get("uncertain"):
+            raise SystemExit(f"The view was not drawn: {drawing}")
+    with _Service(python, notebook, cache, log, fail=True) as service:
+        for section, line in (("evidence", evidence), ("decisions", decision)):
+            card = service.run(section, line)
+            if card["run_error"] is None:
+                raise SystemExit(f"The failing {section} run succeeded: {card}")
+    records = json.loads((project / RECORDS).read_text(encoding="utf-8"))
+    counts = {section: len(records.get(section) or {}) for section in PROVIDER_SECTIONS}
+    if set(counts.values()) != {1}:
+        raise SystemExit(f"The provider sections hold {counts}, not one entry each.")
+    kinds = [
+        entry["kind"]
+        for section in ("evidence_failures", "decision_failures")
+        for entry in records[section].values()
+    ]
+    if kinds != ["refused", "refused"]:
+        raise SystemExit(f"The failures were saved as {kinds}, not refused.")
+    return json.dumps({"sections": counts, "failures": kinds})
+
+
+def _repository_path(path: Path, placeholder: str) -> str:
+    """Name `path` relative to the repository, or by `placeholder` outside it."""
     repository = Path(__file__).resolve().parents[4]
     try:
-        target = out.resolve().relative_to(repository).as_posix()
+        return path.resolve().relative_to(repository).as_posix()
     except ValueError:
-        target = "<OUT>"
+        return placeholder
+
+
+def _command(
+    wheel: str,
+    out: Path,
+    version: str,
+    observation: bool,
+    provider_wheel: Path | None = None,
+) -> str:
+    """Describe the generating command without naming any local location."""
+    target = _repository_path(out, "<OUT>")
     command = (
         "python backend/tests/fixtures/compat/generate.py "
         f"--wheel <WHEEL_DIR>/{wheel} --out {target} --toolchain {version}"
     )
-    return command + (" --observation" if observation else "")
+    if observation:
+        command += " --observation"
+    if provider_wheel is not None:
+        where = _repository_path(
+            provider_wheel, f"<PROVIDER_WHEEL_DIR>/{provider_wheel.name}"
+        )
+        command += f" --provider-wheel {where}"
+    return command
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -250,10 +522,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--toolchain", required=True, help="Lean version, 4.36.0")
     parser.add_argument("--observation", action="store_true")
+    parser.add_argument("--provider-wheel", type=Path, help="the sample provider")
     arguments = parser.parse_args(argv)
 
     wheel: Path = arguments.wheel
     out: Path = arguments.out
+    provider_wheel: Path | None = arguments.provider_wheel
     source_sha = hashlib.sha256(COMPAT.encode("utf-8")).hexdigest()
     if source_sha != SOURCE_SHA256:
         raise SystemExit(f"Compat.lean has SHA-256 {source_sha}, not the frozen one.")
@@ -267,6 +541,7 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit(f"{wheel.name} has SHA-256 {actual_sha}, not {expected_sha}.")
     if supported is not None and version != supported:
         raise SystemExit(f"{wheel.name} supports Lean {supported}, not {version}.")
+    provider_sha = None if provider_wheel is None else _provider_sha256(provider_wheel)
     if (out / "provenance.json").exists():
         raise SystemExit(f"{out} already holds a record set; sets are frozen.")
     toolchain = _toolchain(version)
@@ -282,6 +557,7 @@ def main(argv: list[str] | None = None) -> int:
         _run(
             [uv, "pip", "install", "--python", str(python)]
             + ["--no-index", "--no-deps", str(wheel)]
+            + ([] if provider_wheel is None else [str(provider_wheel)])
         )
         project = scratch_path / "compat"
         _write_project(project, version)
@@ -305,6 +581,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"build {built - started:.1f} s, check {finished - built:.1f} s")
         # Parse before copying, so a bad summary never leaves a partial set.
         glitnir_version = json.loads(checked.stdout.strip().splitlines()[-1])["version"]
+        if provider_wheel is not None:
+            print(_write_provider_sections(python, scratch_path, project))
+            print(f"provider sections {time.monotonic() - finished:.1f} s")
 
         names = PROJECT_FILES + (RECORDS,)
         if arguments.observation:
@@ -313,15 +592,24 @@ def main(argv: list[str] | None = None) -> int:
             (out / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(project / name, out / name)
 
-    provenance = {
+    notes = NOTES + (" " + OBSERVATION_NOTE if arguments.observation else "")
+    provenance: dict[str, Any] = {
         "glitnir_version": glitnir_version,
         "wheel": wheel.name,
         "wheel_sha256": actual_sha,
+    }
+    if provider_wheel is not None:
+        provenance["provider_wheel"] = provider_wheel.name
+        provenance["provider_wheel_sha256"] = provider_sha
+        notes += " " + PROVIDER_NOTE
+    provenance |= {
         "toolchain": f"leanprover/lean4:v{version}",
         "generated": datetime.now(UTC).date().isoformat(),
-        "command": _command(wheel.name, out, version, arguments.observation),
+        "command": _command(
+            wheel.name, out, version, arguments.observation, provider_wheel
+        ),
         "release_status": entry["release_status"],
-        "notes": NOTES + (" " + OBSERVATION_NOTE if arguments.observation else ""),
+        "notes": notes,
     }
     (out / "provenance.json").write_text(
         json.dumps(provenance, indent=2) + "\n", encoding="utf-8"

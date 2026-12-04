@@ -39,6 +39,18 @@ core-only check reads as ordinary Lean comments.
   release-candidate wheel (a draft, unpublished; its assets were verified
   against the candidate manifest). Holds `Compat.glitnir.json` and the
   proof-observation sidecar `Compat.glitnir-observations.json`.
+- `records/glitnir-0.2.3-provider/`: written by the same 0.2.3 candidate wheel,
+  with the frozen sample provider (`../sample_provider/`) installed beside it.
+  Its `Compat.glitnir.json` holds the same check's claims plus one entry in each
+  of `evidence`, `decisions`, `views`, `evidence_failures` and
+  `decision_failures`. The candidate's own notebook service wrote those
+  sections through the routes the editor uses: it ran the evidence and the
+  decision, drew the view, and then, in a second service started with
+  `GLITNIR_SAMPLE_PROVIDER_FAIL=1`, ran the evidence and the decision again,
+  which the provider refused. A failure saved after a success keeps both, so
+  each failure section holds that refusal beside the success. The decision's
+  block was checked by the candidate's kernel check. `provenance.json` names
+  both wheels and how each section was written.
 
 The published releases are 0.1.18 and 0.2.1, from the old repository. Their
 wheels were not available offline when this corpus was created, so they have
@@ -47,7 +59,8 @@ fetched and its digest verified, add its set with the command below, into
 `records/glitnir-VERSION/`.
 
 Each set's `provenance.json` names the wheel by file name and SHA-256, its
-`release_status`, the toolchain, the generation date and the command.
+`release_status`, the toolchain, the generation date and the command. A set
+written with a provider also names the provider wheel and its SHA-256.
 
 ## Frozen
 
@@ -63,8 +76,16 @@ wheel into a throwaway venv (`uv`, no index, no dependencies), writes the
 project into a temporary directory, builds it with `lake`, and runs that wheel's
 own `check_project`, `environment_fingerprint`, `records_from_check` and
 `save_records` (and, with `--observation`, `trace_file` and `save_observation`).
-It needs the matching Lean toolchain installed with elan and the platform
-sandbox. Run one Lean job at a time. From the repository root:
+With `--provider-wheel`, it verifies that wheel against
+`../sample_provider/SHA256SUMS`, installs it beside the core wheel and, after
+the check, serves the project with the core wheel's own notebook service (what
+`python -m glitnir.notebook serve` runs) to write the provider sections, as
+described for `glitnir-0.2.3-provider` above; it refuses to write the set
+unless each of those sections holds exactly one entry and both failures were
+saved as refusals. The service keeps its caches in the temporary directory,
+as the check does. It needs the matching Lean toolchain installed with elan
+and the platform sandbox. Run one Lean job at a time. From the repository
+root:
 
 ```sh
 python backend/tests/fixtures/compat/generate.py \
@@ -76,6 +97,12 @@ python backend/tests/fixtures/compat/generate.py \
   --wheel WHEEL_DIR/glitnir-0.2.3-py3-none-any.whl \
   --out backend/tests/fixtures/compat/records/glitnir-0.2.3 \
   --toolchain 4.36.0 --observation
+
+python backend/tests/fixtures/compat/generate.py \
+  --wheel WHEEL_DIR/glitnir-0.2.3-py3-none-any.whl \
+  --out backend/tests/fixtures/compat/records/glitnir-0.2.3-provider \
+  --toolchain 4.36.0 \
+  --provider-wheel backend/tests/fixtures/sample_provider/glitnir_sample_provider-1.0.0-py3-none-any.whl
 ```
 
 To add a set for another build, make sure its wheel's file name, SHA-256,

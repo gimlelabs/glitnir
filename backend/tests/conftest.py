@@ -5,7 +5,8 @@ import hashlib
 import importlib
 import os
 import shutil
-from collections.abc import Callable
+import sys
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import NoReturn
 
@@ -19,6 +20,10 @@ from glitnir.service.preview import SourcePreviewService
 
 #: The frozen compatibility corpus: record sets written by earlier builds.
 COMPAT = Path(__file__).parent / "fixtures" / "compat"
+
+#: The frozen sample provider's directory and its one wheel.
+SAMPLE_PROVIDER = Path(__file__).parent / "fixtures" / "sample_provider"
+SAMPLE_WHEEL = SAMPLE_PROVIDER / "glitnir_sample_provider-1.0.0-py3-none-any.whl"
 
 #: `Example.Helper` as `prepared_lean_project` builds it.
 EXAMPLE_HELPER = "def helper : Nat := 1\n"
@@ -266,6 +271,19 @@ def no_startup_sweep(monkeypatch):
 def no_caffeinate(monkeypatch):
     """Start no caffeinate, which tests patching `subprocess.Popen` would catch."""
     monkeypatch.setattr("glitnir.lean.awake._enabled", lambda: False)
+
+
+@pytest.fixture
+def sample_provider_wheel(monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    """Put the frozen sample provider's wheel on `sys.path`, as if installed.
+
+    Python imports the package and reads its entry point from the wheel
+    itself. Its module is forgotten afterwards, with the wheel off the path.
+    """
+    monkeypatch.syspath_prepend(str(SAMPLE_WHEEL))
+    importlib.invalidate_caches()
+    yield SAMPLE_WHEEL
+    sys.modules.pop("glitnir_sample_provider", None)
 
 
 @pytest.fixture
