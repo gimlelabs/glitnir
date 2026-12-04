@@ -145,18 +145,30 @@ session):
 The expected-on-screen state of each claim card after each task of the session
 script, for a participant who completes every task as written. "KC" is **Kernel
 checked**, "CS" **Contains sorry**, "AA" **Additional assumptions**, "OOD" the
-**Out of date** pill and "NR" the **Not rechecked** pill. A dash means no pill.
+**Out of date** pill, "NR" the **Not rechecked** pill and "UV" **Unverified**.
+A dash means no matching saved-result pills, not a current checked result.
 The [session script](../../../docs/reader-trial.md#session-script)'s per-task
 "Expected on screen" tables describe the rest of the screen.
 
 | Claim | T1 (no check yet) | After T2 | After T4 | After T6 | After T7 | After T10 |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 `oddSum_first_values` | — | KC | KC | KC | KC | KC |
-| 2 `oddSum_succ` | — | KC | KC | KC | KC | KC |
-| 3 `oddSum_eq_square` | — | KC | KC | KC, OOD | KC | KC |
-| 4 `oddSum_le_two_pow` | — ("Unfinished: contains a proof placeholder.") | CS | CS, NR | CS, OOD, NR | CS | CS, OOD |
-| 5 `oddSum_add_mod_four` | — | AA | AA, NR | AA, OOD, NR | AA | AA, OOD |
-| **Needs review** bar | hidden | 2 items | 2 items | 3 items | 2 items | 2 items |
+| 1 `oddSum_first_values` | — | KC, UV | KC, UV | KC, UV | KC, UV | KC, UV |
+| 2 `oddSum_succ` | — | KC, UV | KC, UV | KC, UV | KC, UV | KC, UV |
+| 3 `oddSum_eq_square` | — | KC, UV | KC, UV | — | KC, UV | KC, UV |
+| 4 `oddSum_le_two_pow` | — ("Unfinished: contains a proof placeholder.") | CS, UV | CS, OOD, NR | CS, OOD, NR | CS, UV | — |
+| 5 `oddSum_add_mod_four` | — | AA, UV | AA, OOD, NR | AA, OOD, NR | AA, UV | AA, OOD |
+| **Needs review** bar | hidden | 5 items | 5 items | 4 items | 5 items | 4 items |
+
+These states were technically rehearsed with Lean 4.36.0 and the actual-input
+freshness model. Lake build-input provenance remains **Unverified**, even when
+all captured bytes match. Checking again creates new proof observations; it
+does not supply missing build provenance. Background comparison can briefly
+show a pending state; confirm the settled state before scoring.
+
+Editing a declaration withholds its matching saved-result card: claim 3 at T6
+and claim 4 at T10 show source without an earlier verdict attached to the new
+text. Claims 4 and 5 already have **Out of date** at T4; T6 does not newly add
+it. T10 demonstrates invalidation of the later claim 5.
 
 T9's exported page shows the "After T7" column and never changes. T4 checks
 lines 1–46; claims 4 and 5 then also read "Not rechecked: the last check covered
