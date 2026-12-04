@@ -307,6 +307,24 @@ def test_records_that_would_not_read_back_are_never_saved(tmp_path: Path, broken
     assert sorted(path.name for path in tmp_path.iterdir()) == ["Note.glitnir.json"]
 
 
+def test_records_too_large_to_read_back_are_never_saved(tmp_path: Path, monkeypatch):
+    """Records over the size `load_records` reads are refused before writing."""
+    notebook = tmp_path / "Note.lean"
+    records = records_from_check(TEXT, RESULT, FP)
+    save_records(notebook, records)
+    before = records_path(notebook).read_bytes()
+    size = len(_serialised(records).encode("utf-8"))
+    monkeypatch.setattr(check_records, "_MAX_RECORDS", size - 1)
+    with pytest.raises(ValueError) as refused:
+        save_records(notebook, records)
+    assert str(refused.value) == RESULTS_TOO_LARGE
+    assert records_path(notebook).read_bytes() == before
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["Note.glitnir.json"]
+    monkeypatch.setattr(check_records, "_MAX_RECORDS", size)
+    save_records(notebook, records)
+    assert load_records(notebook) == records
+
+
 def test_records_saved_are_flushed_to_disk_before_and_after_replacing(
     tmp_path: Path, durable_writes: list[str]
 ):

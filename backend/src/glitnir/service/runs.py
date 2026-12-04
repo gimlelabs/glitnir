@@ -736,9 +736,9 @@ class DirectiveRuns:
                     directive["key"],
                     self._context.path,
                 )
+                save_records(self._context.path, records)
             except ValueError as failure:
                 raise SnapshotError(str(failure)) from failure
-            save_records(self._context.path, records)
         with self._context.state_lock:
             self._run_errors.pop(directive["key"], None)
         return str(directive["key"])

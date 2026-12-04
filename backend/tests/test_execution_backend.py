@@ -482,10 +482,14 @@ def test_provider_progress_is_printed_without_control_characters(
 ) -> None:
     """A progress line keeps tabs but no escape, bell, return or newline.
 
-    It is capped at 500 characters; the result's own message is the
-    provider's, unchanged.
+    Nor does it keep format characters (a right-to-left override, a zero-width
+    joiner) or line and paragraph separators. It is capped at 500 characters;
+    the result's own message is the provider's, unchanged.
     """
-    message = "\x1b[2J\x1b]0;title\x07step\tone\r\nnext\x7f\x9b31m" + "x" * 600
+    message = (
+        "\x1b[2J\x1b]0;title\x07step\tone\r\nnext\x7f\x9b31m"
+        "\u202edesrever\u200d\u2028line\u2029para\ufeff" + "x" * 600
+    )
 
     def check(*args: object, progress: Callable[[str], None], **kwargs: object):
         """Report one hostile progress line, then a result with the same text."""
@@ -496,7 +500,7 @@ def test_provider_progress_is_printed_without_control_characters(
     assert cli.main(["check", str(_source(tmp_path))]) == 0
     captured = capsys.readouterr()
     shown = captured.err.removeprefix(CHECKING + "\n").removesuffix("\n")
-    expected = "[2J]0;titlestep\tonenext31m" + "x" * 600
+    expected = "[2J]0;titlestep\tonenext31mdesreverlinepara" + "x" * 600
     assert shown == expected[:500]
     assert len(shown) == 500
     assert json.loads(captured.out)["message"] == message

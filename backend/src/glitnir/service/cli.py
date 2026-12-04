@@ -9,7 +9,7 @@ Usage::
 ``check`` elaborates the saved file in its Lake project and prints the result
 as JSON; it writes nothing. Under an execution provider it names the provider
 on stderr, prints the provider's progress as bounded lines without control
-characters, and reports a result the provider returns only once it is well
+or format characters, and reports a result the provider returns only once it is well
 formed, names the checked source and reports `checked` only for theorems that
 use Lean's own axioms. ``serve`` starts the editor API at
 ``http://127.0.0.1:PORT/``; it does not serve a browser UI.
@@ -48,19 +48,25 @@ OBSERVATION_REPORT_FORMAT = "glitnir.proof-observation-report/v1"
 _THEOREM_STATUSES = ("checked", "admitted", "assumptions")
 #: The most characters of one provider progress line the command prints.
 _MAX_PROGRESS = 500
+#: Unicode categories removed from progress lines: control and format
+#: characters, and line and paragraph separators.
+_HIDDEN_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})
 
 
 def _progress_line(message: object) -> str:
     """Return a provider's progress message as one bounded line for stderr.
 
     Control characters other than tab (escape sequences, carriage returns,
-    newlines) are removed, so the provider cannot move the cursor or forge
-    other lines, and at most `_MAX_PROGRESS` characters are kept.
+    newlines), format characters (such as a right-to-left override) and line
+    and paragraph separators are removed, so the provider cannot move the
+    cursor, reorder what is shown or forge other lines, and at most
+    `_MAX_PROGRESS` characters are kept.
     """
     kept = "".join(
         character
         for character in str(message)
-        if character == "\t" or unicodedata.category(character) != "Cc"
+        if character == "\t"
+        or unicodedata.category(character) not in _HIDDEN_CATEGORIES
     )
     return kept[:_MAX_PROGRESS]
 

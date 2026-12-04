@@ -280,6 +280,27 @@ def test_a_changed_source_is_still_out_of_date(saved: Path, nothing_runs) -> Non
     assert [card["status"] for card in snapshot["evidence"]] == ["stale"]
 
 
+def test_a_static_page_carries_no_records_error(tmp_path: Path, nothing_runs) -> None:
+    """A gallery shows saved results as recorded; an unreadable file has none.
+
+    The editor's preview says why its records file is not read; a static
+    snapshot of the same notebook carries no such editor advice.
+    """
+    path = tmp_path / "A.lean"
+    path.write_text(TEXT)
+    records_path(path).write_text("not json")
+    with SavedNotebook(path) as notebook:
+        assert notebook.snapshot()["records_error"] is None
+    service = SourcePreviewService(path)
+    try:
+        assert service.snapshot()["records_error"] == (
+            "A.glitnir.json exists but cannot be read; move it aside (rename it) "
+            "before saving results."
+        )
+    finally:
+        service.close()
+
+
 def test_cards_show_saved_results_without_run_prompts(
     saved: Path, nothing_runs
 ) -> None:

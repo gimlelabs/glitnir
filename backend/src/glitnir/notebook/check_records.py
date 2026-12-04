@@ -383,16 +383,18 @@ def save_records(notebook: Path, records: Records) -> None:
     Every writer of the records file saves through here.
 
     Raises:
-        ValueError: `load_records` would not read ``records`` back (another
-            format, or not `well_formed`), with `RESULTS_MALFORMED`. Nothing
-            is then written, so the file saved before stays byte for byte.
+        ValueError: `load_records` would not read ``records`` back: another
+            format or not `well_formed` (`RESULTS_MALFORMED`), or larger than
+            it reads (`RESULTS_TOO_LARGE`). Nothing is then written, so the
+            file saved before stays byte for byte.
     """
     if records.get("format") != FORMAT or not well_formed(dict(records)):
         raise ValueError(RESULTS_MALFORMED)
+    encoded = _serialised(records).encode("utf-8")
+    if len(encoded) > _MAX_RECORDS:
+        raise ValueError(RESULTS_TOO_LARGE)
     # The sidecar is shared like the notebook, not private like a temp file.
-    replace_file(
-        records_path(notebook), _serialised(records).encode("utf-8"), mode=0o644
-    )
+    replace_file(records_path(notebook), encoded, mode=0o644)
 
 
 def records_from_check(

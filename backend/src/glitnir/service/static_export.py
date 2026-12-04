@@ -161,10 +161,12 @@ class SavedNotebook:
         is compared only with the saved source: one whose source changed
         since it was saved is out of date, one saved under no known
         environment is out of date too, and every other one is shown as
-        recorded. ``preview.recorded`` is True and ``preview.notice`` is
-        `RECORDED_NOTICE`, with why the source is shown whole if it is. A
-        claim's ``current`` and an evidence card's ``"current"`` status mean
-        "recorded for this source"; the renderer words them so.
+        recorded. ``records_error`` is always None: a records file that
+        cannot be read shows no saved results. ``preview.recorded`` is True
+        and ``preview.notice`` is `RECORDED_NOTICE`, with why the source is
+        shown whole if it is. A claim's ``current`` and an evidence card's
+        ``"current"`` status mean "recorded for this source"; the renderer
+        words them so.
         ``preview.project`` names the project's kind and declared toolchain,
         and its root relative to the notebook's directory, so the snapshot
         holds no local absolute path of it.
@@ -188,6 +190,9 @@ class SavedNotebook:
         preview["recorded"] = True
         preview["notice"] = fallback_notice(RECORDED_NOTICE, split_cells(text)[1])
         preview["project"] = _neutral_project(preview["project"], self.path)
+        # Saved results are shown as recorded: an unreadable records file
+        # simply has none, and the editor's advice about it does not apply.
+        snapshot["records_error"] = None
         if not run_prompts:
             for card in [*snapshot["evidence"], *snapshot["decisions"]]:
                 card["unavailable"] = None
