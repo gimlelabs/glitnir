@@ -207,6 +207,8 @@ class _Unserializable:
         {"status": "unavailable", "message": None, "theorems": []},
         {"status": "unavailable", "message": "down"},
         {"status": "checked_snapshot", "theorems": [], "extra": _Unserializable()},
+        {"status": "checked_snapshot", "theorems": [], "stage_ms": {"x": float("nan")}},
+        {"status": "checked_snapshot", "theorems": [], "stage_ms": {"x": float("inf")}},
     ],
 )
 def test_the_check_command_refuses_a_malformed_provider_result(
@@ -236,6 +238,23 @@ def test_a_provider_that_raises_never_shows_its_exception(
     assert captured.out == ""
     assert captured.err == f"{CHECKING}\nerror: Execution provider demo failed.\n"
     assert "secret" not in captured.out + captured.err
+
+
+def test_a_configuration_that_raises_is_reported_without_its_exception(
+    monkeypatch,
+) -> None:
+    """The settings error names the provider, never the exception or its cause."""
+
+    def configured() -> None:
+        """Fail as a provider reading its credentials would."""
+        raise RuntimeError("secret")
+
+    _select(monkeypatch, lambda *a, **k: None, configured)
+    with pytest.raises(ValueError, match="could not be configured") as raised:
+        execution.from_environment()
+    assert "secret" not in str(raised.value)
+    assert raised.value.__cause__ is None
+    assert raised.value.__suppress_context__
 
 
 def test_a_provider_whose_configuration_raises_never_shows_its_exception(

@@ -85,7 +85,8 @@ def _provider_result(
 ) -> CheckOutcome | None:
     """Check with the selected provider and return a result fit to report.
 
-    A malformed result, or one JSON cannot encode, becomes an unavailable one.
+    A malformed result, or one strict JSON cannot encode (NaN and infinity
+    included), becomes an unavailable one.
     When the provider raises, this says so on stderr and returns None; the
     exception's text is never shown, since it may hold credentials.
     """
@@ -102,7 +103,7 @@ def _provider_result(
         return None
     if _well_formed(result):
         try:
-            json.dumps(result)
+            json.dumps(result, allow_nan=False)
         except (TypeError, ValueError, RecursionError):
             pass
         else:
@@ -231,7 +232,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         if remote is None:
             return 2
         result = remote
-    print(json.dumps(result))
+    # A provider's result was probed above, so strict encoding cannot fail.
+    print(json.dumps(result, allow_nan=provider is None))
     if result["status"] != "checked_snapshot":
         return 2
     complete = not result.get("withheld")
