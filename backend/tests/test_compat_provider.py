@@ -2,8 +2,9 @@
 
 Its wheel was built once and is never rebuilt within 1.x
 (`fixtures/sample_provider/README.md`): it is the old consumer that later core
-changes must keep working with. Nothing here runs Lean; what Lean printed for
-its commands is in the `glitnir-0.2.3-provider` record set.
+changes must keep working with. Only the live test runs Lean; the others
+compare with what Lean printed for its commands, saved in the
+`glitnir-0.2.3-provider` record set.
 """
 
 import hashlib
@@ -11,12 +12,26 @@ import json
 import re
 import sys
 import threading
+import time
 import zipfile
 from pathlib import Path
 
 import pytest
-from conftest import COMPAT, SAMPLE_PROVIDER, SAMPLE_WHEEL
+from conftest import (
+    COMPAT,
+    SAMPLE_PROVIDER,
+    SAMPLE_WHEEL,
+    build_compat_project,
+    settle,
+)
 
+from glitnir.notebook.check_records import load_records
+from glitnir.notebook.directives import (
+    decision_directives,
+    evidence_directives,
+    view_directives,
+)
+from glitnir.preview.snapshot import indexed_cells
 from glitnir.providers import (
     DecisionProvider,
     EvidenceProvider,
@@ -28,14 +43,18 @@ from glitnir.providers.outcomes import (
     checked_drawing,
     checked_evidence,
 )
+from glitnir.service.preview import SourcePreviewService
 
 #: How each of the provider's Lean commands prints: one string literal, exactly.
 PRINTING = re.compile(r'#eval IO\.print "((?:[^"\\]|\\.)*)"')
 #: The one environment variable the provider reads, and its refusal.
 FAIL_VARIABLE = "GLITNIR_SAMPLE_PROVIDER_FAIL"
 FAILURE = "The sample provider was asked to fail."
-#: The records file the 0.2.3 service wrote with this provider installed.
-PROVIDER_RECORDS = COMPAT / "records" / "glitnir-0.2.3-provider" / "Compat.glitnir.json"
+#: The record set and records file the 0.2.3 service wrote with this provider.
+PROVIDER_SET = COMPAT / "records" / "glitnir-0.2.3-provider"
+PROVIDER_RECORDS = PROVIDER_SET / "Compat.glitnir.json"
+#: How long one live evidence, decision or view run may take, in seconds.
+RUN_SECONDS = 600
 
 
 def _printed(command: str, marker: str) -> str:
@@ -157,3 +176,73 @@ def test_frozen_provider_refuses_when_asked_to_fail(monkeypatch):
     with pytest.raises(ValueError) as refused:
         decision.decide(goal, threading.Event())
     assert str(refused.value) == FAILURE
+
+
+def _drawn(service: SourcePreviewService, cell: int, line: int) -> dict:
+    """Ask for the view at `line` as the editor does; return the finished answer.
+
+    A drawing in progress is polled through `view_job`; a view that waited for
+    another one is asked for again once that one ends.
+    """
+    answer = service.view(cell, line)
+    deadline = time.monotonic() + RUN_SECONDS
+    while answer.get("status") in ("drawing", "queued"):
+        assert time.monotonic() < deadline, answer
+        time.sleep(1)
+        polled = service.view_job(answer["job"])
+        if polled.get("status") in ("drawing", "queued"):
+            continue
+        answer = service.view(cell, line) if answer["status"] == "queued" else polled
+    return dict(answer)
+
+
+def test_live_frozen_provider_runs_through_the_core(
+    tmp_path, project_toolchain, sample_provider_wheel, monkeypatch
+):
+    """Today's core runs the frozen provider's evidence, decision and view.
+
+    The provider set's project, built with this build's Lean and without its
+    saved sidecars, is served by the editor's preview service with the frozen
+    wheel discovered through its entry point. Its evidence, decision and view
+    run through the service's entry points, as the editor's routes call them,
+    and save what 0.2.3 saved: the evidence snapshot, the decision outcome
+    (whose block the kernel check accepts) and the drawing's SVG.
+    """
+    monkeypatch.delenv(FAIL_VARIABLE, raising=False)
+    monkeypatch.delenv("GLITNIR_EXECUTION_BACKEND", raising=False)
+    root = tmp_path / "project"
+    source = build_compat_project(root, project_toolchain, PROVIDER_SET)
+    text = source.read_text(encoding="utf-8")
+    sha256 = hashlib.sha256(text.encode()).hexdigest()
+    cells = indexed_cells(text)
+    [evidence] = evidence_directives(cells, text)
+    [decision] = decision_directives(cells, text)
+    [view] = view_directives(cells, text)
+    frozen = json.loads(PROVIDER_RECORDS.read_text(encoding="utf-8"))
+
+    service = SourcePreviewService(source)
+    try:
+        assert service.run_evidence(sha256, evidence["line"]) == evidence["key"]
+        settle(service, timeout=RUN_SECONDS)
+        assert service.run_decision(sha256, decision["line"]) == decision["key"]
+        settle(service, timeout=RUN_SECONDS)
+        drawing = _drawn(service, view["cell"], view["line"])
+        snapshot = service.snapshot()
+    finally:
+        service.close()
+
+    [evidence_card] = snapshot["evidence"]
+    assert evidence_card["run_error"] is None, evidence_card
+    [decision_card] = snapshot["decisions"]
+    assert decision_card["run_error"] is None, decision_card
+    records = load_records(source)
+    assert records is not None
+    saved = records["evidence"][evidence["key"]]["snapshot"]
+    assert saved == frozen["evidence"][evidence["key"]]["snapshot"]
+    decided = records["decisions"][decision["key"]]
+    assert decided["outcome"] == frozen["decisions"][decision["key"]]["outcome"]
+    assert decided["verification"]["status"] == "checked"
+    [frozen_drawing] = frozen["views"].values()
+    assert drawing.get("svg") == frozen_drawing["drawing"]["svg"], drawing
+    assert not drawing.get("uncertain")
+    assert source.read_text(encoding="utf-8") == text

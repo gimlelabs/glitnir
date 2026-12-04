@@ -464,6 +464,43 @@ def build_example_project(root, toolchain, helper=EXAMPLE_HELPER):
     return root
 
 
+#: The corpus project's files a frozen record set holds, besides its sidecars
+#: and its `lean-toolchain`.
+COMPAT_PROJECT_FILES = (
+    "lakefile.toml",
+    "Compat.lean",
+    "Other.lean",
+    "assets/figure.png",
+)
+
+
+def build_compat_project(root: Path, toolchain: Path, record: Path) -> Path:
+    """Copy the corpus project of the frozen set `record` to `root` and build it.
+
+    The sidecars are left behind, and `lean-toolchain` declares the one Lean
+    version this build supports (`TOOLCHAIN`), not the frozen set's. Returns
+    the notebook.
+    """
+    import subprocess
+
+    from glitnir.lean.project_inspection import TOOLCHAIN
+
+    for name in COMPAT_PROJECT_FILES:
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(record / name, root / name)
+    (root / "lean-toolchain").write_text(TOOLCHAIN + "\n")
+    result = subprocess.run(
+        [str(toolchain / "bin/lake"), "--keep-toolchain", "build"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        timeout=300,
+        env={**os.environ, "LEAN_SYSROOT": str(toolchain)},
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    return root / "Compat.lean"
+
+
 @pytest.fixture
 def prepared_lean_project(tmp_path, project_toolchain):
     """Build a test-owned minimal project with the installed adapter toolchain."""
