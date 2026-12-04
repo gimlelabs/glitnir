@@ -18,7 +18,15 @@ import pytest
 from conftest import COMPAT, check_and_wait, fake_result, patch_service_name
 
 import glitnir.execution as execution
+from glitnir.notebook.check_records import (
+    records_path,
+    save_records,
+    saved_evidence,
+    unreadable_reason,
+    with_evidence,
+)
 from glitnir.service import cli
+from glitnir.service import preview as source_preview
 from glitnir.service.cli import _observation_report
 from glitnir.service.preview import SourcePreviewService
 
@@ -139,6 +147,72 @@ def test_a_full_check_never_replaces_a_directory_at_the_records_path(
         "ok Results could not be saved: A.glitnir.json exists but cannot be read; "
         "fix or remove it before saving check results."
     )
+
+
+def test_a_full_check_never_replaces_a_symlink_at_the_records_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A symlink is not followed: it and its target are left, the result shown."""
+    path = tmp_path / "A.lean"
+    path.write_text(NOTEBOOK)
+    target = tmp_path / "elsewhere.json"
+    target.write_text(_records_with_a_broken_evidence_entry(path))
+    before = target.read_bytes()
+    sidecar = tmp_path / "A.glitnir.json"
+    sidecar.symlink_to(target)
+    check = _checked(path, monkeypatch)
+    assert sidecar.is_symlink()
+    assert target.read_bytes() == before
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "A.glitnir.json",
+        "A.lean",
+        "elsewhere.json",
+    ]
+    assert check["status"] == "checked_snapshot"
+    assert check["message"] == (
+        "ok Results could not be saved: A.glitnir.json exists but cannot be read; "
+        "fix or remove it before saving check results."
+    )
+
+
+#: An evidence entry another process saves while a check is under way.
+EVIDENCE_ENTRY = {
+    "prefix_sha256": "p",
+    "fingerprint": "f" * 64,
+    "provider": "demo",
+    "created": "2026-10-14T00:00:00Z",
+    "snapshot": {
+        "format": "glitnir.evidence/v1",
+        "series": {"times": [0.0], "values": [[1.0]], "names": ["x"]},
+        "finite": True,
+        "provenance": [],
+    },
+}
+
+
+def test_a_full_check_carries_over_records_that_became_readable_meanwhile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Records another process writes after the check's first read are kept.
+
+    The check first finds no records file; another process then saves
+    evidence, just before the check asks whether there is anything to refuse.
+    The check's results are saved with that evidence carried over.
+    """
+    path = tmp_path / "A.lean"
+    path.write_text(NOTEBOOK)
+
+    def written_meanwhile(notebook: Path, action: str) -> str | None:
+        """Save evidence as another process would, then ask as the check does."""
+        save_records(notebook, with_evidence(None, "k", EVIDENCE_ENTRY, ["k"]))
+        return unreadable_reason(notebook, action)
+
+    monkeypatch.setattr(source_preview, "unreadable_reason", written_meanwhile)
+    check = _checked(path, monkeypatch)
+    assert check["message"] == "ok"
+    records = json.loads(records_path(path).read_text())
+    assert [claim["name"] for claim in records["claims"]] == [STUBBED_CLAIM]
+    assert saved_evidence(records) == {"k": EVIDENCE_ENTRY}
 
 
 def _unvalidated_result(*args: object, **kwargs: object) -> dict[str, object]:

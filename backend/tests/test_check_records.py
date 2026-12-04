@@ -516,6 +516,18 @@ def test_a_directory_at_the_records_path_cannot_be_read(tmp_path):
     assert unreadable_reason(notebook, "acting") == CANNOT_BE_READ
 
 
+def test_a_symlink_at_the_records_path_cannot_be_read(tmp_path):
+    """A symlink is never followed, even to a file in an unknown format."""
+    notebook = tmp_path / "N.lean"
+    target = tmp_path / "newer.json"
+    target.write_text(json.dumps({"format": "glitnir.project-checks/v9"}))
+    records_path(notebook).symlink_to(target)
+    assert unreadable_reason(notebook, "acting") == CANNOT_BE_READ
+    records_path(notebook).unlink()
+    records_path(notebook).symlink_to(tmp_path / "missing.json")
+    assert unreadable_reason(notebook, "acting") == CANNOT_BE_READ
+
+
 def test_saving_evidence_names_the_unknown_format_it_refuses(tmp_path):
     notebook = tmp_path / "N.lean"
     content = json.dumps({"format": "glitnir.project-checks/v9", "claims": []})

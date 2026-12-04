@@ -431,6 +431,9 @@ class SourcePreviewService:
                             if reason is not None:
                                 # Shown below as one sentence ending in ".".
                                 raise ValueError(reason.removesuffix("."))
+                            # Another process may have written readable
+                            # records since the first read: carry them over.
+                            previous = load_records(self.path)
                         records = records_from_check(
                             text, result, fingerprint, previous
                         )

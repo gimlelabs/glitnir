@@ -44,15 +44,6 @@ Format `v1` records are still read: they are upgraded on loading to the current
 format, and the one statement they saved for an example, the kernel form,
 becomes its `"kernel_statement"`.
 
-Records are replaced only when they were read, or when nothing is at the
-sidecar path. A records file that exists but cannot be read (malformed, with
-one invalid entry, not a regular file, or in a `glitnir.project-checks/` format
-this version does not know, such as one a later version wrote) is never
-replaced: a check, saving evidence, a decision, a drawing or a failure, and
-discarding a decision all leave it byte for byte, refused with
-`unreadable_reason`'s sentence, which names a format it does not know. A
-check's result is still shown, saying why it was not saved.
-
 Saved evidence follows the same rule, keyed by its directive line: it is
 current while the environment fingerprint and the exact source text up to and
 including the directive are unchanged.
@@ -116,6 +107,17 @@ decision saved or discarded by one of them leaves an older failure in place.
 When saving would make the records too large, it is dropped after the evidence
 failures, before anything is refused; saving a failure never drops either
 failure section, it is refused instead.
+
+Records are replaced only when they were read, or when nothing is at the
+sidecar path. A records file that exists but cannot be read (malformed, with
+one invalid entry, not a regular file, or in a `glitnir.project-checks/` format
+this version does not know, such as one a later version wrote) is never
+replaced: a check, saving evidence, a decision, a drawing or a failure, and
+discarding a decision all leave it byte for byte, refused with
+`unreadable_reason`'s sentence, which names a format it does not know. A
+check's result is still shown, saying why it was not saved. A check that
+finds nothing to refuse reads the records again before it writes, so a file
+that became readable meanwhile is carried over rather than replaced.
 """
 
 import copy
