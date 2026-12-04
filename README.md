@@ -37,12 +37,13 @@ buttons in the preview.
 - **Claim review:** **Next** and **Previous** step through the claims that need
   attention: out of date, not rechecked, containing `sorry`, resting on
   additional assumptions, or where checking stopped.
-- **Checking:** **Check saved file** replays the saved file in Lean's kernel,
-  independently of the project's compiled files, and marks each claim
+- **Checking:** **Check saved file** captures the saved source and resolved
+  inputs, independently kernel-checks the declarations, and marks each claim
   **checked**, **admitted** (it uses `sorry`) or **assumptions** (it uses extra
   axioms). Results are saved beside the notebook in `<Notebook>.glitnir.json`,
-  and stay current in another clone or on another machine with byte-identical
-  builds.
+  and remain readable after moving a checkout. Live currency compares actual
+  captured inputs; missing or unsupported provenance shows **Unverified**.
+  Lake build-input provenance remains Unverified even when compiled bytes match.
 - **Proof steps:** **Show proof steps** in the Notebook Inspector shows the tactic
   and goals before and after each step of the saved proof. An explicit recording
   is saved beside the notebook in `<Notebook>.glitnir-observations.json` and can
@@ -221,6 +222,7 @@ notebooks and the claim graph.
 | `glitnir.memoryLimitMb` | `16384` (16 GB) | Memory limit for every Lean run, in megabytes, between 1024 and 32768. Unless set, Glitnir uses 16384, or 2048 less than the machine's memory when that is smaller. Applies to previews opened after the change. |
 | `glitnir.pythonPath` | empty | Python with the Glitnir backend installed. Empty finds an existing environment. Changing it closes open previews. |
 | `glitnir.offerBackendUpdate` | `true` | After an extension update, offer once to set up the new version's backend. Nothing downloads until you click **Set Up**. |
+| `glitnir.executionBackend` | `local` | Installed execution provider for saved-file checks, or `local`. Other notebook operations stay local. Experimental: values other than `local` may change in any 1.x minor release. |
 
 ## Limits
 

@@ -3,7 +3,9 @@
 This guide is for contributors and maintainers. To install and use Glitnir, see
 the [README](README.md). Pull requests are limited to invited collaborators; see
 [CONTRIBUTING.md](CONTRIBUTING.md). [AGENTS.md](AGENTS.md) holds the repository's
-invariants, its stable interfaces and the release steps.
+invariants, the interface names to review before any rename, and the release
+steps; [docs/1.x-compatibility.md](docs/1.x-compatibility.md) decides what 1.x
+keeps stable.
 
 ## Repository layout
 
@@ -328,7 +330,9 @@ and `extension/media/setup.md`, to a uv release at least two weeks old.
 ## Static export (galleries)
 
 A gallery can publish notebooks from their committed `<Notebook>.glitnir.json`
-without running any checks. `glitnir.service.static_export.SavedNotebook`
+without running any checks. This gallery API is experimental in 1.x (see
+[docs/1.x-compatibility.md](docs/1.x-compatibility.md)): a gallery pins a core
+range no wider than one minor release. `glitnir.service.static_export.SavedNotebook`
 reads a saved notebook and its saved results for the canonical renderer:
 
 - `snapshot(run_prompts=False)` returns the snapshot the renderer reads from
@@ -394,20 +398,20 @@ from glitnir.service.static_export import (
     sibling_exports,
 )
 
-with SavedNotebook(Path("examples/Decay.lean")) as notebook:
+with SavedNotebook(Path("path/to/Notebook.lean")) as notebook:
     snapshot = notebook.snapshot()  # GET /api/notebook
     views = {  # GET /api/view?cell=C&line=L: a drawing, or {"error": ...}
         f"{view['cell']}:{view['line']}": notebook.draw_view(view["cell"], view["line"])
         for view in snapshot["views"]
     }
-output = Path("gallery/Decay.html")
+output = Path("gallery/Notebook.html")
 page = {
     "snapshot": snapshot,
     "views": views,
     "css": export_styles(),
     "siblings": sibling_exports(output.parent, snapshot["references"]),
 }
-Path("decay.json").write_text(json.dumps(page))  # read by your renderer driver
+Path("notebook.json").write_text(json.dumps(page))  # read by your renderer driver
 ```
 
 ### Optional notebook handoffs
