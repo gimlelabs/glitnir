@@ -34,6 +34,7 @@ from glitnir.notebook.check_records import (
     claim_views,
     load_records,
     non_claim_views,
+    unreadable_reason,
 )
 from glitnir.notebook.directives import (
     ViewDirective,
@@ -194,6 +195,8 @@ class Snapshot(TypedDict):
     hoare_proofs: NotRequired[dict[str, HoareProof]]
     project_non_claims: list[NonClaimView]
     project_withheld: WithheldView | None
+    #: Why a records file that exists is not read (and never replaced), or None.
+    records_error: str | None
     checking: list[Any]
     check_errors: dict[str, str]
     reading: bool
@@ -609,6 +612,10 @@ def build_snapshot(
     running, run_errors = state.running, dict(state.run_errors)
     saved_failures = state.saved_failures
     records = load_records(path)
+    # A records file that exists but is not read is kept; the preview says why.
+    records_error = (
+        unreadable_reason(path, "saving results") if records is None else None
+    )
     project_claims: list[ClaimView] = []
     project_non_claims: list[NonClaimView] = []
     if records is not None:
@@ -669,6 +676,7 @@ def build_snapshot(
         "project_claims": project_claims,
         "project_non_claims": project_non_claims,
         "project_withheld": _withheld(records, sha256),
+        "records_error": records_error,
         "checking": [],
         "check_errors": {},
         "reading": False,

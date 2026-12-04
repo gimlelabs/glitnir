@@ -480,7 +480,8 @@
     if (restoreDismissFocus) inspectionBanner.querySelector('[data-act="inspect-dismiss"]')?.focus({preventScroll: true});
     if (project) {
       // The check actions live in the banner, so it stays; it is amber only
-      // when a result needs attention: out of date, withheld or unavailable.
+      // when a result needs attention: out of date, withheld or unavailable,
+      // or a records file that exists but is not read (it is never replaced).
       $('banner').hidden = false;
       const env = d.preview.project;
       const where = `${env.kind === 'lake' ? 'Project: ' + env.root : 'Loose Lean file'}. ${env.toolchain ? 'Declared toolchain: ' + env.toolchain : 'No toolchain declared.'}`;
@@ -489,6 +490,8 @@
         outOfDate ? `${outOfDate} saved result${outOfDate > 1 ? 's are' : ' is'} out of date.` : '',
         d.project_withheld && !covered ? 'Checking stopped before the end of the file.' : '',
         unavailable ? 'The last check could not run.' : '',
+        // Plain text: the banner sets textContent, so nothing here is markup.
+        typeof d.records_error === 'string' ? d.records_error : '',
       ].filter(Boolean);
       $('banner').classList.toggle('quiet', !attention.length);
       // Saved results shown as recorded: nothing here checks or compares them.

@@ -109,6 +109,43 @@ def test_a_full_check_never_replaces_a_records_file_it_cannot_read(
         assert "glitnir.project-checks/v9" in check["message"]
 
 
+@pytest.mark.parametrize("case", UNREADABLE.keys())
+def test_the_preview_names_a_records_file_it_cannot_read(
+    tmp_path: Path, case: str
+) -> None:
+    """The snapshot says why saved results are missing, on every reopen.
+
+    It carries the same sentence a refused save would, for saving results.
+    """
+    path = tmp_path / "A.lean"
+    path.write_text(NOTEBOOK)
+    (tmp_path / "A.glitnir.json").write_text(UNREADABLE[case](path))
+    assert _snapshot(path)["records_error"] == UNREADABLE_REASON[case].replace(
+        "saving check results", "saving results"
+    )
+
+
+def test_the_preview_has_no_records_error_for_no_file_or_a_readable_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nothing at the sidecar path, or records it reads, is no error."""
+    path = tmp_path / "A.lean"
+    path.write_text(NOTEBOOK)
+    assert _snapshot(path)["records_error"] is None
+    _checked(path, monkeypatch)
+    assert (tmp_path / "A.glitnir.json").is_file()
+    assert _snapshot(path)["records_error"] is None
+
+
+def _snapshot(path: Path) -> dict:
+    """The snapshot a fresh preview of `path` shows."""
+    service = SourcePreviewService(path)
+    try:
+        return dict(service.snapshot())
+    finally:
+        service.close()
+
+
 def _checked(
     path: Path, monkeypatch: pytest.MonkeyPatch, result: dict | None = None
 ) -> dict:
