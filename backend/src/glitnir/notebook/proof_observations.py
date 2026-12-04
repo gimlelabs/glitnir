@@ -23,6 +23,7 @@ SUFFIX = ".glitnir-observations.json"
 MAX_SAVED_BYTES = 16 * 1024 * 1024
 _DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 _RUN_ID = re.compile(r"[0-9a-f]{32}\Z")
+_CONTRACT = re.compile(r"glitnir\.[a-z-]+/v[0-9]+")
 _PRODUCER_FIELDS = frozenset(
     {"schema", "glitnir_version", "payload", "toolchain", "observer_sha256"}
 )
@@ -110,22 +111,31 @@ def validate_observation(
     }
 
 
+def _checked_envelope(notebook: Path) -> dict[str, Any] | None:
+    """Read the bounded envelope whose observation its own digest vouches for."""
+    envelope = json.loads(read_regular(observation_path(notebook), MAX_SAVED_BYTES))
+    if not isinstance(envelope, dict) or envelope.get("format") != FORMAT:
+        return None
+    trace = envelope.get("observation")
+    if not isinstance(trace, dict):
+        return None
+    digest = envelope.get("observation_sha256")
+    if (
+        not isinstance(digest, str)
+        or not _DIGEST.fullmatch(digest)
+        or hashlib.sha256(_canonical_bytes(trace)).hexdigest() != digest
+    ):
+        return None
+    return envelope
+
+
 def load_observation(notebook: Path) -> dict[str, Any] | None:
     """Read one bounded envelope; never expose its raw goals before validation."""
     try:
-        envelope = json.loads(read_regular(observation_path(notebook), MAX_SAVED_BYTES))
-        if not isinstance(envelope, dict) or envelope.get("format") != FORMAT:
+        envelope = _checked_envelope(notebook)
+        if envelope is None:
             return None
-        trace = envelope.get("observation")
-        if not isinstance(trace, dict):
-            return None
-        digest = envelope.get("observation_sha256")
-        if (
-            not isinstance(digest, str)
-            or not _DIGEST.fullmatch(digest)
-            or hashlib.sha256(_canonical_bytes(trace)).hexdigest() != digest
-        ):
-            return None
+        trace = envelope["observation"]
         metadata = _metadata(trace)
         created = envelope.get("created")
         if not isinstance(created, str) or len(created) > 40:
@@ -143,6 +153,28 @@ def load_observation(notebook: Path) -> dict[str, Any] | None:
         return {**trace, **metadata, "created": created}
     except (OSError, ValueError, TypeError, RecursionError, UnicodeError):
         return None
+
+
+def foreign_recorder(notebook: Path) -> bool:
+    """Tell an intact sidecar from another recorder contract from a damaged one.
+
+    Only the envelope format, the digest and the producer's schema and payload
+    tags are checked; nothing else in the observation is validated, trusted or
+    returned, so its goals stay hidden.
+    """
+    try:
+        envelope = _checked_envelope(notebook)
+        if envelope is None:
+            return False
+        producer = envelope["observation"].get("producer")
+        if not isinstance(producer, dict):
+            return False
+        tags = (producer.get("schema"), producer.get("payload"))
+        if not all(isinstance(tag, str) and _CONTRACT.fullmatch(tag) for tag in tags):
+            return False
+        return tags != (OBSERVATION_SCHEMA, EXPLANATION_PAYLOAD)
+    except (OSError, ValueError, TypeError, RecursionError, UnicodeError):
+        return False
 
 
 def save_observation(notebook: Path, trace: dict[str, Any]) -> str:

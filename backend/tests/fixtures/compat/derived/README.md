@@ -22,10 +22,10 @@ The edit, applied by the controller of the 1.x contract work:
    encoding reproduces the frozen file byte for byte when nothing is changed.
 
 It stands for an observation saved by a later recorder whose payload this
-reader does not know. Today such a file reads as `unavailable` ("Saved proof
-observation is invalid."), as if it were damaged; a planned fix for foreign
-recorders is tested against this file. `tests/test_known_contract_gaps.py`
-characterizes today's behaviour.
+reader does not know. Such a file reads as `stale` ("The proof recorder
+changed."), with its goals hidden, rather than as damaged.
+`tests/test_known_contract_gaps.py`, `tests/test_compat_observation.py` and
+`tests/test_proof_steps.py` read it.
 
 ## Policy
 

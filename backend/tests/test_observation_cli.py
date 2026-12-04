@@ -7,8 +7,17 @@ from pathlib import Path
 import pytest
 
 from glitnir.lean.proof_trace import producer_identity
-from glitnir.notebook.proof_observations import observation_path, save_observation
+from glitnir.notebook.proof_observations import (
+    foreign_recorder,
+    observation_path,
+    save_observation,
+)
 from glitnir.service import cli
+
+#: What the report says of an intact observation from another recorder contract.
+RECORDER_CHANGED = {"status": "stale", "message": "The proof recorder changed."}
+#: What the report says of a sidecar this reader cannot trust.
+INVALID = {"status": "unavailable", "message": "Saved proof observation is invalid."}
 
 
 def _saved_source(tmp_path: Path) -> Path:
@@ -189,3 +198,102 @@ def test_observation_cli_distinguishes_stale_from_historical_inputs(
     report = json.loads(capsys.readouterr().out)
     assert report["freshness"]["status"] == status
     assert (report["observation"] is not None) is exposes_goals
+
+
+def _rewrite_sidecar(
+    source: Path,
+    producer: dict[str, object],
+    *,
+    envelope_format: str = "glitnir.proof-observations/v1",
+    rehash: bool = True,
+) -> None:
+    """Edit the saved recorder tags, optionally keeping the digest stale."""
+    path = observation_path(source)
+    envelope = json.loads(path.read_text())
+    envelope["format"] = envelope_format
+    envelope["observation"]["producer"].update(producer)
+    if rehash:
+        envelope["observation_sha256"] = hashlib.sha256(
+            json.dumps(
+                envelope["observation"],
+                sort_keys=True,
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode()
+        ).hexdigest()
+    path.write_text(json.dumps(envelope))
+
+
+def _no_comparison(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fail if a report reaches the Lake/Lean input comparison."""
+    monkeypatch.setattr(
+        cli,
+        "trace_freshness",
+        lambda *_args: (_ for _ in ()).throw(AssertionError("unexpected comparison")),
+    )
+
+
+@pytest.mark.parametrize(
+    "producer",
+    [
+        {"schema": "glitnir.proof-observation/v2"},
+        {"payload": "glitnir.explanation/v2"},
+        {"schema": "glitnir.proof-trace/v1", "payload": "glitnir.explain-steps/v3"},
+    ],
+)
+def test_observation_cli_reports_another_recorder_contract_as_stale(
+    tmp_path, monkeypatch, capsys, producer
+):
+    """An intact sidecar from a later recorder contract is historical, not invalid."""
+    source = _saved_source(tmp_path)
+    _rewrite_sidecar(source, producer)
+    _no_comparison(monkeypatch)
+    assert foreign_recorder(source) is True
+    assert cli.main(["observation", str(source)]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["freshness"] == RECORDER_CHANGED
+    assert report["observation"] is None
+
+
+@pytest.mark.parametrize(
+    "producer,options",
+    [
+        ({"payload": "glitnir.explanation/v2"}, {"rehash": False}),
+        (
+            {"payload": "glitnir.explanation/v2"},
+            {"envelope_format": "glitnir.proof-observations/v2"},
+        ),
+        ({"payload": "Glitnir.explanation/v2"}, {}),
+        ({"payload": "glitnir.explanation/v2 "}, {}),
+        ({"schema": None}, {}),
+        ({"payload": ["glitnir.explanation/v2"]}, {}),
+    ],
+    ids=[
+        "stale_digest",
+        "unknown_format",
+        "uppercase_tag",
+        "trailing_space",
+        "null_schema",
+        "non_string_payload",
+    ],
+)
+def test_observation_cli_keeps_an_untrusted_foreign_sidecar_invalid(
+    tmp_path, monkeypatch, capsys, producer, options
+):
+    """A recorder change never excuses a damaged or unrecognised sidecar."""
+    source = _saved_source(tmp_path)
+    _rewrite_sidecar(source, producer, **options)
+    _no_comparison(monkeypatch)
+    assert foreign_recorder(source) is False
+    assert cli.main(["observation", str(source)]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["freshness"] == INVALID
+    assert report["observation"] is None
+
+
+def test_the_current_recorder_contract_is_not_foreign(tmp_path):
+    """Neither a sidecar this reader loads nor a missing one is foreign."""
+    source = _saved_source(tmp_path)
+    assert foreign_recorder(source) is False
+    observation_path(source).unlink()
+    assert foreign_recorder(source) is False

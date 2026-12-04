@@ -1,11 +1,9 @@
 """Pin how old readers treat newer or damaged data, gaps and guards alike.
 
 A full check leaves a records file it cannot read untouched and says why its
-results were not saved, and the check command refuses an execution provider's
-result it cannot validate: those are guards. The remaining test characterizes a
-known gap; passing it confirms the gap, not its resolution. A future fix should
-replace its assertions with a guard: an observation from a newer recorder
-should not read as damaged.
+results were not saved, the check command refuses an execution provider's
+result it cannot validate, and an observation from a newer recorder contract
+reads as stale rather than damaged: all of them are guards.
 """
 
 import hashlib
@@ -263,14 +261,14 @@ def test_a_selected_provider_with_a_malformed_result_is_refused(
     )
 
 
-def test_known_gap_an_observation_from_a_newer_recorder_reads_as_invalid(
+def test_an_observation_from_a_newer_recorder_reads_as_stale(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """An observation with a payload this reader does not know is unavailable.
+    """An observation with a payload this reader does not know is stale.
 
     The sidecar is the derived foreign-recorder fixture: the frozen 0.2.3
-    observation with a newer payload contract. It is reported as damaged
-    rather than as historical, before any Lake/Lean comparison.
+    observation with a newer payload contract. It is reported as historical,
+    not as damaged, and its goals stay hidden, before any Lake/Lean comparison.
     """
 
     def forbidden(*args: object, **kwargs: object) -> None:
@@ -282,5 +280,8 @@ def test_known_gap_an_observation_from_a_newer_recorder_reads_as_invalid(
     shutil.copytree(COMPAT / "records" / "glitnir-0.2.3", project)
     shutil.copyfile(FOREIGN_OBSERVATION, project / FOREIGN_OBSERVATION.name)
     report = _observation_report(project / "Compat.lean")
-    assert report["freshness"]["status"] == "unavailable"
+    assert report["freshness"] == {
+        "status": "stale",
+        "message": "The proof recorder changed.",
+    }
     assert report["observation"] is None

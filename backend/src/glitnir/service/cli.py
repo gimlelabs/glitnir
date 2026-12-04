@@ -33,6 +33,7 @@ from glitnir.lean.results import CheckOutcome, UnavailableResult
 from glitnir.lean.scratch import sweep_stale_scratch
 from glitnir.notebook.proof_observations import (
     FORMAT,
+    foreign_recorder,
     load_observation,
     observation_path,
     validate_observation,
@@ -137,13 +138,15 @@ def _observation_report(notebook: Path) -> dict[str, object]:
         )
     saved = load_observation(notebook)
     if saved is None:
-        status = "unavailable" if observation_path(notebook).exists() else "absent"
-        message = (
-            "Saved proof observation is invalid."
-            if status == "unavailable"
-            else "No saved proof observation."
+        if not observation_path(notebook).exists():
+            return report(
+                {"status": "absent", "message": "No saved proof observation."}
+            )
+        if foreign_recorder(notebook):
+            return report({"status": "stale", "message": "The proof recorder changed."})
+        return report(
+            {"status": "unavailable", "message": "Saved proof observation is invalid."}
         )
-        return report({"status": status, "message": message})
     try:
         validated = validate_observation(notebook, saved)
     except Exception:
