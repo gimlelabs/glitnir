@@ -93,7 +93,15 @@ SHA-256 of the displayed saved source (not a Git commit)">Source hash: aaaaaaaa<
     <main class="document">
       <div class="doc-inner" id="reading-view">
         <div id="claim-graph-mobile"><button type="button" class="secondary" data-act="open-claim-graph" title="">View claim graph</button></div>
-        <div class="chips-row" id="chips-row" aria-label="Claims"><button type="button" data-act="goto" data-id="Demo.k_pos"><span class="dot" data-tone="green"></span> k_pos</button><button type="button" data-act="goto" data-id="Demo.floor"><span class="dot" data-tone="amber"></span> floor</button></div>
+        <details id="claim-navigation" data-compact="false" open="">
+          <summary id="claim-navigation-summary" hidden="">Find a claim · 2 claims</summary>
+          <div id="claim-search-controls" hidden="">
+            <label for="claim-search">Filter claims by name</label>
+            <input id="claim-search" type="search" autocomplete="off" aria-controls="chips-row" aria-describedby="claim-search-status">
+            <p id="claim-search-status" role="status">2 of 2 claims</p>
+          </div>
+          <div class="chips-row" id="chips-row" aria-label="Claims"><button type="button" data-act="goto" data-id="Demo.k_pos" aria-current="true"><span class="dot" data-tone="green"></span> k_pos</button><button type="button" data-act="goto" data-id="Demo.floor" aria-current="false"><span class="dot" data-tone="amber"></span> floor</button></div>
+        </details>
         <div class="banner" id="banner" data-state=""><svg class="ic"><use href="#i-branch"></use></svg><span id="banner-text">1 saved result is out of date.</span><button type="button" id="check-project" title="Check the saved Lean file from start to end">Check saved file</button><button type="button" id="inspect-project" title="Show the Lean toolchain and local dependencies for this file">Show project setup</button></div>
         <div class="banner info" id="project-inspection" role="status" hidden=""></div>
         
@@ -287,7 +295,15 @@ SHA-256 of the displayed saved source (not a Git commit)">Source hash: aaaaaaaa<
     <main class="document">
       <div class="doc-inner" id="reading-view">
         <div id="claim-graph-mobile" hidden=""><button type="button" class="secondary" data-act="open-claim-graph" title="">View claim graph</button></div>
-        <div class="chips-row" id="chips-row" aria-label="Claims"><button type="button" data-act="goto" data-id="Demo.k_pos"><span class="dot" data-tone="green"></span> k_pos</button><button type="button" data-act="goto" data-id="Demo.floor"><span class="dot" data-tone="amber"></span> floor</button></div>
+        <details id="claim-navigation" data-compact="false" open="">
+          <summary id="claim-navigation-summary" hidden="">Find a claim · 2 claims</summary>
+          <div id="claim-search-controls" hidden="">
+            <label for="claim-search">Filter claims by name</label>
+            <input id="claim-search" type="search" autocomplete="off" aria-controls="chips-row" aria-describedby="claim-search-status">
+            <p id="claim-search-status" role="status">2 of 2 claims</p>
+          </div>
+          <div class="chips-row" id="chips-row" aria-label="Claims"><button type="button" data-act="goto" data-id="Demo.k_pos" aria-current="true"><span class="dot" data-tone="green"></span> k_pos</button><button type="button" data-act="goto" data-id="Demo.floor" aria-current="false"><span class="dot" data-tone="amber"></span> floor</button></div>
+        </details>
         <div class="banner" id="banner" data-state=""><svg class="ic"><use href="#i-branch"></use></svg><span id="banner-text">1 saved result is out of date.</span><button type="button" id="check-project" title="Check the saved Lean file from start to end">Check saved file</button><button type="button" id="inspect-project" title="Show the Lean toolchain and local dependencies for this file">Show project setup</button></div>
         <div class="banner info" id="project-inspection" role="status" hidden=""></div>
         
@@ -481,7 +497,15 @@ SHA-256 of the displayed saved source (not a Git commit)">Source hash: aaaaaaaa<
     <main class="document">
       <div class="doc-inner" id="reading-view">
         <div id="claim-graph-mobile"><button type="button" class="secondary" data-act="open-claim-graph" title="">View claim graph</button></div>
-        <div class="chips-row" id="chips-row" aria-label="Claims"><button type="button" data-act="goto" data-id="Demo.k_pos"><span class="dot" data-tone="green"></span> k_pos</button><button type="button" data-act="goto" data-id="Demo.floor"><span class="dot" data-tone="amber"></span> floor</button></div>
+        <details id="claim-navigation" data-compact="false" open="">
+          <summary id="claim-navigation-summary" hidden="">Find a claim · 2 claims</summary>
+          <div id="claim-search-controls" hidden="">
+            <label for="claim-search">Filter claims by name</label>
+            <input id="claim-search" type="search" autocomplete="off" aria-controls="chips-row" aria-describedby="claim-search-status">
+            <p id="claim-search-status" role="status">2 of 2 claims</p>
+          </div>
+          <div class="chips-row" id="chips-row" aria-label="Claims"><button type="button" data-act="goto" data-id="Demo.k_pos" aria-current="true"><span class="dot" data-tone="green"></span> k_pos</button><button type="button" data-act="goto" data-id="Demo.floor" aria-current="false"><span class="dot" data-tone="amber"></span> floor</button></div>
+        </details>
         <div class="banner quiet" id="banner" data-state=""><svg class="ic"><use href="#i-branch"></use></svg><span id="banner-text" hidden=""></span><button type="button" id="check-project" title="Check the saved Lean file from start to end">Check saved file</button><button type="button" id="inspect-project" title="Show the Lean toolchain and local dependencies for this file">Show project setup</button></div>
         <div class="banner info" id="project-inspection" role="status" hidden=""></div>
         
@@ -675,7 +699,15 @@ SHA-256 of the displayed saved source (not a Git commit)">Source hash: aaaaaaaa<
     <main class="document">
       <div class="doc-inner" id="reading-view">
         <div id="claim-graph-mobile" hidden=""><button type="button" class="secondary" data-act="open-claim-graph" title="">View claim graph</button></div>
-        <div class="chips-row" id="chips-row" aria-label="Claims"></div>
+        <details id="claim-navigation" hidden="" data-compact="false" open="">
+          <summary id="claim-navigation-summary" hidden="">Find a claim · 0 claims</summary>
+          <div id="claim-search-controls" hidden="">
+            <label for="claim-search">Filter claims by name</label>
+            <input id="claim-search" type="search" autocomplete="off" aria-controls="chips-row" aria-describedby="claim-search-status">
+            <p id="claim-search-status" role="status">No claims match.</p>
+          </div>
+          <div class="chips-row" id="chips-row" aria-label="Claims"></div>
+        </details>
         <div class="banner quiet" id="banner" data-state=""><svg class="ic"><use href="#i-branch"></use></svg><span id="banner-text" hidden=""></span><button type="button" id="check-project" title="Check the saved Lean file from start to end">Check saved file</button><button type="button" id="inspect-project" title="Show the Lean toolchain and local dependencies for this file">Show project setup</button></div>
         <div class="banner info" id="project-inspection" role="status" hidden=""></div>
         
@@ -826,7 +858,15 @@ SHA-256 of the displayed saved source (not a Git commit)">Source hash: aaaaaaaa<
     <main class="document">
       <div class="doc-inner" id="reading-view">
         <div id="claim-graph-mobile" hidden=""><button type="button" class="secondary" data-act="open-claim-graph" title="">View claim graph</button></div>
-        <div class="chips-row" id="chips-row" aria-label="Claims"></div>
+        <details id="claim-navigation" hidden="" data-compact="false" open="">
+          <summary id="claim-navigation-summary" hidden="">Find a claim · 0 claims</summary>
+          <div id="claim-search-controls" hidden="">
+            <label for="claim-search">Filter claims by name</label>
+            <input id="claim-search" type="search" autocomplete="off" aria-controls="chips-row" aria-describedby="claim-search-status">
+            <p id="claim-search-status" role="status">No claims match.</p>
+          </div>
+          <div class="chips-row" id="chips-row" aria-label="Claims"></div>
+        </details>
         <div class="banner quiet" id="banner" data-state=""><svg class="ic"><use href="#i-branch"></use></svg><span id="banner-text" hidden=""></span><button type="button" id="check-project" title="Check the saved Lean file from start to end">Check saved file</button><button type="button" id="inspect-project" title="Show the Lean toolchain and local dependencies for this file">Show project setup</button></div>
         <div class="banner info" id="project-inspection" role="status" hidden=""></div>
         
@@ -978,7 +1018,15 @@ SHA-256 of the displayed saved source (not a Git commit)">Source hash: aaaaaaaa<
     <main class="document">
       <div class="doc-inner" id="reading-view">
         <div id="claim-graph-mobile" hidden=""><button type="button" class="secondary" data-act="open-claim-graph" title="">View claim graph</button></div>
-        <div class="chips-row" id="chips-row" aria-label="Claims"></div>
+        <details id="claim-navigation" hidden="" data-compact="false" open="">
+          <summary id="claim-navigation-summary" hidden="">Find a claim · 0 claims</summary>
+          <div id="claim-search-controls" hidden="">
+            <label for="claim-search">Filter claims by name</label>
+            <input id="claim-search" type="search" autocomplete="off" aria-controls="chips-row" aria-describedby="claim-search-status">
+            <p id="claim-search-status" role="status">No claims match.</p>
+          </div>
+          <div class="chips-row" id="chips-row" aria-label="Claims"></div>
+        </details>
         <div class="banner" id="banner" hidden="" data-state=""><svg class="ic"><use href="#i-branch"></use></svg><span id="banner-text">0 result no longer matches the file: .</span><button type="button" id="check-project" hidden="" title="Check the saved Lean file from start to end">Check saved file</button><button type="button" id="inspect-project" hidden="" title="Show the Lean toolchain and local dependencies for this file">Show project setup</button></div>
         <div class="banner info" id="project-inspection" role="status" hidden=""></div>
         
@@ -1121,7 +1169,15 @@ SHA-256 of the displayed saved source (not a Git commit)">Source hash: bbbbbbbb<
     <main class="document">
       <div class="doc-inner" id="reading-view">
         <div id="claim-graph-mobile"><button type="button" class="secondary" data-act="open-claim-graph" title="">View claim graph</button></div>
-        <div class="chips-row" id="chips-row" aria-label="Claims"><button type="button" data-act="goto" data-id="t"><span class="dot" data-tone="green"></span> t</button></div>
+        <details id="claim-navigation" data-compact="false" open="">
+          <summary id="claim-navigation-summary" hidden="">Find a claim · 1 claims</summary>
+          <div id="claim-search-controls" hidden="">
+            <label for="claim-search">Filter claims by name</label>
+            <input id="claim-search" type="search" autocomplete="off" aria-controls="chips-row" aria-describedby="claim-search-status">
+            <p id="claim-search-status" role="status">1 of 1 claims</p>
+          </div>
+          <div class="chips-row" id="chips-row" aria-label="Claims"><button type="button" data-act="goto" data-id="t" aria-current="true"><span class="dot" data-tone="green"></span> t</button></div>
+        </details>
         <div class="banner quiet" id="banner" data-state=""><svg class="ic"><use href="#i-branch"></use></svg><span id="banner-text" hidden=""></span><button type="button" id="check-project" title="Check the saved Lean file from start to end">Check saved file</button><button type="button" id="inspect-project" title="Show the Lean toolchain and local dependencies for this file">Show project setup</button></div>
         <div class="banner info" id="project-inspection" role="status" hidden=""></div>
         
@@ -1287,7 +1343,15 @@ SHA-256 of the displayed saved source (not a Git commit)">Source hash: aaaaaaaa<
     <main class="document">
       <div class="doc-inner" id="reading-view">
         <div id="claim-graph-mobile" hidden=""><button type="button" class="secondary" data-act="open-claim-graph" title="">View claim graph</button></div>
-        <div class="chips-row" id="chips-row" aria-label="Claims"></div>
+        <details id="claim-navigation" hidden="" data-compact="false" open="">
+          <summary id="claim-navigation-summary" hidden="">Find a claim · 0 claims</summary>
+          <div id="claim-search-controls" hidden="">
+            <label for="claim-search">Filter claims by name</label>
+            <input id="claim-search" type="search" autocomplete="off" aria-controls="chips-row" aria-describedby="claim-search-status">
+            <p id="claim-search-status" role="status">No claims match.</p>
+          </div>
+          <div class="chips-row" id="chips-row" aria-label="Claims"></div>
+        </details>
         <div class="banner quiet" id="banner" data-state=""><svg class="ic"><use href="#i-branch"></use></svg><span id="banner-text" hidden=""></span><button type="button" id="check-project" title="Check the saved Lean file from start to end">Check saved file</button><button type="button" id="inspect-project" title="Show the Lean toolchain and local dependencies for this file">Show project setup</button></div>
         <div class="banner info" id="project-inspection" role="status" hidden=""></div>
         

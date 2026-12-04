@@ -21,6 +21,12 @@ Saving the file refreshes the preview, including saves made by a coding agent.
 **More → Follow live edits** controls whether the notebook scrolls to changes.
 It does not start a proof check.
 
+In narrow previews, lists of more than eight claims collapse into **Find a
+claim**. Open it to filter by a claim's displayed or qualified name, then select
+a result to jump to it. Enter selects the first match; Escape closes the finder.
+Search and keyboard focus survive background freshness updates. Wide Notebook
+views retain the Contents sidebar.
+
 **Needs review** lists claims that are out of date, contain `sorry`, use extra
 assumptions, or were not rechecked. Use **Previous** and **Next** to visit them.
 An empty review list does not certify the file. The status beside the filename

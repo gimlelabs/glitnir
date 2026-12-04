@@ -170,7 +170,15 @@ h1{font:600 30px/1.25 var(--sans);margin:0 0 6px;letter-spacing:-.5px;text-wrap:
 .banner{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:9px 12px;margin-bottom:14px;border-radius:6px;background:var(--amber-soft);color:var(--amber);font-size:12px}
 .banner span{flex:1;min-width:180px}
 .banner button{border-color:currentColor;color:inherit;padding:4px 10px}
-.chips-row{display:none}
+.chips-row,#claim-navigation{display:none}
+#claim-navigation>summary{cursor:pointer;font-size:12px;font-weight:500;padding:7px 10px;border:1px solid var(--border);border-radius:5px;background:var(--paper)}
+#claim-search-controls{padding:10px 0 6px}
+#claim-search-controls label{display:block;font-size:12px;margin-bottom:4px}
+#claim-search{box-sizing:border-box;width:100%;font:inherit;font-size:13px;border:1px solid var(--border);border-radius:5px;padding:7px 9px;background:var(--paper);color:var(--ink)}
+#claim-search-status{font-size:11px;color:var(--muted);margin:5px 0 0}
+#claim-navigation[data-compact=true] .chips-row{max-height:min(260px,40vh);overflow:auto;align-content:start;padding:4px}
+#claim-navigation .chips-row button{max-width:100%;overflow-wrap:anywhere;white-space:normal;text-align:left}
+#claim-navigation .chips-row button[aria-current=true]{border-color:var(--blue);background:var(--blue-soft)}
 .cell{position:relative;scroll-margin-top:12px}
 .cell+.cell{margin-top:18px}
 .explanation-list{display:grid;gap:12px;margin:16px 0}
@@ -339,7 +347,8 @@ button.help-icon:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
   .workspace.no-panel{grid-template-columns:minmax(0,1fr) 0}
   .rail{display:none}
   #claim-graph-mobile{display:block;margin-bottom:10px}
-  .chips-row{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px}
+  #claim-navigation{display:block;margin-bottom:14px}
+  .chips-row{display:flex;gap:6px;flex-wrap:wrap}
   .chips-row button{border:1px solid var(--border);font-family:var(--mono);font-size:11px;font-weight:400;padding:3px 8px}
 }
 @media (max-width:760px){

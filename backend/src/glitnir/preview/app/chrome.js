@@ -200,6 +200,76 @@
   sidebarHandle.addEventListener('dblclick', () => resizeOutline(260));
   window.addEventListener('resize', applyOutlineWidth);
 
+  let claimNavigationOwner = null;
+  function filterClaims() {
+    const query = $('claim-search').value.trim().toLocaleLowerCase();
+    let matched = 0;
+    const buttons = [...$('chips-row').querySelectorAll('button')];
+    for (const button of buttons) {
+      button.hidden = !`${button.dataset.id} ${button.textContent}`.toLocaleLowerCase().includes(query);
+      if (!button.hidden) matched++;
+    }
+    const status = matched ? `${matched} of ${buttons.length} claims` : 'No claims match.';
+    if ($('claim-search-status').textContent !== status) $('claim-search-status').textContent = status;
+  }
+  function renderClaimNavigation(cs) {
+    const nav = $('claim-navigation'), list = $('chips-row');
+    const active = document.activeElement, hadFocus = nav.contains(active);
+    const key = JSON.stringify([UI.data.source_path || UI.data.preview?.project?.root || '', UI.data.file, linkedPath() || '']);
+    const compact = cs.length > 8, summary = $('claim-navigation-summary');
+    const focused = list.contains(active) ? active.dataset.id : null;
+    const scroll = list.scrollTop;
+    const changed = claimNavigationOwner !== key;
+    if (changed) {
+      claimNavigationOwner = key;
+      $('claim-search').value = '';
+      nav.open = false;
+    }
+    if (nav.dataset.compact !== String(compact)) {
+      nav.dataset.compact = String(compact);
+      nav.open = !compact;
+    }
+    nav.hidden = !cs.length;
+    summary.hidden = !compact;
+    const label = `Find a claim · ${cs.length} claims`;
+    if (summary.textContent !== label) summary.textContent = label;
+    $('claim-search-controls').hidden = !compact;
+    if (!compact) {nav.open = true; $('claim-search').value = '';}
+    const html = cs.map(c => `<button type="button" data-act="goto" data-id="${esc(c.name)}" aria-current="${c.name === UI.selected}"><span class="dot" data-tone="${toneOf(c)}"></span> ${esc(claimLabel(c))}</button>`).join('');
+    if (list.innerHTML !== html) list.innerHTML = html;
+    filterClaims();
+    list.scrollTop = changed ? 0 : scroll;
+    if (hadFocus) {
+      const buttons = [...list.querySelectorAll('button')].filter(b => !b.hidden);
+      let target = active;
+      if (nav.hidden) target = document.querySelector(`[data-mode="${UI.mode}"]`);
+      else if (compact && !nav.open) target = summary;
+      else if (focused) target = buttons.find(b => b.dataset.id === focused) || (compact ? $('claim-search') : buttons[0]);
+      else if (!compact && (active === $('claim-search') || active === summary)) target = buttons[0];
+      if (target !== document.activeElement) target?.focus({preventScroll: true});
+    }
+  }
+  $('claim-search').addEventListener('input', () => {filterClaims(); $('chips-row').scrollTop = 0;});
+  window.addEventListener('resize', () => {
+    if (window.matchMedia('(min-width:1121px)').matches && $('claim-navigation').contains(document.activeElement)) {
+      const current = UI.mode === 'doc' && $('outline').querySelector('[aria-current="true"]');
+      (current && !current.closest('[hidden]') ? current : document.querySelector(`[data-mode="${UI.mode}"]`))?.focus({preventScroll: true});
+    }
+  });
+  $('claim-navigation').addEventListener('toggle', () => {
+    if ($('claim-navigation').open && $('claim-navigation').dataset.compact === 'true') $('claim-search').focus({preventScroll: true});
+  });
+  $('claim-navigation').addEventListener('keydown', event => {
+    if (event.key === 'Escape' && $('claim-navigation').open && $('claim-navigation').dataset.compact === 'true') {
+      event.preventDefault(); event.stopPropagation();
+      $('claim-navigation').open = false;
+      $('claim-navigation-summary').focus({preventScroll: true});
+    } else if (event.key === 'Enter' && event.target === $('claim-search')) {
+      event.preventDefault();
+      [...$('chips-row').querySelectorAll('button')].find(b => !b.hidden)?.click();
+    }
+  });
+
   function renderOutline() {
     readOutlineLayout();
     const outline = $('outline'), rail = outline.closest('.rail');
@@ -519,7 +589,7 @@
         ? [...revisions].reverse().map(h => `<div class="rev"><b>r${esc(h.rev)}</b><span>${esc(h.label)} <span class="muted">${when(h.time)}</span></span><span class="effect" data-hit="${(h.made_stale || []).length > 0}">${esc(effect(h))}</span></div>`).join('')
         : '<p class="small muted">No recorded notebook activity.</p>');
     renderOutline();
-    $('chips-row').innerHTML = cs.map(c => `<button type="button" data-act="goto" data-id="${esc(c.name)}"><span class="dot" data-tone="${toneOf(c)}"></span> ${esc(claimLabel(c))}</button>`).join('');
+    renderClaimNavigation(cs);
     document.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.mode === UI.mode)));
     $('doc').hidden = UI.mode !== 'doc';
     $('source').hidden = UI.mode !== 'source';
@@ -629,7 +699,7 @@
     const helpFocus = document.activeElement?.dataset.helpKey;
     const helpOpen = helpFocus && !$(helpFocus)?.hidden;
     const openHelpKey = document.querySelector('.help-tooltip:not([hidden])')?.id;
-    const outlineDocumentFocus = UI.mode === 'doc' && /^notebook-(entry|heading)-/.test(document.activeElement?.id || '') ? document.activeElement.id : null;
+    const readingFocusId = UI.mode === 'doc' && (document.activeElement?.matches('.cell[data-claim]') || /^notebook-(entry|heading)-/.test(document.activeElement?.id || '')) ? document.activeElement.id : null;
     const documentFocus = UI.mode === 'doc' && document.activeElement?.classList.contains('document-target');
     const graphNotesFocus = document.activeElement?.matches('.proof-graph-notes > summary');
     const foldFocus = saveReadingFolds();
@@ -678,7 +748,7 @@
       const target = documentTarget(UI.documentLine.line);
       if (target) { target.classList.add('document-target'); target.tabIndex = -1; if (documentFocus) target.focus({preventScroll: true}); }
     }
-    if (outlineDocumentFocus) $(outlineDocumentFocus)?.focus({preventScroll: true});
+    if (readingFocusId) $(readingFocusId)?.focus({preventScroll: true});
     if (sourceFocus) $(sourceFocus)?.focus({preventScroll: true});
     if (sourceControl?.sha === UI.data.sha256) {
       const control = [...$('source').querySelectorAll('[data-act]')].find(el => el.dataset.act === sourceControl.act && el.dataset.line === sourceControl.line);
@@ -873,7 +943,7 @@
     UI.graphFit = false;
     render();
   }
-  function select(name, scroll, openInspector = false) {
+  function select(name, scroll, openInspector = false, focusTarget = false) {
     if (openInspector) UI.panel = true;
     UI.outlineTarget = null; revealOutline = true;
     UI.sourceCell = null;
@@ -884,12 +954,16 @@
     if (openInspector && UI.mode === 'doc' && window.matchMedia('(max-width:760px)').matches) {
       $('insp-title').tabIndex = -1;
       $('insp-title').focus({preventScroll: true});
-      document.querySelector('.inspector').scrollIntoView({block: 'start', behavior: reduced() ? 'auto' : 'smooth'});
+      document.querySelector('.inspector').scrollIntoView({block: 'start', behavior: focusTarget ? 'instant' : reduced() ? 'auto' : 'smooth'});
       return;
     }
     if (!scroll) return;
     const el = UI.mode === 'doc' ? $('cell-' + name) || [...$('doc').querySelectorAll('.source-controls[data-proof-claim]')].find(el => el.dataset.proofClaim === name)?.closest('.cell') : UI.mode === 'source' ? document.querySelector(`#source tr[data-claim="${CSS.escape(name)}"]`) : document.querySelector(`#graph-view [data-graph-name="${CSS.escape(name)}"]`);
-    if (el) { revealSection(el); el.scrollIntoView?.({behavior: reduced() ? 'auto' : 'smooth', block: UI.mode === 'doc' ? 'start' : 'center'}); }
+    if (el) {
+      revealSection(el);
+      if (focusTarget) {el.tabIndex = -1; el.focus({preventScroll: true});}
+      el.scrollIntoView?.({behavior: focusTarget ? 'instant' : reduced() ? 'auto' : 'smooth', block: UI.mode === 'doc' ? 'start' : 'center'});
+    }
   }
   function showSourceLines(start, end) {
     if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 1 || end < start) return;
@@ -999,7 +1073,15 @@
       case 'decision-run': if (leanOff()) break; decisionAction('/api/decide/run', {sha256: b.dataset.sha, line: Number(b.dataset.line)}); break;
       case 'decision-stop': decisionAction('/api/decide/stop', {}); break;
       case 'decision-discard': decisionAction('/api/decide/discard', {sha256: b.dataset.sha, line: Number(b.dataset.line)}); break;
-      case 'goto': closeDiagram(); select(id, true, true); break;
+      case 'goto': {
+        const picker = b.closest('#claim-navigation');
+        if (picker?.dataset.compact === 'true') {
+          picker.open = false;
+          $('claim-navigation-summary').focus({preventScroll: true});
+        }
+        closeDiagram(); select(id, true, true, Boolean(picker));
+        break;
+      }
       case 'open-claim-graph': {
         if (heldRendering()) break;
         hideHelp();
