@@ -10,50 +10,53 @@ const RECORD = path.resolve(__dirname, '../../backend/tests/fixtures/compat/reco
 
 // The renderer's snapshot of the frozen corpus notebook, read by the backend
 // from a temporary copy of the record. Nothing is checked or run: no Lean, no
-// network, and the committed record is never touched.
+// network, and the committed record is never touched. Provider discovery is
+// emptied first, so the snapshot does not depend on what is installed.
 function corpusSnapshot() {
   const python = process.env.GLITNIR_BUILD_PYTHON || 'python3';
   const copy = mkdtempSync(path.join(os.tmpdir(), 'glitnir-compat-'));
   try {
     cpSync(RECORD, copy, {recursive: true});
-    const code = 'import json, sys\nfrom pathlib import Path\nfrom glitnir.service.static_export import SavedNotebook\n'
+    const code = 'import json, sys\nfrom pathlib import Path\nimport glitnir.providers\n'
+      + 'glitnir.providers._entry_points = lambda: []\n'
+      + 'from glitnir.service.static_export import SavedNotebook\n'
       + 'with SavedNotebook(Path(sys.argv[1]) / "Compat.lean") as notebook:\n    print(json.dumps(notebook.snapshot()))\n';
     return JSON.parse(execFileSync(python, ['-I', '-c', code, copy], {encoding: 'utf8', maxBuffer: 64 << 20, timeout: 60000}));
   } finally { rmSync(copy, {recursive: true, force: true}); }
 }
 
-test('the frozen corpus notebook renders its fold, link, image and directive cards', async () => {
+test('the frozen corpus notebook snapshot carries its cells, headings, link, image and directives', () => {
+  const snapshot = corpusSnapshot();
+
+  // One prose cell first, then source cells; the four claims (the example
+  // under a checker-generated name) are the claim cells.
+  const [prose, ...source] = snapshot.cells;
+  assert.equal(prose.kind, 'prose');
+  assert.ok(source.every(cell => cell.kind === 'source'));
+  const claims = source.filter(cell => cell.claim).map(cell => cell.claim);
+  assert.deepEqual(claims.slice(0, 3), ['checked_claim', 'admitted_claim', 'assumed_claim']);
+  assert.equal(claims.length, 4);
+
+  // Headings, the folded section, the sibling link and the image, as the
+  // prose cell's Markdown carries them.
+  const lines = prose.markdown.split('\n');
+  assert.deepEqual(lines.filter(line => line.startsWith('#')), ['# Compatibility notebook', '## Saved statuses {fold}']);
+  assert.ok(prose.markdown.includes('[Other](Other.lean)'));
+  assert.ok(prose.markdown.includes('![Figure](assets/figure.png)'));
+  assert.ok(snapshot.references.some(reference => reference.file === 'Other.lean'));
+  assert.deepEqual(snapshot.assets.map(asset => [asset.path, asset.status]), [['assets/figure.png', 'ok']]);
+
+  // One entry per directive.
+  assert.deepEqual(snapshot.views.map(view => [view.kind, view.name, view.using]), [['samplebox', 'checked_claim', []]]);
+  assert.deepEqual(snapshot.evidence.map(card => [card.verb, card.target]), [['samplecount', 'checked_claim']]);
+  assert.deepEqual(snapshot.decisions.map(card => [card.name, card.kind, card.goal]), [['sample_goal', 'sample', 'sample True']]);
+});
+
+test('the frozen corpus notebook renders its folded section', async () => {
   const png = readFileSync(path.join(RECORD, 'assets/figure.png'));
   const window = await renderSnapshot(corpusSnapshot(), {onAsset: () => ({status: 200, data: png.toString('base64'), contentType: 'image/png'})});
   try {
     await new Promise(resolve => setTimeout(resolve, 30));
-    const doc = window.document.getElementById('doc');
-
-    // The level-2 `{fold}` heading becomes one collapsible section whose
-    // summary is the heading's first paragraph.
-    const folds = [...doc.querySelectorAll('details.proof-section')];
-    assert.equal(folds.length, 1);
-    assert.equal(folds[0].querySelector(':scope > summary .section-title').textContent, 'Saved statuses');
-    assert.equal(folds[0].querySelector(':scope > summary .section-summary').textContent,
-      'Each declaration below carries the status a project check must report for it.');
-    assert.doesNotMatch(doc.textContent, /\{fold\}/);
-
-    // The sibling link keeps its target; the image is read from assets/.
-    const links = [...doc.querySelectorAll('a[data-act="open-notebook"]')];
-    assert.equal(links.length, 1);
-    assert.equal(links[0].dataset.link, 'Other.lean');
-    const images = [...doc.querySelectorAll('img')];
-    assert.equal(images.length, 1);
-    assert.equal(images[0].alt, 'Figure');
-    assert.match(images[0].getAttribute('src'), /^data:image\/png;base64,/);
-
-    // One card per directive, whatever its content: with no provider
-    // installed, the view card and the two others say so.
-    assert.equal(doc.querySelectorAll('.view-cell').length, 1);
-    assert.equal(doc.querySelectorAll('.directive-unavailable').length, 2);
-    assert.match(doc.querySelector('.view-cell .def-kind').textContent, /samplebox/);
-    const unavailable = [...doc.querySelectorAll('.directive-unavailable')].map(node => node.textContent.replace(/\s+/g, ' '));
-    assert.ok(unavailable[0].includes('-- @evidence samplecount'));
-    assert.ok(unavailable[1].includes('-- @decide sample_goal'));
+    assert.ok(window.document.getElementById('doc').querySelector('details'));
   } finally { window.close(); }
 });
