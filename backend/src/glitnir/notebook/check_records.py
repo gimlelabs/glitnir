@@ -40,6 +40,10 @@ current only while that fingerprint and its source through its last line still
 match, as for any claim, and the preview marks it not rechecked. A later check
 of the whole file replaces every result.
 
+A check keeps, unchanged, every top-level section it neither makes nor
+manages, such as one a later 1.x version added, as saving evidence, a decision
+or a drawing does.
+
 Format `v1` records are still read: they are upgraded on loading to the current
 format, and the one statement they saved for an example, the kernel form,
 becomes its `"kernel_statement"`.
@@ -134,7 +138,16 @@ import os
 import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any, Final, Iterable, Literal, NotRequired, TypedDict, TypeVar
+from typing import (
+    Any,
+    Final,
+    Iterable,
+    Literal,
+    NotRequired,
+    TypedDict,
+    TypeVar,
+    cast,
+)
 
 from glitnir.lean.digest import fingerprint_ok
 from glitnir.lean.lexing import command_boundaries
@@ -192,6 +205,19 @@ _RESULT_SECTIONS: Final[tuple[Section, ...]] = (
     "views",
     "evidence_failures",
     "decision_failures",
+)
+# Every top-level section a check makes or manages; it carries over any other
+# section unchanged.
+_CHECK_SECTIONS: Final = frozenset(
+    {
+        "format",
+        "source_sha256",
+        "environment",
+        "withheld",
+        "claims",
+        "non_claims",
+        *_RESULT_SECTIONS,
+    }
 )
 _RESULT_SUCCESSES: Final[tuple[Literal["evidence", "decisions", "views"], ...]] = (
     "evidence",
@@ -380,7 +406,10 @@ def records_from_check(
     Saved evidence, decisions, drawings and failed evidence and decision runs
     in the ``previous`` records are carried over unchanged: a check neither makes nor
     judges them. The saved drawings, then the saved failures, are dropped
-    instead when they would make the records too large.
+    instead when they would make the records too large. Any other top-level
+    section of ``previous`` (one a later version added) is carried over
+    unchanged and never dropped, as saving evidence, a decision or a drawing
+    keeps it.
     Raises:
         ValueError: ``fingerprint`` is not an environment digest (see
             `fingerprint_ok`), or the records, with the saved evidence and
@@ -479,7 +508,13 @@ def records_from_check(
         lenient = lenient_failures(previous, failures)
         if lenient:
             kept[failures] = lenient
-    kept = _fitted(kept)
+    # Sections a later version added are kept as they were, never dropped.
+    later = {
+        key: copy.deepcopy(value)
+        for key, value in (previous or {}).items()
+        if key not in _CHECK_SECTIONS
+    }
+    kept = _fitted(cast(Records, {**kept, **later}))
     if _too_large(kept):
         raise ValueError(RESULTS_TOO_LARGE)
     return kept

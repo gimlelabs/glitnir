@@ -1297,6 +1297,35 @@ def _views(text, records, fingerprint):
     return {v["name"]: v for v in claim_views(text, records, fingerprint)}
 
 
+#: A top-level section a later 1.x may add, which this version neither makes
+#: nor reads.
+LATER_SECTION = {"kept": ["as", {"it": 1.5, "was": None}], "saved": "by 1.3"}
+
+
+@pytest.mark.parametrize(
+    "result",
+    [_full_check(), _through(2, [_theorem("one", 2)])],
+    ids=["full", "through_one_claim"],
+)
+def test_a_check_keeps_sections_this_version_does_not_know(tmp_path, result):
+    """A check carries over every top-level section it neither makes nor manages.
+
+    Saving evidence, a decision or a drawing already did; a check now agrees.
+    """
+    notebook = tmp_path / "A.lean"
+    later = {**records_from_check(THREE, _full_check(), FP)}
+    later["notes_from_1_3"] = copy.deepcopy(LATER_SECTION)
+    save_records(notebook, later)
+    before = json.dumps(LATER_SECTION, sort_keys=True)
+    save_records(
+        notebook, records_from_check(THREE, result, FP, load_records(notebook))
+    )
+    saved = json.loads(records_path(notebook).read_text())
+    assert json.dumps(saved["notes_from_1_3"], sort_keys=True) == before
+    entry = with_evidence(load_records(notebook), KEY, _entry(), [KEY], notebook)
+    assert entry["notes_from_1_3"] == LATER_SECTION
+
+
 def test_a_check_through_a_claim_keeps_later_results_not_rechecked(tmp_path):
     """(a) claims through the cut are fresh; (b) later ones keep their results.
 
