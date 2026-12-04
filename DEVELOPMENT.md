@@ -106,6 +106,13 @@ The repository has three parts:
   bumps its `glitnir.environment-fingerprint/vN` tag, which makes every saved
   result out of date once.
 
+The [freshness reproductions](docs/freshness-reproductions.md) exercise those
+known gaps with real Lean builds and saved preview status. They characterize
+current limitations; passing them does not close the 1.0 freshness gate. The
+[proposed 1.x compatibility contract](docs/1.x-compatibility.md) separates stable
+core promises from experimental integrations and lists the remaining release
+evidence.
+
 ## Build and test
 
 With Python 3.12+, uv and Node 22+, run from the repository root:
