@@ -254,7 +254,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     Returns:
         The process exit status: 0 for a completed observation report or when
         every theorem checked; 1 when the check did not check everything; 2
-        when the check could not run.
+        when the check could not run, including when it fails unexpectedly
+        (then stderr names only the exception's type).
     """
     parser = argparse.ArgumentParser(
         prog="python -m glitnir.notebook",
@@ -272,8 +273,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "observation":
         print(json.dumps(_observation_report(args.notebook)))
         return 0
-    sweep_stale_scratch()
     try:
+        sweep_stale_scratch()
         text = (
             read_regular(args.notebook, MAX_SOURCE_BYTES).decode().replace("\r\n", "\n")
         )
@@ -285,6 +286,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise ValueError(f"Execution provider {provider} is not configured")
     except (OSError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
+        return 2
+    except Exception as error:
+        # Exit 1 means a completed check left something unproved. Only the
+        # type is named: the message may hold anything, paths included.
+        print(
+            f"error: Glitnir failed unexpectedly ({type(error).__name__}).",
+            file=sys.stderr,
+        )
         return 2
     if provider is not None:
         remote = _provider_result(provider, args.notebook, source_hash)

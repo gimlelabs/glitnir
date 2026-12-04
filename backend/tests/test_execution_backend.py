@@ -504,3 +504,26 @@ def test_provider_progress_is_printed_without_control_characters(
     assert shown == expected[:500]
     assert len(shown) == 500
     assert json.loads(captured.out)["message"] == message
+
+
+@pytest.mark.parametrize("where", ["check_project", "sweep_stale_scratch"])
+def test_an_unexpected_failure_of_the_check_exits_2_without_its_text(
+    monkeypatch, tmp_path: Path, capsys, where: str
+) -> None:
+    """Exit 1 means a completed check left something unproved; this is not that.
+
+    Any other exception in the check path exits 2 with one fixed line naming
+    only its type, never its message, and no traceback.
+    """
+
+    def failing(*args: object, **kwargs: object) -> None:
+        """Fail as unexpected code would, with text that must not be shown."""
+        raise RuntimeError("secret")
+
+    monkeypatch.delenv("GLITNIR_EXECUTION_BACKEND", raising=False)
+    monkeypatch.setattr(cli, where, failing)
+    assert cli.main(["check", str(_source(tmp_path))]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == "error: Glitnir failed unexpectedly (RuntimeError).\n"
+    assert "secret" not in captured.out + captured.err
