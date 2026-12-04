@@ -42,7 +42,7 @@ def _selected() -> ExecutionProvider | None:
         raise ValueError(f"Execution provider {name} is not installed")
     try:
         provider: Any = matches[0].load()()
-    except Exception:
+    except (Exception, SystemExit):
         raise ValueError(f"Execution provider {name} could not load") from None
     if (
         not isinstance(provider, ExecutionProvider)
@@ -65,15 +65,16 @@ def selected_name() -> str | None:
 def from_environment() -> object | None:
     """Return the provider's validated settings, or None for local checking.
 
-    A provider that raises while reading its settings is reported without its
-    exception, whose text may hold credentials.
+    A provider that raises or exits (`SystemExit`) while reading its settings
+    is reported without its exception, whose text may hold credentials. A
+    `KeyboardInterrupt` is the user's and still propagates.
     """
     provider = _selected()
     if provider is None:
         return None
     try:
         settings = provider.configured()
-    except Exception:
+    except (Exception, SystemExit):
         raise ValueError(
             f"Execution provider {provider.name} could not be configured"
         ) from None

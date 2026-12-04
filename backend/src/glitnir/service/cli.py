@@ -8,8 +8,10 @@ Usage::
 
 ``check`` elaborates the saved file in its Lake project and prints the result
 as JSON; it writes nothing. Under an execution provider it names the provider
-on stderr and reports a result the provider returns only once it is well
-formed. ``serve`` starts the editor API at
+on stderr, prints the provider's progress as bounded lines without control
+characters, and reports a result the provider returns only once it is well
+formed, names the checked source and reports `checked` only for theorems that
+use Lean's own axioms. ``serve`` starts the editor API at
 ``http://127.0.0.1:PORT/``; it does not serve a browser UI.
 ``observation`` reads a bounded sidecar and compares its current inputs without
 starting a proof observation or check.
@@ -20,12 +22,13 @@ import hashlib
 import json
 import sys
 import threading
+import unicodedata
 from collections.abc import Sequence
 from pathlib import Path
 from typing import cast
 
 from glitnir.execution import check_remote, from_environment, selected_name
-from glitnir.lean.environment import MAX_SOURCE_BYTES
+from glitnir.lean.environment import LEAN_AXIOM_ALLOWLIST, MAX_SOURCE_BYTES
 from glitnir.lean.project import read_regular
 from glitnir.lean.project_checking import check_project
 from glitnir.lean.proof_trace import trace_freshness
@@ -43,20 +46,63 @@ from glitnir.service.server import serve
 OBSERVATION_REPORT_FORMAT = "glitnir.proof-observation-report/v1"
 #: The statuses a provider's theorem may have; any other is not reported.
 _THEOREM_STATUSES = ("checked", "admitted", "assumptions")
+#: The most characters of one provider progress line the command prints.
+_MAX_PROGRESS = 500
 
 
-def _well_formed(result: object) -> bool:
+def _progress_line(message: object) -> str:
+    """Return a provider's progress message as one bounded line for stderr.
+
+    Control characters other than tab (escape sequences, carriage returns,
+    newlines) are removed, so the provider cannot move the cursor or forge
+    other lines, and at most `_MAX_PROGRESS` characters are kept.
+    """
+    kept = "".join(
+        character
+        for character in str(message)
+        if character == "\t" or unicodedata.category(character) != "Cc"
+    )
+    return kept[:_MAX_PROGRESS]
+
+
+def _axioms_believable(theorem: dict[str, object]) -> bool:
+    """Whether a provider theorem's axioms are named and fit its status.
+
+    Each axiom is a dict with a string `name`. A `checked` theorem may use
+    only Lean's own axioms (`LEAN_AXIOM_ALLOWLIST`), never `sorryAx`.
+    """
+    axioms = theorem.get("axioms")
+    if not isinstance(axioms, list) or not all(
+        isinstance(axiom, dict) and isinstance(axiom.get("name"), str)
+        for axiom in axioms
+    ):
+        return False
+    names = {axiom["name"] for axiom in axioms}
+    return theorem.get("status") != "checked" or (
+        "sorryAx" not in names and names <= set(LEAN_AXIOM_ALLOWLIST)
+    )
+
+
+def _well_formed(result: object, source_hash: str) -> bool:
     """Whether a provider's result has every field the check command relies on.
 
     It is a dict whose `status` is `checked_snapshot` or `unavailable`, whose
     `theorems` are dicts each with a string `name`, a known `status` and a list
-    of `axioms`, whose `withheld`, unless absent or None, has an integer
-    `from_line` and a string `message`, and which, when unavailable, says why
-    in a string `message`. Nothing else is required.
+    of `axioms` that `_axioms_believable` accepts, whose `withheld`, unless
+    absent or None, has an integer `from_line` and a string `message`, and
+    which, when unavailable, says why in a string `message`. A checked
+    snapshot must name the checked source: its `source_sha256` is
+    ``source_hash``, the SHA-256 of the file the command read. Nothing else is
+    required.
     """
     if not isinstance(result, dict) or result.get("status") not in (
         "checked_snapshot",
         "unavailable",
+    ):
+        return False
+    if (
+        result["status"] == "checked_snapshot"
+        and result.get("source_sha256") != source_hash
     ):
         return False
     theorems = result.get("theorems")
@@ -64,7 +110,7 @@ def _well_formed(result: object) -> bool:
         isinstance(theorem, dict)
         and isinstance(theorem.get("name"), str)
         and theorem.get("status") in _THEOREM_STATUSES
-        and isinstance(theorem.get("axioms"), list)
+        and _axioms_believable(theorem)
         for theorem in theorems
     ):
         return False
@@ -86,10 +132,14 @@ def _provider_result(
 ) -> CheckOutcome | None:
     """Check with the selected provider and return a result fit to report.
 
-    A malformed result, or one strict JSON cannot encode (NaN and infinity
-    included), becomes an unavailable one.
-    When the provider raises, this says so on stderr and returns None; the
-    exception's text is never shown, since it may hold credentials.
+    A malformed result, one for another source, one strict JSON cannot encode
+    (NaN and infinity included), or one whose `checked` theorems rely on more
+    than Lean's own axioms, becomes an unavailable one. Its progress lines are
+    printed through `_progress_line`.
+    When the provider raises or exits (`SystemExit`), this says so on stderr
+    and returns None; the exception's text is never shown, since it may hold
+    credentials. A `KeyboardInterrupt` is the user's, and still stops the
+    command.
     """
     print(f"Checking with execution provider {provider}.", file=sys.stderr)
     try:
@@ -97,12 +147,12 @@ def _provider_result(
             notebook,
             expected_sha256=source_hash,
             cancel=threading.Event(),
-            progress=lambda message: print(message, file=sys.stderr),
+            progress=lambda message: print(_progress_line(message), file=sys.stderr),
         )
-    except Exception:
+    except (Exception, SystemExit):
         print(f"error: Execution provider {provider} failed.", file=sys.stderr)
         return None
-    if _well_formed(result):
+    if _well_formed(result, source_hash):
         try:
             json.dumps(result, allow_nan=False)
         except (TypeError, ValueError, RecursionError):
