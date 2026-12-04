@@ -287,6 +287,16 @@ def sample_provider_wheel(monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
 
 
 @pytest.fixture
+def no_installed_providers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Discover no provider, whatever is installed beside the backend.
+
+    A snapshot of the frozen corpus then depends only on its saved files, not
+    on a provider that happens to be installed in the test environment.
+    """
+    monkeypatch.setattr("glitnir.providers._entry_points", lambda: [])
+
+
+@pytest.fixture
 def awake_depth(monkeypatch):
     """Replace a module's `awake` with one that counts the blocks holding it.
 
