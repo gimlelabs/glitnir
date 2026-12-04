@@ -316,8 +316,8 @@ and `extension/media/setup.md`, to a uv release at least two weeks old.
 
 A gallery can publish notebooks from their committed `<Notebook>.glitnir.json`
 without running any checks. This gallery API is experimental in 1.x (see
-[docs/1.x-compatibility.md](docs/1.x-compatibility.md)): a gallery pins an exact
-core version. `glitnir.service.static_export.SavedNotebook`
+[docs/1.x-compatibility.md](docs/1.x-compatibility.md)): a gallery pins a core
+range no wider than one minor release. `glitnir.service.static_export.SavedNotebook`
 reads a saved notebook and its saved results for the canonical renderer:
 
 - `snapshot(run_prompts=False)` returns the snapshot the renderer reads from
