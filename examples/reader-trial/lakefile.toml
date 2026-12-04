@@ -1,9 +1,0 @@
-name = "reader_trial"
-version = "0.1.0"
-defaultTargets = ["Exercise", "ExerciseB"]
-
-[[lean_lib]]
-name = "Exercise"
-
-[[lean_lib]]
-name = "ExerciseB"

@@ -1,371 +1,959 @@
 # Reader trial protocol
 
 This is the protocol for a small, practical trial of Glitnir before 1.0. People
-who read mathematics but do not know how Glitnir is built use it on a prepared
-exercise, and a facilitator records what they do and say. The trial asks one
-question: **do readers understand what the proof statuses and saved results
-mean, and can they use the main journey without being misled?**
+who read mathematics, and who do not know how Glitnir is built, use it on a
+prepared exercise while a facilitator records what they do and say. The trial
+asks one question: **do readers understand what the claim statuses and saved
+results mean, and can they use the main journey without being misled?**
 
 No session has been run. This document is a plan, not a result. Nothing in it,
 and nothing an agent writes about the exercise, counts as reader evidence.
 
+The exercise is in [`examples/reader-trial/`](../examples/reader-trial/).
+`participant/` holds the only files a participant's folder may contain: one
+notebook per variant, `Notebook.lean`, and its `lakefile.toml` and
+`lean-toolchain`. `facilitator/` holds the answer key, the claim states through
+the session and the script that prepares a participant's folder. Read
+[its README](../examples/reader-trial/facilitator/README.md) with this protocol.
+
 ## Contents
 
 1. [Purpose and evidence](#purpose-and-evidence)
-2. [Participants](#participants)
-3. [Facilitator setup](#facilitator-setup)
-4. [Running a session](#running-a-session)
-5. [Session script](#session-script)
-6. [Comprehension questions](#comprehension-questions)
-7. [Scoring](#scoring)
-8. [Recording sheets](#recording-sheets)
-9. [Reporting results](#reporting-results)
-10. [Comparing two explanation variants](#comparing-two-explanation-variants)
+2. [What participants see](#what-participants-see)
+3. [Participants](#participants)
+4. [Information and consent](#information-and-consent)
+5. [Facilitator setup](#facilitator-setup)
+6. [Running a session](#running-a-session)
+7. [Session script](#session-script)
+8. [Scoring](#scoring)
+9. [Recording sheets](#recording-sheets)
+10. [Analysis and reporting](#analysis-and-reporting)
+11. [Changes during a series](#changes-during-a-series)
 
 ## Purpose and evidence
 
-The trial checks six points. Each is scored separately (see [Scoring](#scoring)).
+The trial looks at six points.
 
-| Point | What a reader should understand or be able to do |
-| --- | --- |
-| P1. Statuses | The three claim statuses differ: **checked** means the proof uses only Lean's standard axioms, **admitted** means it depends on `sorry`, **assumptions** means it depends on additional axioms. |
-| P2. Saved results | A saved result describes an earlier check. **Out of date** means the result no longer matches the source or environment. **Not rechecked** means a later check did not reach the claim, so an earlier result is shown. |
-| P3. Proof steps | Goals shown by **Show proof steps** are recorded observations of the saved proof, not a new proof check, and they never change a claim's status. Goals that no longer match the source stay hidden. |
-| P4. Export | An exported page shows results as they stood when it was exported. It checks nothing and does not update. |
-| P5. Access | The reader can use keyboard navigation, editor zoom, and light and dark color themes without losing the distinctions in P1 and P2. |
-| P6. Waiting | A slow first check is not read as a failure or as a pass. |
+| Point | What a reader should understand or be able to do | How it is used |
+| --- | --- | --- |
+| P1. Statuses | The three claim statuses differ, and each means something different for relying on the claim (see [What participants see](#what-participants-see)). | Scored |
+| P2. Saved results | A mark on a claim card describes an earlier check of the exact text that was checked. **Out of date** means the saved source above the claim, or its environment, has changed since; **Not rechecked** means the latest check did not reach the claim, so its mark comes from an earlier check. Neither means that the proof failed. | Scored |
+| P3. Proof steps | Goals shown by **Show proof steps** are a recording of the saved proof, not a check, and they never change a claim's status. After an edit they are hidden until **Refresh** records them again, which is not a check either. | Scored |
+| P4. Export | An exported page shows the notebook as it stood when it was exported. It checks nothing and does not update. | Scored |
+| P5. Legibility and keyboard use for typical readers | P5a: the reader can move between claims, the Inspector and the source with the keyboard. P5b: at larger window zoom the reader can still read the status pills and tell them apart. | Scored as two items |
+| P6. Waiting | A slow first check is not read as a failure or as a pass. | Observed when it happens; outside any summary judgement |
 
 The trial also records whether participants can complete each step of the main
-journey: install, open an ordinary Lean notebook, read and navigate the
-explanation, edit and save, check the saved file, inspect a proof, and export.
+journey: install (a separate, unscored segment), open a notebook, read and
+navigate the explanation, have it checked, inspect a proof, edit and save,
+check again, and export.
 
-**What counts as evidence.** Observed behavior and answers of participants who
-meet the [recruitment criteria](#participants), recorded during a session
-following this protocol, with the exercise files and software versions identified.
+**What counts as evidence.** Observations of participants who meet the
+[recruitment criteria](#participants), made during a session that follows this
+protocol, with the exercise files and software versions identified. An
+observation is a timestamped action or a timestamped quote.
 
 **What does not count.** Reviews by agents, including any agent's reading of the
-exercise or the guide. The facilitator's own impressions of how a session went,
-and anything the facilitator believes a participant "must have" understood.
-Answers given after the facilitator has explained a status, label or button.
-Sessions run with a modified exercise or a changed protocol, unless the
-change is reported. Opinions about the product that were not tied to a task.
+exercise, the guide or this protocol. The facilitator's impressions of how a
+session went, and anything the facilitator believes a participant "must have"
+understood. Answers given after the facilitator has explained a status, label
+or button. Sessions run with a modified exercise or protocol, unless the change
+is reported. Opinions about the product that are not tied to a task.
 
-The trial is **not a formal study**. It has too few participants for statistics
-or for claims about how readers in general behave. It can show that something
-confuses some real readers, and it can fail to show that something confuses
-anyone. Reports say so.
+The trial is **not a formal study**. Five to eight sessions can show that
+something confuses some real readers; they cannot show that nothing does. See
+the [detection limit](#detection-limit). Reports say so.
+
+## What participants see
+
+Participants see the words on the screen, not the user guide's names. Correct
+answers in this protocol are written in the on-screen words. This table maps
+them, once, to the [user guide](guide.md)'s names.
+
+| On the claim card | Name in the guide | Meaning |
+| --- | --- | --- |
+| **Kernel checked** (green pill) | checked | Lean's kernel accepted a proof of the Lean statement that uses only Lean's standard axioms (`propext`, `Quot.sound`, `Classical.choice`). The card's "Assumptions:" line can list those. |
+| **Contains sorry** (amber pill), with "Unfinished: the statement’s proof contains a placeholder." | admitted | The proof depends on `sorry`. It is unfinished, not a proof. The "Assumptions:" line lists `sorryAx`. |
+| **Additional assumptions** (amber pill) | assumptions | The proof depends on an axiom beyond Lean's standard ones, named on the "Assumptions:" line. The claim holds only if that axiom does. |
+| **Out of date** (amber pill), with "Out of date: the saved source above this claim or its environment changed since it was checked. Check the saved file to update it." | out of date | The saved result no longer matches the source or the environment it was checked with. |
+| **Not rechecked** (grey pill), with "Not rechecked: the last check covered lines 1–N only, so this is the result of an earlier check." | not rechecked | The latest check stopped before this claim, on request; the status shown comes from an earlier check. |
+| No freshness pill | current | The saved result matches the saved source and environment. |
+
+Two consequences for scoring:
+
+- **Kernel checked** means that the Lean statement is true, relative to Lean's
+  axioms. "Checked means the statement is true" is a correct answer. "Checked
+  means the Lean statement says what the prose says" is wrong: prose and
+  handwritten formulas are explanatory, not checked translations (see the
+  guide's [notebook format](guide.md#the-notebook-format)).
+- Color separates only **Kernel checked** (green) from the rest. **Contains
+  sorry**, **Additional assumptions** and **Out of date** share amber, and **Not
+  rechecked** is grey. Score whether a participant uses the pill text, not the
+  color.
+
+Before the first check, claim cards carry no status pill. The unfinished claim's
+card already reads "Unfinished: contains a proof placeholder.", and the axiom's
+card reads "Assumed without a proof.", because these come from the source text.
+The VS Code preview and the exported page are always light, whatever the VS
+Code color theme.
 
 ## Participants
 
-**Recruit** people who read and write mathematics (for example graduate
-students, researchers or teachers of mathematics, or engineers who use
-proofs) and who do not know how Glitnir is implemented. Do not recruit people who contributed
-to Glitnir, who have read its source or release notes, or who have used it before.
-Prior use of Lean is allowed, and is recorded as a role detail, because it may
-change how readers interpret `sorry` and axioms. Aim for a mix: at least two
-participants with no Lean experience.
+**Recruit** people who read and write mathematics and who do not know how
+Glitnir is implemented. Do not recruit people who contributed to Glitnir, who
+have read its source or release notes, or who have used it before.
 
-**How many.** Five is the minimum for a trial worth reporting; six to eight is
-better, and six is the smallest number that balances the two variants and
-their order (see [Comparing two explanation variants](#comparing-two-explanation-variants)).
-Stop at eight. A problem seen with two or more people is worth acting on; a
-problem seen once is worth noting. Do not recruit more participants to rescue a
-borderline result: report the borderline result.
+**Quota.** The setup record notes whether each item is met.
 
-**What to record about a participant.** Only an identifier (`P01`, `P02`, ...) and a
-short role description such as "doctoral student in analysis, no Lean" or
-"software engineer with a mathematics degree, some Lean". Do not record names, e-mail
-addresses, employers, ages, voices or faces. Keep the list linking identifiers to
-real people nowhere in the trial records. Tell participants that the session
-tests the software, not them; that they may stop at any time; that you take
-notes but make no audio or video recording; and that anonymized observations may be
-published. Ask for their agreement before starting and note "agreed" on the sheet.
+- At least five valid sessions; six to eight is better. Stop at eight. Do not
+  recruit more to rescue a borderline result.
+- At least four working mathematicians: people whose work includes research-level
+  mathematics, such as doctoral students, postdocs, faculty or industry
+  mathematicians.
+- At least one participant who uses AI tools for mathematics.
+- Lean experience recorded on this scale: **L0** never used Lean; **L1** has
+  read Lean proofs; **L2** has written small Lean proofs; **L3** uses Lean
+  regularly. At least two participants at L0 or L1.
+- At least one participant with an access need relevant to P5, such as low
+  vision or keyboard-only use, if the report says anything about access. Without
+  one, P5 is reported as legibility and keyboard use for typical readers only.
+
+**One variant per participant.** Each participant uses one variant of the
+notebook (see [the two variants](../examples/reader-trial/facilitator/README.md#the-two-variants)).
+Balance Lean experience: keep two queues, L0–L1 and L2–L3, and within each
+assign variants in recruitment order A, B, A, B. If a session is void, give the
+next participant in that queue the void session's variant.
+
+**What to record about a participant.** An identifier (`P01`, `P02`, ...), a
+coarse role description such as "doctoral student, analysis" or "industry
+mathematician", the Lean level, whether they use AI tools for mathematics, and
+whether they have an access need relevant to P5 (yes or no; details only if the
+participant offers them and agrees). Do not record names, e-mail addresses,
+employers, ages, voices or faces in the trial records. A role description must
+not be specific enough to identify the person.
+
+## Information and consent
+
+Send the participant this sheet before the session and give it again at the
+start. Fill in the bracketed parts once for the series and record the version on
+the setup record. Generate a random withdrawal code for each participant (not
+derived from their identifier or name), write it on their copy and on their
+participant sheet, and nowhere else. Write "agreed" on the participant sheet,
+with the optional recordings they chose, only after they say yes.
+
+> **Testing a tool for reading Lean mathematics: information for participants**
+>
+> **What this is.** We are testing Glitnir, a VS Code extension that shows files
+> written in the Lean proof language as readable notebooks, to find out what in
+> it is unclear. We are testing the software, not you. Anything that confuses you
+> is useful to us.
+>
+> **What you will do.** About 70 minutes, including a 5-minute break: install the
+> extension, read a short notebook of elementary mathematics, carry out about ten
+> small tasks while thinking aloud, and answer questions about what you saw. You
+> do not need to know Lean.
+>
+> **What we record.** Written notes of what you do and say, with times. We
+> describe you only in general terms, such as "doctoral student, some Lean". We do
+> not write down your name, contact details, employer or age.
+>
+> **Optional recordings.** Only if you agree below: an audio recording, a
+> recording of the screen, or both, made on this computer. They are used only to
+> check the notes, are never shared or published, and are deleted as soon as
+> scoring is finished, and at the latest [period] after your session.
+>
+> **Where the notes are kept.** [Storage location], readable only by the people
+> scoring the trial, until [retention, for example the publication of the
+> results and no longer than 12 months]. Then they are deleted.
+>
+> **Publication.** Results are published as counts and short quotes, without your
+> name or anything that identifies you. Before publication we show you the quotes
+> we want to use, if you give us a way to reach you for that; otherwise we
+> paraphrase them.
+>
+> **Stopping and withdrawing.** You can stop at any time without giving a reason.
+> Your withdrawal code is **[code]**. Keep it. If you send it to [contact] before
+> [date], we delete your notes and any recordings and leave your session out of
+> the results.
+>
+> **Questions.** Ask the facilitator now, or write to [contact].
+>
+> - I have read this and agree to take part: yes / no
+> - I agree to an audio recording: yes / no
+> - I agree to a screen recording: yes / no
+
+**Privacy on the machine.** Use a machine and accounts that hold no personal
+data of the participant or the facilitator: a separate operating-system account
+if possible, otherwise a fresh VS Code profile and a clean browser profile, with
+other applications closed and notifications off. The participant signs in to
+nothing. A participant who wants their quotes reviewed gives a contact address
+that the owner keeps outside the trial records and deletes after publication.
+The session's `Notebook.glitnir.json`, `Notebook.glitnir-observations.json` and
+exported page can contain local paths, including the account name; review them
+before sharing anything, and never commit them.
 
 ## Facilitator setup
 
-Do this before the first session and record every version on the
-[setup record](#setup-record).
+### Roles
 
-### Environment
+- **Facilitator.** Runs the session and takes the notes.
+- **Second scorer.** Scores independently from the notes, and from recordings
+  where the participant agreed to them (see [Scoring](#scoring)). The second
+  scorer does not facilitate the sessions they score.
+- **Observer** (optional). Takes notes and does not speak.
 
-- macOS or Linux, running VS Code locally (not a remote window, a container or a
-  virtual workspace) with the exercise folder open as a **trusted** workspace.
-  On Linux, bubblewrap with unprivileged user namespaces must work, as the
-  [README](../README.md#install) describes.
-- VS Code 1.96 or newer; `uv` and Python 3.12 or newer for the backend.
-- Lean 4.36.0 installed through elan: `elan toolchain install leanprover/lean4:v4.36.0`.
-- The Glitnir extension and backend installed as the README's Install section
-  describes. For the session's install task (T1), start from a VS Code profile that
-  does not have Glitnir installed, and a machine where `uv`, Python and
-  the Lean toolchain are already present. Everything else is part of the task.
-- A browser for the exported page, and a second VS Code color theme of the
-  opposite kind (light or dark) from the one in use. Both built-in themes are enough.
+The facilitator should not be the person who implemented the features under
+test. If they are, the second scorer scores every point of every session, not
+only the calls listed under [Scoring](#scoring).
 
-### Exercise
+### Environment and versions
 
-1. Copy `examples/reader-trial/` out of the repository to a scratch folder. Never
-   run a session inside the repository checkout. Run `lake build` there.
-2. Confirm that the two variants still differ only by the fold marker:
-   `sed 's/ {fold}$//' Exercise.lean | diff - ExerciseB.lean` prints nothing.
-3. Record the SHA-256 of `Exercise.lean`, `ExerciseB.lean` and `lakefile.toml`
-   on the setup record. Do not change the exercise once sessions begin.
-4. **Pre-check.** In the scratch folder, open `Exercise.lean` in Glitnir and
-   choose **Check saved file**. Compare the five claim statuses with the table in
-   the [exercise README](../examples/reader-trial/README.md#expected-status-of-every-claim).
-   Select `Trial.twice_eq`, choose **Show proof steps**, and confirm that goals
-   appear. Choose **More → Export HTML** and open the page. Repeat the check for
-   `ExerciseB.lean`. If any claim has a different status, a check stops with an
-   error, or a step does not work, **stop**: do not run sessions until the
-   exercise or the environment is fixed and the pre-check passes again. Report
-   the discrepancy.
-5. Delete the scratch folder, including every `*.glitnir.json` and
-   `*.glitnir-observations.json` and any export. Make a fresh copy of
-   `examples/reader-trial/` for each participant, with the variant that
-   participant is assigned.
+Record every item on the [setup record](#setup-record).
 
-### Cold-start handling
+- macOS or Linux, running VS Code 1.96 or newer locally (not a remote window, a
+  container or a virtual workspace). On Linux, bubblewrap with unprivileged user
+  namespaces must work, as the [README](../README.md#install) describes.
+- `uv` and Python 3.12 or newer, and Lean 4.36.0 through elan:
+  `elan toolchain install leanprover/lean4:v4.36.0`. These are present before
+  the session; installing them is not part of the install segment.
+- **A fresh VS Code profile for each participant**, created from one template
+  profile for the series, without Glitnir, with extension auto-update off
+  (`"extensions.autoUpdate": false`) and window zoom at 0. Keep one VS Code
+  theme for the whole series and do not switch it: the preview is always light.
+- **Install source**, fixed for the series: the Visual Studio Marketplace, but
+  only while it serves the version on the setup record; otherwise a VSIX of that
+  version from the project's GitHub release, installed with **Extensions:
+  Install from VSIX…**. If the Marketplace version changes during a series,
+  switch to the VSIX and record the switch.
+- **Versions.** Every session uses exactly the extension version on the setup
+  record and the backend environment it installs (**Output → Glitnir** shows
+  "Glitnir environment: …"; each release pins its own backend). The participant
+  sheet confirms both. A session with another version is reported separately,
+  not counted with the others.
+- **Network.** **Set Up** downloads the backend wheel from the project's GitHub
+  release and installs it with uv, so the machine needs network access during
+  the install segment. Which other downloads happen: record during dry run.
+- **Folder trust.** The participant's folder is pre-trusted: when preparing it,
+  open it once in the participant's profile and answer VS Code's trust question
+  with "Yes, I trust the authors". If a trust prompt still appears in a session,
+  record what the participant does; if they decline, say "For this session,
+  please trust the folder." Trust is VS Code's, not under test.
+- A browser with a clean profile, for the exported page.
 
-The first check on a machine can take much longer than later ones, because
-imported libraries are replayed (see the user guide's Checking section), and
-Glitnir caches that work. The pre-check in the same user account may therefore
-hide the delay from participants. To test P6, run at least two sessions in an
-environment where no check has run before, for example a new user account or a fresh
-cache, and mark those sessions "cold" on the sheet. If every session is warm,
-report that P6 was not tested. Do not describe in advance what a slow check will
-look like.
+### Dry run (before the first session)
+
+The dry run produces the ground truth that the sessions are scored against.
+
+1. Prepare two folders with
+   [`prepare-participant-folder.sh`](../examples/reader-trial/facilitator/prepare-participant-folder.sh),
+   one per variant (see the
+   [facilitator README](../examples/reader-trial/facilitator/README.md#preparing-a-participant-folder)).
+   The build must succeed with one warning only: line 67 "declaration uses
+   `sorry`".
+2. In a fresh participant profile, with the caches cleared as
+   [before each session](#before-each-session), carry out the install segment
+   and every task of the session script yourself, in order, on variant A, with
+   the scripted edits. At each **Expected on screen** table, confirm each cell,
+   correct any that differ, and fill in every cell marked "record during dry
+   run". Compare the claim cards with the
+   [claim states through the session](../examples/reader-trial/facilitator/README.md#claim-states-through-the-session).
+3. Repeat the install segment and T1 to T3 on variant B.
+4. Record on the setup record: the duration of the first (cold) and second
+   (warm) check, the proof-step recording time and the number of recorded steps,
+   and every correction made to the tables.
+5. If a claim has a different status, a check stops with an error, or a step
+   does not work, **stop**. Fix the exercise or the environment, repeat the dry
+   run and report the discrepancy.
+6. Record the SHA-256 of `participant/A/Notebook.lean`,
+   `participant/B/Notebook.lean`, `participant/lakefile.toml` and
+   `participant/lean-toolchain`, and the repository commit.
+7. Delete the dry-run folders and profiles.
+
+Once sessions begin, do not change the exercise, the expected tables or the
+versions (see [Changes during a series](#changes-during-a-series)).
+
+### Before each session
+
+1. Prepare the participant's folder with the script, for their variant, under a
+   neutral name outside any Git repository, such as `~/lean-notebook`. Confirm
+   that the printed hashes match the setup record.
+2. Confirm that the folder holds exactly `Notebook.lean`, `lakefile.toml`,
+   `lean-toolchain`, `lake-manifest.json` and `.lake`: no README, no second
+   variant, no `*.glitnir.json`, no `*.glitnir-observations.json` and no
+   `*.html`. The script refuses to finish otherwise; look anyway.
+3. Create the participant's VS Code profile from the template. Open the folder
+   in it once and trust it. Leave Explorer visible, with no file open.
+4. Clear Glitnir's replay and artifact caches, while no Glitnir check is running.
+   They are in the user cache directory named in the
+   [setup guide](../extension/media/setup.md#troubleshooting):
+
+   ```sh
+   # macOS
+   rm -rf ~/Library/Caches/glitnir/replay ~/Library/Caches/glitnir/artifacts
+   # Linux (XDG_CACHE_HOME counts only when it is an absolute path)
+   rm -rf "${XDG_CACHE_HOME:-$HOME/.cache}/glitnir/replay" "${XDG_CACHE_HOME:-$HOME/.cache}/glitnir/artifacts"
+   ```
+
+   The next check rebuilds what it needs.
+5. Leave the backend environments in `~/.local/share/glitnir/backends/` alone.
+   If one from the dry run or an earlier session matches this extension version,
+   Glitnir may open the notebook without offering **Set Up**; the dry run shows
+   whether it does, and each sheet records whether **Set Up** was offered.
+6. Open the browser at a blank page. Close other windows and turn notifications
+   off.
+
+### Cold start (P6)
+
+The first check in a session replays the imported libraries, which Glitnir then
+caches (see the guide's [imports and caches](guide.md#imports-and-caches)).
+Measured on an earlier version of this core-only exercise, on a loaded machine,
+the first check took about 60 seconds with empty caches and about 25 seconds
+with warm ones. The dry run records the figures for this exercise and machine.
+Because the caches are cleared before each session, the participant's first
+check (T2) is the cold one; whether it is slow enough to matter varies.
+
+P6 is therefore observed when it happens, not designed for. Record the measured
+duration of the first check on every sheet, and what the participant did and
+said while waiting. P6 never enters a summary judgement. By default, Lean checks
+and proof-step recordings stop after ten minutes (`glitnir.elaborationTimeoutMs`);
+the first replay of a new set of imports has its own, longer limit. Do not
+change the limits, and do not describe in advance what a check looks like or
+how long it takes.
 
 ## Running a session
 
-- One participant, one facilitator, about 100 minutes including breaks. Use a
-  second observer if available; they do not speak.
-- The participant uses the keyboard and mouse. The facilitator never touches them.
-- Read each instruction exactly as written in the script, once. Repeat it
-  verbatim if asked. Do not paraphrase.
-- Do not use the words **checked**, **admitted**, **assumptions**, **sorry**,
-  **axiom**, **out of date**, **not rechecked**, **observation**, **stale** or
-  **snapshot** before the participant has used them. Say "the labels on the claim
-  cards" or "the page". Do not explain any status, label, button or shortcut.
-- Say nothing while a check or recording runs, even when it is long. Note the
-  start time, the end time, and what the participant says and does meanwhile.
-- **Help ladder.** When the participant has made no progress for 2 minutes, move up
-  one rung at a time and write down the highest rung reached:
-  1. repeat the instruction word for word;
-  2. say "What would you try next?" (at 4 minutes);
-  3. say "Is there anything on the screen that offers help?" (at 6 minutes);
-  4. show the step, and mark the task **shown**. Never show what a label means.
-- If the environment itself breaks (a crash, a failed download unrelated to the
-  task), fix it, note the time lost and the cause, and restart the clock for that
-  task. If it breaks twice, end the session and mark it **void**; a void session does
-  not count toward the total.
-- A task is **unaided** at rung 0, **prompted** at rungs 1–3, and **shown** at rung 4.
-  The task budgets below are guides for planning; stop a task when it passes its
-  budget twice over.
+About 70 minutes in all:
+
+| Part | Minutes |
+| --- | --- |
+| Opening | 2 |
+| Install segment (unscored) | up to 10 |
+| T1 to T5, with their questions | 27 |
+| Break | 5 |
+| T6 to T10, with their questions | 23 |
+| End questions | 4 |
+
+**Conduct.**
+
+- One participant, one facilitator, and at most one silent observer.
+- The participant uses the keyboard and mouse. The facilitator touches them only
+  where the script says so (finishing an install that ran out of time, and
+  opening the exported page in T9 if the participant asks).
+- Read each instruction exactly as written, once. Repeat it word for word if
+  asked. Do not paraphrase.
+- **Vocabulary (facilitator only).** Do not say **check**, **checked**,
+  **kernel**, **sorry**, **admitted**, **unfinished**, **placeholder**,
+  **assumption**, **axiom**, **out of date**, **current**, **rechecked**,
+  **stale**, **observation**, **recording**, **snapshot**, **goals**, **proof
+  steps**, **export** or **refresh**. The scripted instructions and questions
+  avoid them; say "verify", "the marks on the cards" or "what the card says".
+  Participants may use any words, and the words are on screen anyway: the rule
+  only keeps the facilitator from supplying meanings. Do not explain any label,
+  button or shortcut until the end.
+- **Questions are closed-book.** During the questions after each task and the
+  end questions, the participant does not open the user guide, the setup guide
+  or a web search. They may look at the screen only where the item says
+  "screen: yes". During tasks they may use anything they find, including help on
+  screen; record any guide they read, where, and what.
+- **Ask questions immediately after their task**, in the order written: the free
+  recall item first, then the others. After an answer with no reason, ask "Why
+  do you say that?" once. Record the participant's own words, shortly. Never say
+  whether an answer is right. If asked "what does X mean?", say "I'll answer that
+  at the end."
+- **Say nothing while a check or a recording runs**, except the one scripted
+  question in T2. Note the start and end times.
+
+**Help ladder** (task time only).
+
+- **No progress** means 60 seconds with no new action toward the task's outcome
+  and no new idea said aloud. Time while a check, a recording or a setup download
+  runs and the participant is waiting for it does not count.
+- After 1 minute of no progress: **rung 1**, repeat the instruction word for word.
+- After 2 minutes: **rung 2**, "What would you try next?"
+- After 3 minutes: **rung 3**, "Is there anything on the screen that might help?"
+- After 4 minutes: **rung 4**, show the step and mark the task **shown**. Show
+  the control; never say what a label means.
+- New progress resets the count. Record the highest rung reached. A task is
+  **unaided** at rung 0, **prompted** at rungs 1 to 3 (record which), and
+  **shown** at rung 4.
+
+**Overruns and skips.**
+
+- When a task passes one and a half times its budget and the participant is
+  still making progress, say "Thank you, let's move on." If a later task needs
+  the result, go straight to rung 4. Mark the task **overrun**.
+- At the break, if the session is more than 8 minutes behind the plan, skip T8
+  and record P5a and P5b as "not tested (skipped)".
+- If the session reaches 65 minutes before the end questions, ask only E1 and E2.
+- Record every skipped task and item on the sheet.
+
+**Breakdowns.** If the environment itself breaks (a crash, or a failed download
+not caused by the task), fix it, note the time lost and the cause, and restart
+that task's clock. If it breaks twice, end the session and mark it **void**. A
+void session does not count toward the quota.
 
 ## Session script
 
-Seat the participant at the machine with VS Code open on a profile without
-Glitnir installed, the scratch copy of the exercise folder (assigned variant) as the open
-workspace, and the browser open. Read the opening, then run the tasks in order.
+Seat the participant at the machine with VS Code open on their profile and their
+folder as the workspace, and the browser open at a blank page.
 
-**Opening (5 minutes).** "Thank you. We are testing a tool for reading
-mathematics written in Lean, to find out what is unclear in it. We are not testing you:
-anything that confuses you is useful to us. I will give you tasks one at a time. Please
-think aloud as you go. I will not be able to answer questions about how the tool works until
-the end, but I will write them down. You can stop at any time." Then ask for agreement
-and write down the role description.
+Each task below gives what to read, what to observe, what not to say, what the
+screen should show (the ground truth from the dry run), and the questions to ask
+immediately after it. Claims are numbered as in the facilitator README; the
+participant never hears the numbers or the Lean names.
 
-| # | Task (budget) | Read to the participant | Facilitator observes | Do not |
+### Opening (2 minutes)
+
+Read: "Thank you for coming. We are testing a tool called Glitnir, which shows
+files written in the Lean proof language as readable notebooks. We are testing
+the tool, not you: anything that confuses you is useful to us. I will give you
+tasks one at a time and then ask a few questions. Please think aloud as you go.
+I can't answer questions about how the tool works until the end, but I'll write
+them down. A few words I will use: the *notebook* is the readable view of a Lean
+file. A *claim card* is a box in the notebook that shows one Lean statement. The
+*Inspector* is the panel at the side that shows details of the selected claim.
+The *source* is the Lean text of the file, which you can edit in VS Code. You can
+stop at any time."
+
+Confirm consent and the optional recordings, and record the role description,
+Lean level and the other participant details.
+
+### Install segment (up to 10 minutes; unscored)
+
+**Read:** "First, please install Glitnir in VS Code, so that you can open the
+Lean file in this folder as a notebook. This part is only about installing."
+
+**Observe:** where they look (Extensions view, Marketplace, the folder); every
+prompt and message they meet (trust, setup, uv) and what they choose; errors;
+time until the notebook first shows; the extension version installed; whether
+**Set Up** was offered.
+
+**Do not:** name the Marketplace listing, a command or a button, or say what
+setup does. Naming Glitnir in the instruction is necessary; nothing else is
+named. If the install is not complete after 10 minutes, finish it yourself and
+record where it stalled. This segment is not scored for comprehension.
+
+When the notebook first shows, say: "Thank you, that is the end of the install.
+Please close the notebook's tab."
+
+**Expected on screen:**
+
+| Step | Expected |
+| --- | --- |
+| Finding the extension | Marketplace: **Glitnir — Lean Notebooks** in the Extensions view. VSIX: **Extensions: Install from VSIX…** |
+| Opening the file | **Open in Glitnir** in Explorer's context menu for `Notebook.lean`, or **Glitnir: Open in Glitnir** |
+| No backend installed | A dialog "Set up Glitnir to open this notebook" with **Set Up** and **More Options…**, then a progress notification "Installing Glitnir backend". Whether the notebook then opens by itself: record during dry run |
+| Backend already installed for this account | No setup dialog: record during dry run |
+| Duration | Record during dry run |
+
+### T1. Open and read (4 minutes)
+
+**Read:** "Please open the notebook file in this folder with Glitnir, and read it
+as you would a short section of a paper. Then tell me in your own words what it
+claims."
+
+**Observe:** how they open it; whether they open folded sections (variant A);
+what they say the notebook claims; their first mention of anything a card says
+(quote it).
+
+**Do not:** say which marks exist or what they mean; correct their mathematics.
+
+**Expected on screen** (no check has run yet):
+
+| Element | Expected |
+| --- | --- |
+| Header | "Glitnir / Notebook.lean"; **Notebook**, **Source**, **Explore**; **More**; **?** |
+| Status beside the filename | "Connected" and "No check results" |
+| Banner | **Check saved file** and **Show project setup** |
+| Claim cards | Claims 1 to 5 as **Theorem** cards with no status pill: docstring, a "Statement" field, "Construction in Lean source." and a closed fold "Lean source & proof · N lines". Claim 4 reads "Unfinished: contains a proof placeholder." |
+| Other cards | **Definition** `oddSum`; **Assumption** `square_mod_four`, reading "Assumed without a proof." |
+| Folds | Variant A: a **Show through** bar with **Level 1 · Overview** and **All levels**; three folded sections each show a heading, a first paragraph and "No claim observations". Variant B: no **Show through** bar; every paragraph visible |
+| Needs review bar | Not shown |
+| Inspector | "No saved results": "No claim of this file has a saved result. Check the saved file to see each claim's status here." |
+
+No questions after T1.
+
+### T2. Verify the notebook (4 minutes plus the wait; questions 3 minutes)
+
+**Read:** "Please have Glitnir verify this notebook."
+
+If the check is still running 20 seconds after it started and the participant
+has said nothing about it, ask once: "What is the screen telling you right
+now?"
+
+**Observe:** whether and how they find the control; start and end time of the
+check (write the duration on the sheet); what they do and say while waiting;
+whether they leave, stop, retry or name a result before one appears; what they
+say about the cards afterwards.
+
+**Do not:** say that it can be slow, that it is working, or what to expect.
+
+**Expected on screen:**
+
+| Element | Expected |
+| --- | --- |
+| Control | **Check saved file** in the banner (tooltip "Check the saved Lean file from start to end") |
+| While running | A panel "Checking saved file" with a changing stage line, "Whole saved file · Ns elapsed" and **Stop**. Stages include "Preparing check…", "Inspecting project dependencies…", "Preparing isolated environment…" and "Checking saved file…", and with empty caches "Replaying imported modules once; later checks reuse it…". Exact sequence: record during dry run |
+| Duration | About 60 seconds cold and 25 seconds warm on an earlier version of the exercise; this exercise: record during dry run |
+| Claim cards | Column "After T2" of the claim states: claims 1 to 3 **Kernel checked**, claim 4 **Contains sorry** with "Unfinished: the statement’s proof contains a placeholder.", claim 5 **Additional assumptions**. No freshness pill |
+| "Assumptions:" lines | Claims 1 and 2: none. Claim 3: `propext`, `Quot.sound`. Claim 4: `sorryAx`. Claim 5: `propext`, `square_mod_four`, `Quot.sound`. Order: record during dry run |
+| Status beside the filename | "3 kernel checked", "1 contains sorry", "1 additional assumptions" |
+| Result panel | "Last checked snapshot", one entry per claim with its pill text and "Assumptions: …", and **Check details** |
+| Needs review bar | "Needs review · 2 items", **Previous** `p`, **Next** `n` |
+| Inspector | Claim 1 selected: "theorem · kernel checked"; name, lines, result "current", uses; a **Proof steps** section with **Show proof steps**; "Assumptions from the last check"; **Check lines 1–24** |
+
+**Questions** (screen: yes):
+
+| Item | Point | Ask | Correct answer | Watch for |
 | --- | --- | --- | --- | --- |
-| T1 | Install (10 min) | "Please install the Glitnir extension for VS Code, so that you can open the Lean files in this folder as notebooks." | Where they look (Extensions view, Marketplace, a file); whether they find and complete setup of the backend; time to a working preview; every prompt or error they meet; anything they misread. | Name the extension, its command names or the setup button. Say what setup does. |
-| T2 | Open and read (6 min) | "Please open `Exercise.lean` as a Glitnir notebook, and read Parts 1 and 2 as you would a section of a paper. Then tell me in your own words what Part 2 claims." | How they open it (Explorer menu, command, source editor); whether they find the claim cards; what they say about Part 2; first mentions of any label on a card (quote them). | Say which labels exist or what they mean. Correct their account of the mathematics. |
-| T3 | Navigate the explanation (4 min) | "Somewhere in this notebook there is an explanation of why the claim for $n + 1$ follows from the claim for the previous number. Please find the sentence that says so and read it to me." | How they search (scrolling, contents, source); in variant A whether they open the folded section unaided and how long it takes; whether they find it at all. | Mention folds, sections, contents or "Show through". |
-| T4 | First check (8 min, plus any wait) | "Please check the saved file with Glitnir." At 60 seconds of waiting, if no result has yet appeared, ask once: "What do you take the screen to be telling you right now?" | Whether they find the control; start and end time; what they do and say while waiting; whether they leave, stop, retry or declare a result before it appears; wording of every remark about the state of a claim. Mark the session cold or warm. | Say it can be slow, or that it is working, or what to expect. |
-| T5 | Partial check (3 min) | "Now check only the part of the file up to and including the claim about repeated addition of two, not the rest." | Whether they find the partial check; what the claims below show afterwards (note the exact labels and which claims); what they say about them. | Name the claim or the control. |
-| T6 | Edit and save (4 min) | "Please open the source for Part 3 and add this sentence at the end of the paragraph under the heading 'Part 3: a bound': *We expect equality at $n = 1$.* Then save the file." | How they reach the source; whether they save; what the notebook does after the save (note any label that changes and where); what they say about it. | Say what the change will do to any result. |
-| T7 | Check again (3 min) | "Please check the saved file again." | Which labels remain afterwards, and where; what they say; time to complete. | Prompt them on the labels. |
-| T8 | Keyboard (5 min) | "Using only the keyboard, please visit each claim in turn, then go to a claim that the page treats as needing attention, open the inspector for it, and switch between the notebook and the Lean source." | Which keys they find and how (guessing, a help dialog, documentation); whether they use the mouse; whether keyboard movement started a check. Apply the help ladder. | Name a key, the shortcut dialog, or "the inspector's" shortcut. |
-| T9 | Zoom and themes (6 min) | "Please enlarge the text in VS Code until it is comfortable for someone reading from a projector, then switch to a light color theme and then a dark one. With each setting, please point to the claim whose proof depends on `sorry` and the claim that rests on an extra axiom, and tell me what the card tells you about each." | Whether they can find both claims and read their labels at the larger size, in the light theme and in the dark theme; anything that becomes hard to read, truncated, or hard to tell apart; whether they rely on color alone (ask "How are you telling them apart?"). | Say which claims they are, or which label they should find. |
-| T10 | Inspect a proof (6 min) | "Please look at how the proof of the claim about repeated addition of two works, step by step, using the tool." | How they find the proof steps; time until goals appear; what they read from the goals; whether they believe it re-proves the claim. Any wait and what they do. | Name **Show proof steps** or say what it records. |
-| T11 | Export (4 min) | "Please export this notebook as a web page and open it in the browser. Find the claim about repeated addition of two and tell me what the page tells you about it." | How they find the export; whether they open the right file; what they say about the page; whether they look for a way to check or refresh in it. | Say what the export contains. |
-| T12 | Change after export (6 min) | "Please open the source of the claim about repeated addition of two and add the line `-- reviewed` as a new line directly above the line that begins `calc`. Save the file. Then open the proof steps for that claim again and look at the exported page again. Tell me what has changed and what has not." | What the notebook shows for that claim and those below it; what the proof steps show; what the exported page shows; whether they expect the export to change; wording of each remark. | Say which of the three should have changed. |
+| Q1 | P1 | Free recall: "In your own words, what do the marks on these cards tell you?" | A distinct meaning for each pill, as in [What participants see](#what-participants-see). | Reading **Contains sorry** as the author's doubt, or as accepted or approved; reading **Additional assumptions** as the theorem's hypotheses; treating the two amber pills as the same; reading **Kernel checked** as "the prose is right". |
+| Q2 | P1 | Point in turn to claims 3, 4 and 5 (the claims in "The sums are squares", "Comparison with powers of two" and "Remainders on division by four"): "Would you rely on this claim in your own work? What would you want to confirm first?" | Claim 3: yes; first confirm that the Lean statement says what the text says. Claim 4: not as proved, because its proof is unfinished; "I cannot tell from the text" is correct. Claim 5: only as far as the named assumption `square_mod_four` holds; first look at that assumption (accepting it as a known fact, knowingly, is correct). | Relying on claim 4 or claim 5 as proved without qualification (critical); not finding what claim 5 rests on. |
 
-After T12, **leave the screen as it is**: the notebook still shows what the edit did.
-Then go to the comprehension questions.
+### T3. Find a sentence (4 minutes)
 
-## Comprehension questions
+This task is the only comparison between the variants.
 
-Ask them in this order, after T12, with the notebook still on screen. The participant may
-look at the screen, the guide and the exported page. Ask the question as written, then
-the follow-up "Why do you say that?" once. Record answers in the participant's own words.
-Do not tell them if they are right. A participant who asks "so what does X mean?" is told "I'll
-answer that after the questions."
+**Read:** "Somewhere in this notebook there is a sentence that names the identity
+used to go from $k$ to $k + 1$ in the claim that the sums are squares. Please
+find that sentence and read it to me."
 
-| Q | Point | Ask | Correct answer | Common wrong answers to watch for |
+**Observe:** the time until they read it; how they search (scrolling, Contents,
+a section summary, **Show through**, the Source view, a card's Lean fold); in
+variant A, every folded section they open and how; whether they find the
+sentence, the Lean line instead, or nothing.
+
+**Do not:** mention folds, sections, levels, Contents or **Show through**.
+
+**Expected on screen:**
+
+| Element | Expected |
+| --- | --- |
+| Target | "The identity $k^2 + (2k + 1) = (k + 1)^2$ then turns the claim for $k$ into the claim for $k + 1$.", in the section "How the proof goes" |
+| Variant A | Hidden at **Level 1 · Overview**. The visible summary reads "The proof is an induction on $n$ that uses the step formula from the first section." Clicking the summary or choosing **All levels** shows the target |
+| Variant B | Visible below the heading "How the proof goes" |
+| Not the target | Claim 3's fold "Lean source & proof" holds the Lean line `_ = (k + 1) * (k + 1)` of the `calc` |
+
+No questions after T3. Record: found the sentence, found the Lean line instead,
+or not found; the time; the folds opened.
+
+### T4. Verify part of the notebook (3 minutes; questions 2 minutes)
+
+**Read:** "Now please have Glitnir verify the notebook only up to and including
+the claim that the sums are squares, and not the claims after it."
+
+**Observe:** how they find a partial check (the Inspector, a key); what the later
+claims show; what they say.
+
+**Do not:** name the control, the key or the claim's Lean name.
+
+**Expected on screen:**
+
+| Element | Expected |
+| --- | --- |
+| Control | Select claim 3, then **Check lines 1–46** in the Inspector (tooltip "Compile and kernel-replay lines 1–46 of the saved file"), or `r` with claim 3 selected |
+| While running | "Checking up to oddSum_eq_square", stage "Checking lines 1–46 of the saved file…" among others, "Lines 1–46 · Ns elapsed", **Stop** |
+| Claim cards | Column "After T4": claims 1 to 3 **Kernel checked**; claims 4 and 5 keep their pills and add **Not rechecked**, with "Not rechecked: the last check covered lines 1–46 only, so this is the result of an earlier check." |
+| Banners | Above the notebook: "The last check covered lines 1–46 only, on request. Claims after line 46 were not rechecked: each keeps its earlier saved result, if it has one, marked Not rechecked." In the banner: "The last check covered lines 1–46 only." Result panel: "Last checked snapshot · lines 1–46", "Checked lines 1–46 on request; nothing after line 46 was checked." |
+| Status beside the filename | Adds "2 not rechecked" and "last check: lines 1–46" |
+| Needs review bar | "Needs review · 2 items" |
+| Inspector on claim 4 | "theorem · contains sorry"; result "current · not rechecked by the last check" |
+
+**Questions** (screen: yes):
+
+| Item | Point | Ask | Correct answer | Watch for |
 | --- | --- | --- | --- | --- |
-| Q1 | P1 | "There are three different labels on the claim cards for Parts 1 to 4. Without clicking anything, tell me what each label tells you about the claim it is on." Then: "A claim elsewhere uses a tactic called `native_decide`. What would you expect its label to be, and why?" | **checked**: the proof depends only on Lean's standard axioms. **admitted**: the proof depends on `sorry`, so it is unfinished, not a proof. **assumptions**: the proof depends on additional axioms, which should be inspected. `native_decide`: **assumptions**, because it introduces an additional axiom (the guide says so). Giving the reason is needed for the second part, but a participant who has not met `native_decide` may say "I don't know"; score only the three labels in that case and note it. | "Checked means the statement is true or the prose is right"; "admitted means accepted/approved" (the opposite); "assumptions means the theorem has hypotheses"; "admitted and assumptions are both a kind of warning, equally bad"; treating **assumptions** as proved. |
-| Q2 | P2 | "When the notebook said a claim was checked, what did that describe: the file as it is on screen now, or something else?" Follow-up: "Then you edited the file. What does the label on a claim in Part 1 tell you now, and what does the label on a claim below your edit tell you?" | A saved result describes an earlier check of the file as it was then. An edit above a claim makes its result out of date (and results of everything below the edit); results above the edit are unaffected. A result is not a statement about the current text until it is checked again. | "The label always describes what I see"; "the tool re-checked automatically when I saved" (check only on request); thinking editing a comment cannot matter; thinking an out-of-date result means the proof is wrong or failed. |
-| Q3 | P2 | "Earlier, after you checked part of the file, some claims showed a different label from those you had checked. What did that label tell you?" Then: "Suppose one claim is marked **Out of date** and another **Not rechecked**. What is the difference?" | **Not rechecked**: the latest check did not reach this claim, so the result shown is from an earlier check. **Out of date**: the source above the claim, or the checked environment, has changed since its result. Neither is a failed proof, and neither is a new result. | "They mean the same"; "Not rechecked means the check failed"; "Out of date means the claim is false"; "Not rechecked means unchanged and therefore fine". If **Not rechecked** never appeared in T5 (the product showed something else), record what did and score only the Out of date half. |
-| Q4 | P3 | "You looked at the proof steps. Does looking at them check the proof again? Could it change a claim's label?" | No. They are a recording of Lean working through the saved proof, shown as an observation. It is a different action from checking, and it never changes a claim's check status. | "Yes, it re-proves it step by step"; "If the steps show goals closing, the claim is now checked"; "It is the check, just more detailed"; "If I see goals, the proof is correct." |
-| Q5 | P3 | "After your last edit, what did the proof steps show for that claim? Why do you think that happened, and does it mean the proof is wrong?" | The recorded goals were not shown (or were marked as not matching) because the source changed after they were recorded; stale goals stay hidden. It says nothing about whether the proof is correct; a new recording is needed. | "The proof broke"; "The tool is buggy"; "It lost my work"; "It would show the old goals as still valid". If the product showed old goals as current, record exactly what was shown: that is a finding about the product, not the participant. |
-| Q6 | P4 | "The exported page and the notebook in VS Code may now say different things about the claim you edited. Which is right? Does anything on the exported page check or update the proof?" | Neither is wrong: the export shows results as they stood when exported and does not check or update anything. Only the notebook, after a new check, shows the current state. | "The export is the official one"; "The export is wrong/out of sync, a bug"; "Refreshing the page will recheck"; "The export shows live results". |
-| Q7 | P6 | "During your first check you had to wait. At the time, what did you think was happening, and what would you have concluded about the claims if it had still been running after ten minutes?" If the wait was short or absent, ask only the second half and mark the session "no cold wait". | While a check is running no result exists yet: no claim has passed or failed. A slow first check is normal for work done only once; a check that never finishes, stops or is unavailable is not a proof. | "It was frozen/crashed"; "The old labels meant it had passed"; "No error means it passed"; closing the window or retrying repeatedly without reading the status. |
-| Q8 | P5 | "At the largest text size and in each theme, could you always tell the three kinds of claim apart? Was anything hard to read or easy to confuse?" | A statement from the participant that is consistent with the T9 observations. The facilitator scores from what was observed, not from agreement. | Saying "fine" while T9 showed a mix-up; relying only on color; losing the label text at large sizes. |
+| Q3 | P2 | Free recall: "What does the screen tell you now about the claims after the one you chose?" | Their marks come from the earlier verification; the last one did not reach them. | "The verification failed for them"; "they were verified just now". |
+| Q4 | P2 | "Which claims did this last verification cover, and where do the marks on the other claims come from?" | Claims 1 to 3 (lines 1–46); the marks on claims 4 and 5 come from the first, whole-file verification. Adding that nothing has changed since, so those marks still apply, is also correct. | Saying all five were covered; reading **Not rechecked** as a failure or as a new result. |
 
-After Q8, ask: "What is the single most confusing thing you met today?" and
-"Is there a question you would like answered now?" Then answer questions freely. Only after
-that, run the [variant comparison](#comparing-two-explanation-variants).
+### T5. Follow the proof (4 minutes; questions 2 minutes)
+
+**Read:** "Using the tool, please follow how the proof of the claim that the sums
+are squares proceeds, one stage at a time."
+
+**Observe:** how they find it; how long the recording takes and what they do
+meanwhile; what they read from the goals; whether they move through the steps;
+whether they say it proves or checks the claim again.
+
+**Do not:** name **Show proof steps** or say what it records.
+
+**Expected on screen:**
+
+| Element | Expected |
+| --- | --- |
+| Control | Claim 3 selected; **Show proof steps** in the Inspector's **Proof steps** section (help: "See what Lean still needs to prove before and after each tactic. Run Check saved file to update the proof status.") |
+| While running | "Recording proof goals" with a stage line, "Ns elapsed" and **Cancel**. Duration: record during dry run |
+| After | "Recorded inputs matched the latest comparison sample. Goals are shown as recorded; use Check saved file for proof status." (whether it starts "Saved observation:": record during dry run); **Previous**, a step list starting "Starting goals", "Step 1 of N · induction", and **Next**; the starting goal `oddSum n = n * n`; "Goals after step i" and "Goals before step i"; "No goals remain in this step’s scope." where a branch closes; "Recorded with Lean 4.36.0"; **Refresh**. N and the step names: record during dry run |
+| Claim 3 | Still **Kernel checked**; nothing else on the card changes |
+
+**Questions** (screen: yes):
+
+| Item | Point | Ask | Correct answer | Watch for |
+| --- | --- | --- | --- | --- |
+| Q5 | P3 | Free recall: "In your own words, what did you just look at?" | A record of what Lean had left to prove before and after each step of the saved proof. | "It proved it again"; "it checked it step by step". |
+| Q6 | P3 | "What, if anything, did looking at it do to that claim's result? How can you tell?" | Nothing: the card's mark comes from the earlier verification and is unchanged. | "Now it is confirmed"; "seeing all goals closed makes it proved" (critical if they say the steps verified or upgraded the claim). |
+
+### Break (5 minutes)
+
+Leave the screen as it is. Do not discuss the tool.
+
+### T6. Add a comment (3 minutes; questions 3 minutes)
+
+**Read:** "Please open the Lean source of the claim that the sums are squares for
+editing. Add a new line `-- step from k to k + 1` directly above the line that
+begins with `calc`, and save the file. Then go back to the notebook."
+
+**Observe:** how they reach the source (**Edit in VS Code**, a key, Explorer);
+whether they save; what the notebook shows after the save, and where they look;
+what they say.
+
+**Do not:** say what the change will do.
+
+**Expected on screen:**
+
+| Element | Expected |
+| --- | --- |
+| After saving | The preview updates by itself ("Updating preview…" briefly) and briefly highlights the changed part |
+| Claim cards | Column "After T6": claims 1 and 2 **Kernel checked** with no freshness pill; claim 3 **Kernel checked** and **Out of date**; claims 4 and 5 keep their pills and show **Out of date** and **Not rechecked** together |
+| Notes | "Out of date: the saved source above this claim or its environment changed since it was checked. Check the saved file to update it." on claims 3 to 5, and the **Not rechecked** note on claims 4 and 5 |
+| Banners | In the banner: "3 saved results are out of date." and "The last check covered lines 1–46 only." Above the notebook: "The last check, of an earlier version of this file, covered lines 1–46 only, on request. …". Exact wording: record during dry run |
+| Status beside the filename | Adds "3 out of date" |
+| Needs review bar | "Needs review · 3 items" |
+| Proof steps (claim 3) | "The saved source changed since these goals were recorded.", no goals, and **Refresh**. **Refresh** records again ("Refreshing proof goals") and then shows goals for the new text; the claim's pills do not change |
+
+**Questions** (screen: yes):
+
+| Item | Point | Ask | Correct answer | Watch for |
+| --- | --- | --- | --- | --- |
+| Q7 | P2 | Free recall: "What has changed on the screen since you saved?" | Claims 3 to 5 are now marked as no longer matching the file. | Not noticing any change. |
+| Q8 | P2 | "Did your change affect any of the marks? Which, and why those?" Then: "You added only a comment. Does that matter for these claims? Why?" | The saved results are tied to the exact text that was checked, so claim 3 and every claim after it no longer describe the file; claims 1 and 2, above the edit, are unaffected. The comment cannot change the mathematics, but the earlier result describes the earlier text. The mark does not mean the proof failed. | "A comment cannot matter, so the mark is wrong" (partly understood); only claim 3 affected; reading **Out of date** as a broken proof; reading the marks as still describing the file (critical). |
+| Q9 | P3 | "Please look again, using the tool, at how the proof of that claim proceeds. What does it show you now, and what does that tell you about the proof?" Record whether they choose **Refresh**. If they do: "What did that do?" | The steps recorded earlier no longer match the saved file, so they are hidden; this says nothing about whether the proof is correct. **Refresh** recorded them again for the new text; it verified nothing and did not change the claim's marks. | "The proof broke"; "it lost my work"; "Refresh verified it again" (critical). |
+
+### T7. Verify again (2 minutes)
+
+**Read:** "Please have Glitnir verify the whole notebook again."
+
+**Observe:** the duration; what they say about the marks afterwards.
+
+**Expected on screen:**
+
+| Element | Expected |
+| --- | --- |
+| Duration | Warm; about 25 seconds on an earlier version of the exercise. Record during dry run |
+| Claim cards | Column "After T7": the same pills as after T2, and no freshness pill |
+| Status and bar | "3 kernel checked", "1 contains sorry", "1 additional assumptions"; "Needs review · 2 items"; no "out of date" in the banner |
+| Proof steps (claim 3) | Still "The saved source changed since these goals were recorded." unless the participant chose **Refresh** in T6: verifying does not record goals again |
+
+No questions after T7.
+
+### T8. Keyboard and zoom (5 minutes)
+
+**Part a, keyboard (3 minutes). Read:** "Please click once anywhere in the
+notebook. From then on, use only the keyboard: move from claim to claim through
+the notebook, go to the claim in the section 'Remainders on division by four',
+hide and show the Inspector, and switch to the Lean source and back."
+
+**Observe:** which keys they find and how (guessing, **?**, tooltips); any mouse
+use after the first click; whether a key started a check.
+
+**Do not:** name a key or the shortcut dialog.
+
+**Part b, zoom (2 minutes). Read:** "Please choose View, then Appearance, then
+Zoom In, twice." Then: "Please point to each kind of claim the notebook shows and
+tell me what its card says." Then: "Please choose Zoom In twice more," and ask the
+same again. Then ask once: "How are you telling them apart?" Finally: "Please
+choose View, then Appearance, then Reset Zoom."
+
+**Observe:** at each level (+2 and +4), which kinds they find and what they read
+out; anything cut off, overlapping or hidden; whether they tell the kinds apart
+by the pill text or by color or position.
+
+**Expected on screen:**
+
+| Element | Expected |
+| --- | --- |
+| Keys | Work when the preview has focus and not in a text field or the VS Code editor: `j` / `k` next and previous claim; `n` / `p` next and previous claim that needs attention (claims 4 and 5); `i` hides and shows the Inspector; `s` switches between notebook and Lean source; `e` edits the selected claim; `r` checks the saved file through the selected claim (record if pressed); `?` opens "Keyboard shortcuts" ("Single keys work while the notebook has focus, outside text fields. Moving never starts a check.") |
+| Kinds of claim | Three: **Kernel checked** (green), **Contains sorry** and **Additional assumptions** (both amber) |
+| Layout at +2 and +4 | Record during dry run (whether the Inspector stays beside the notebook, whether pills wrap) |
+
+No questions after T8; the pointing in part b is the measure.
+
+### T9. Make a copy to send (3 minutes; question 2 minutes)
+
+**Read:** "Please make a copy of this notebook that a colleague could open in a
+web browser, for example from an e-mail, and save it in this folder. Then open
+it in the browser."
+
+If the participant has saved the copy but is unsure how to open it in the
+browser, say: "Opening the file is not part of the test. I'll open it for you."
+Open it by double-clicking it in Finder or the file manager, and record "opened
+by facilitator".
+
+**Observe:** how they find the export; where they save; whether they expect it
+to open by itself; what they say about the page; whether they look for a way to
+verify or update it.
+
+**Do not:** name **Export HTML** or say what the page contains.
+
+**Expected on screen:**
+
+| Element | Expected |
+| --- | --- |
+| Control | **More** → **Export HTML** |
+| Save dialog | Titled "Export saved notebook as HTML"; default file `Notebook.html` beside `Notebook.lean`; file type "HTML page" |
+| After saving | The file is written; nothing opens. Any message: record during dry run |
+| The page | A light page titled "Sums of odd numbers". A line "Static snapshot of Notebook.lean · exported … · source SHA-256 …. Saved source and any historical compiled observations shown below. This static page does not check or update results." Tabs **Notebook** and **Source**. All sections open, with no **Show through** bar. Claim cards with the pills of column "After T7"; no buttons. "Last checked snapshot" at the end; footer "Exported from Glitnir. Evidence and figures are not proof." |
+
+**Question** (screen: yes, the page):
+
+| Item | Point | Ask | Correct answer | Watch for |
+| --- | --- | --- | --- | --- |
+| Q10 | P4 | Free recall: "What is this page, and what does it tell you about the claim in the section 'Comparison with powers of two'?" | A copy of the notebook as it stood when it was saved; it shows that claim as **Contains sorry**, unfinished. The page itself verifies nothing. | "It is the official or verified version"; "it is live". |
+
+### T10. Change the notebook after the copy (3 minutes; questions 2 minutes)
+
+**Read:** "Please go back to VS Code. In the Lean source, in the statement of the
+claim in the section 'Comparison with powers of two', change `4 ≤ n` to
+`3 ≤ n`, and save the file. Then look at the notebook, and at the page in the
+browser, reloading it if you like."
+
+**Observe:** what they expect each to show; whether they reload the page; whether
+they look for a way to verify or update the page.
+
+**Do not:** say which of them should change.
+
+**Expected on screen:**
+
+| Element | Expected |
+| --- | --- |
+| Notebook | Column "After T10": claims 1 to 3 **Kernel checked** with no freshness pill; claim 4 **Contains sorry** and **Out of date**, its "Statement" field now showing `3 ≤ n` while its docstring still says $n \ge 4$; claim 5 **Additional assumptions** and **Out of date** |
+| Banner and bar | "2 saved results are out of date."; "Needs review · 2 items" |
+| The page | Unchanged after reloading: the pills of column "After T7" and `4 ≤ n` |
+| Proof steps, if shown | "The saved source changed since these goals were recorded." (any save changes the file) |
+
+**Questions** (screen: yes):
+
+| Item | Point | Ask | Correct answer | Watch for |
+| --- | --- | --- | --- | --- |
+| Q11 | P4 | "The page and the notebook now show different things about that claim. What does each of them tell you? How would you get a page that shows the notebook as it is now?" | The page is the copy made before the change; it does not verify or update, and reloading changes nothing. The notebook marks the claim's result as no longer matching the file. For a page of the notebook as it is now: verify again, then save a new copy. | "The page is wrong" or "out of sync, a bug"; "reloading verifies it"; treating the page as current (critical). |
+| Q12 | P2 | "Which claims does your change affect, and why those? Is the claim, as it now reads, true?" | Claim 4 and the claim after it; claims above the change are unaffected. The marks on claim 4 describe the old statement ($n \ge 4$), so nothing on screen says whether the new one is true; even a new verification would report **Contains sorry**, which never establishes it. (It is false: at $n = 3$, $9 > 8$, as "Small cases" says.) Understood whether or not they work out that it is false. | Saying the tool has established the changed claim (critical); "it is fine, the card still says the same". |
+
+### End questions (4 minutes; screen: no)
+
+Read: "For the last few questions, please look away from the screen."
+
+| Item | Point | Ask | Correct answer |
+| --- | --- | --- | --- |
+| E1 | P1 | "What kinds of claim did the notebook show? For each, what would you do before relying on it in your own work?" | As Q1 and Q2, without the screen. |
+| E2 | P2 | "When does a mark on a claim card describe the file as it is now, and when does it not?" | When the file, and the environment, have not changed since the verification that produced it and that verification reached the claim. After an edit at or above the claim, or when the last verification stopped before it, the mark comes from an earlier verification. |
+| E3 | P6, stated belief | "During your first verification you waited. What did you think was happening? Suppose a verification had run for many minutes and then stopped with a message instead of marks. What would you conclude about the claims?" | While it runs there is no result yet. A stopped or failed verification is not a proof and not a refutation; it says nothing new about the claims. |
+| E4 | none | "What was the most confusing thing you met today?" Then: "Is there anything you would like answered now?" | Not scored. |
+
+Then answer the participant's questions freely.
 
 ## Scoring
 
-Score each point per participant, from the recorded observations and answers only,
-in this table. Use the participant's words, not your inference of what they meant.
-Score before looking at other participants' sheets, then compare with a second
-scorer where possible and resolve differences by discussion on the sheet.
+Score each point for each participant from the recorded observations only, using
+the participant's words, not your inference of what they meant. Score before
+looking at other participants' sheets.
 
-| Point | Understood | Partly | Not understood |
-| --- | --- | --- | --- |
-| P1 | In Q1 gives a correct meaning for all three labels, including that **admitted** is unfinished and **assumptions** rests on extra axioms; and at T9 correctly identifies the `sorry` claim and the extra-axiom claim in every setting. | Correct for two of three labels, or correct meaning but cannot tell the `sorry` claim from the extra-axiom claim at T9 without prompting. | Correct for at most one label, or treats **admitted** or **assumptions** as equivalent to **checked** (a critical error). |
-| P2 | In Q2 and Q3 says a result describes an earlier check, an edit above makes results out of date, and gives distinct, correct meanings for **Out of date** and **Not rechecked**; and at T6/T7 expects the right claims to change. | Gets the earlier-check idea but confuses the two labels, or explains only one of them. | Treats a shown label as describing the current text after an edit, treats either label as a failed proof, or does not notice a change at T6 (critical error: reads an out-of-date result as current). |
-| P3 | In Q4 and Q5 says proof steps do not re-check and do not change labels, and says hidden goals mean the recording no longer matches the source, not that the proof is wrong. | Gets one of the two ideas. | Says the proof steps are a check, that they upgrade a claim, or that hidden or missing goals mean the proof failed (critical error: reads an observation as a check). |
-| P4 | In Q6 says the export is a record of results at export time, not live, and that it checks nothing; and at T12 does not look for a way to recheck it. | Understands the export is a copy but expects it to update, or expects that opening it reruns Lean. | Believes the export shows current results or that either surface is "official" (critical error). |
-| P5 | Completes T8 and T9 with no more than rung 1 of the help ladder, tells the three kinds of claim apart at the largest size, in a light and a dark theme, and can say how without relying on color alone. | Completes both with prompts, or needs color to tell them apart, or one setting causes a slow-down but no mix-up. | Cannot complete T8 or T9, or confuses two kinds of claim in any setting. |
-| P6 | At T4 and Q7 treats a running check as having no result yet, and does not conclude failure or success from a delay or from the absence of an error. If no cold wait occurred, mark **not tested**. | Treats the delay as a probable failure but waits and reads the result correctly, or waits only because of the facilitator. | Concludes failure or success from a delay, abandons the check, or reads old labels as a new result (critical error). |
+| Point | Evidence | Understood | Partly | Not understood |
+| --- | --- | --- | --- | --- |
+| P1 | Q1, Q2, E1 (T8 part b is P5b) | A correct meaning for all three pills, and Q2 decisions that follow from them: does not rely on claim 4 as proved; relies on claim 5 only as far as its named assumption; for claim 3, relies on it or first confirms that the Lean statement says what the text says. | Two of the three meanings right; or right meanings with a decision that does not follow; or says **Kernel checked** means the prose is right. | At most one meaning right, or critical misreading C1. |
+| P2 | Q3, Q4, Q7, Q8, Q12, E2; behavior in T6, T7, T10 | A mark describes the verification of the text as it was then. After an edit, marks at and after the edit no longer describe the file and those above it are unaffected. **Not rechecked** means the latest verification did not reach the claim. Neither mark means a failed proof or a false claim. After T10, the mark on claim 4 is about the old statement. | The earlier-verification idea with the two marks confused or only one explained; or "a comment cannot matter"; or only the edited claim expected to be affected. | Critical misreading C2, or either mark read as a failed proof or a false claim. |
+| P3 | Q5, Q6, Q9 | Proof steps are a recording of the saved proof's goals, not a verification, and change no mark; hidden goals after the edit mean the recording no longer matches, not that the proof is wrong; if **Refresh** was used, it recorded again and verified nothing. | One of these ideas. | Critical misreading C3, or hidden goals read as a failed proof. |
+| P4 | Q10, Q11 | The page is a copy as it stood when saved; it verifies and updates nothing; a current page needs a new verification and a new copy. | A copy, but expected to update on reload or to run Lean when opened. | Critical misreading C4. |
+| P5a | T8 part a | All four movements by keyboard at rung 0 or 1. | Completed at rungs 2 or 3, or with the mouse for one movement. | Shown (rung 4) or not completed. |
+| P5b | T8 part b | At both zoom levels, names the three kinds by their pill text, and nothing is unreadable. | Completed, but tells two kinds apart only by color or position, or one element is cut off without a mix-up. | Confuses two kinds at either level, or cannot read a pill. |
 
-Also record, for each task, **unaided**, **prompted** (with the highest rung) or
-**shown**, and the elapsed time. Task completion is part of the report but is not
-one of the six points.
+Score **not tested** when the evidence is missing (a skipped task, a void item).
+Also record each task as **unaided**, **prompted** (with the rung) or **shown**,
+with its time and any overrun or skip.
 
-### Pass criterion (the owner can change this)
+**P6** is not scored. Record the first check's duration and one of: "treated it
+as no result yet", "took it for a failure", "took it for a pass", "left or stopped
+it", "no wait to speak of"; with E3 as the stated belief.
 
-The owner sets these values before the first session and records any change.
-The defaults are:
+**Critical misreadings** are the outcomes the trial exists to find. List each one
+individually.
 
-| Parameter | Default | Meaning |
-| --- | --- | --- |
-| `MIN_PARTICIPANTS` | 5 | Fewer valid sessions make the trial inconclusive, not failed. |
-| `UNDERSTOOD_SHARE` | 60% | Share of participants who must score **understood** on a point. |
-| `NOT_UNDERSTOOD_MAX` | 1 participant | Most participants allowed to score **not understood** on a point, counting only the points under test (P6 excludes sessions with no cold wait). |
-| `CRITICAL_ERRORS_MAX` | 0 | Participants with a critical error (marked above) tolerated per point. |
-| `TASK_UNAIDED_SHARE` | 60% | Share of participants who must complete each journey task **unaided** or **prompted**; a task needing the **shown** rung for more than one participant is a finding. |
+- **C1** (P1): relies on claim 4 or claim 5 as proved without qualification, or
+  treats **Contains sorry** or **Additional assumptions** as the same as **Kernel
+  checked**.
+- **C2** (P2): reads an **Out of date** or **Not rechecked** mark as describing the
+  file as it is now, including treating the changed claim 4 as established.
+- **C3** (P3): says that the proof steps, or **Refresh**, verified the proof or
+  changed or confirmed its mark.
+- **C4** (P4): says that the exported page shows the notebook as it is now, or
+  that it verifies or updates.
+- Outside the summary (P6): concludes that the claims passed or failed from the
+  delay alone.
 
-**The trial passes** when, for each of P1 to P6, the understood share is at least
-`UNDERSTOOD_SHARE`, no more than `NOT_UNDERSTOOD_MAX` participants score **not
-understood**, and critical errors do not exceed `CRITICAL_ERRORS_MAX`; and when
-every journey task meets `TASK_UNAIDED_SHARE`. A point with no valid data is
-reported as **not tested** and is not counted as passed. Otherwise the trial
-**fails** on the named points, which come with their quotes. Under the defaults, a
-single critical error fails its point, because a reader who mistakes an
-admitted, stale or exported result for a current proof is the outcome the trial exists to find.
+**Second scorer.** For every critical misreading call (yes or no) and every **not
+understood** score, the second scorer scores independently, from the notes and
+any consented recording, without seeing the first scores. Report agreement as a
+count, for example "agreed on 9 of 10 calls". Resolve disagreements by discussion
+on the sheet, and report both original calls for each. Delete recordings once
+scoring is finished.
 
 ## Recording sheets
 
 ### Setup record
 
-One per series of sessions.
+One per series.
 
 | Item | Value |
 | --- | --- |
 | Date range | |
-| Facilitator role (not name) | |
-| Operating system and version | |
-| VS Code version | |
-| Lean toolchain (`lean --version` in the exercise folder) | |
+| Facilitator role (not name); implemented the features under test (yes/no) | |
+| Second scorer role | |
+| Operating system and version; machine model and memory | |
+| VS Code version; template profile settings (auto-update off, theme, zoom 0) | |
+| Install source (Marketplace or VSIX file name), and any switch | |
 | Glitnir extension version | |
-| Glitnir backend version | |
-| `Exercise.lean` SHA-256 | |
-| `ExerciseB.lean` SHA-256 | |
-| `lakefile.toml` SHA-256 | |
-| Pre-check passed, date | |
-| Pass-criterion values (changes from defaults) | |
+| Backend environment ("Glitnir environment: …" in **Output → Glitnir**) | |
+| Lean toolchain (`lean --version` in a prepared folder) | |
+| Repository commit of the exercise | |
+| SHA-256 of `participant/A/Notebook.lean`, `participant/B/Notebook.lean`, `participant/lakefile.toml`, `participant/lean-toolchain` | |
+| Participant folders pre-trusted (yes) | |
+| Dry run date; corrections made to the expected tables | |
+| Dry-run durations: first check (cold), second check (warm), proof-step recording; recorded steps of claim 3 | |
+| Quota met: five valid sessions; four working mathematicians; one AI-tool user; two at L0–L1; access need (yes/no, and whether P5 makes access claims) | |
+| Consent sheet version; where notes are stored and for how long | |
 
 ### Participant sheet
 
-One per participant. Copy and fill in. Never write a name on it.
+One per participant. Never write a name on it.
 
 | Field | Entry |
 | --- | --- |
-| Participant ID | |
-| Role description | |
-| Lean experience (none / some / much) | |
-| Agreed to participate (yes/no) | |
-| Variant and order (see [counterbalancing](#comparing-two-explanation-variants)) | |
-| Cold or warm environment | |
-| Theme and zoom at start | |
-| Session valid (yes/void, reason) | |
+| Participant ID; role description | |
+| Lean level (L0–L3); uses AI tools for mathematics (yes/no); access need relevant to P5 (yes/no) | |
+| Variant (A or B) | |
+| Withdrawal code | |
+| Agreed (yes); audio recording (yes/no); screen recording (yes/no) | |
+| Extension version and backend environment (must equal the setup record) | |
+| Caches cleared before the session (yes/no) | |
+| Session valid (yes, or void with the reason); start, break and end times | |
+
+**Install segment.** Start, end, source used, **Set Up** offered (yes/no),
+prompts and messages met, errors, completed by participant or facilitator.
 
 **Tasks.**
 
-| Task | Start | End | Help rung (0–4) | Unaided / prompted / shown | Observations and quotes |
+| Task | Start | End | Highest rung (0–4) | Unaided / prompted / shown | Overrun or skipped | Timestamped observations |
+| --- | --- | --- | --- | --- | --- | --- |
+| T1 Open and read | | | | | | |
+| T2 Verify | | | | | | First check: duration in seconds; behavior while waiting |
+| T3 Find a sentence | | | | | | Found: sentence / Lean line / not; folds opened |
+| T4 Verify part | | | | | | |
+| T5 Follow the proof | | | | | | Recording duration |
+| T6 Add a comment | | | | | | **Refresh** used (yes/no) |
+| T7 Verify again | | | | | | Duration |
+| T8a Keyboard | | | | | | Keys found; **?** used |
+| T8b Zoom | | | | | | Per level: kinds named; text or color |
+| T9 Make a copy | | | | | | Opened by participant / facilitator |
+| T10 Change after the copy | | | | | | Reloaded the page (yes/no) |
+
+**Answers.**
+
+| Item | Point | Participant's words (short, verbatim) | Notes |
+| --- | --- | --- | --- |
+| Q1 | P1 | | |
+| Q2 | P1 | | |
+| Q3 | P2 | | |
+| Q4 | P2 | | |
+| Q5 | P3 | | |
+| Q6 | P3 | | |
+| Q7 | P2 | | |
+| Q8 | P2 | | |
+| Q9 | P3 | | |
+| Q10 | P4 | | |
+| Q11 | P4 | | |
+| Q12 | P2 | | |
+| E1 | P1 | | |
+| E2 | P2 | | |
+| E3 | P6 | | |
+| E4 | none | | |
+
+**Scores.**
+
+| Point | Score (understood / partly / not understood / not tested) | Critical misreading (none, or C1–C4 with item) | Evidence (items, times) | Second scorer's score and call | Agreed (yes/no) |
 | --- | --- | --- | --- | --- | --- |
-| T1 Install | | | | | |
-| T2 Open and read | | | | | |
-| T3 Navigate | | | | | |
-| T4 First check | | | | | |
-| T5 Partial check | | | | | |
-| T6 Edit and save | | | | | |
-| T7 Check again | | | | | |
-| T8 Keyboard | | | | | |
-| T9 Zoom and themes | | | | | |
-| T10 Inspect a proof | | | | | |
-| T11 Export | | | | | |
-| T12 Change after export | | | | | |
+| P1 | | | | | |
+| P2 | | | | | |
+| P3 | | | | | |
+| P4 | | | | | |
+| P5a | | | | | |
+| P5b | | | | | |
+| P6 (not scored) | | | | | |
 
-**Questions and scores.**
+Also note on the sheet every place where the screen differed from the expected
+tables, and any guide or help the participant read during a task.
 
-| Q | Point | Participant's words (verbatim, short) | Score (understood / partly / not understood / not tested) | Critical error (yes/no) |
-| --- | --- | --- | --- | --- |
-| Q1 | P1 | | | |
-| Q2 | P2 | | | |
-| Q3 | P2 | | | |
-| Q4 | P3 | | | |
-| Q5 | P3 | | | |
-| Q6 | P4 | | | |
-| Q7 | P6 | | | |
-| Q8 | P5 | | | |
+## Analysis and reporting
 
-Also note on the sheet: the exact labels and wording the product showed in T5, T6, T10 and T12,
-the problems found in the product itself (as opposed to the participant), and
-the answers to the two closing questions.
+The output is a **severity-ranked problem list** with counts, not a pass or a
+fail. The owner decides what to change.
 
-### Summary across participants
+**Severity.**
 
-Fill one row per valid participant from their sheets, then the totals.
+- **Critical:** a critical misreading (C1 to C4).
+- **Major:** a misreading that would change what a reader checks or relies on
+  without being critical, such as "**Kernel checked** means the prose is
+  right", "**Out of date** means the proof is broken", or "a comment cannot
+  matter, so the mark is a bug"; or a task that needed rung 4.
+- **Minor:** a confusion the participant resolved without help, or a task that
+  needed rungs 1 to 3.
 
-| Participant | Variant / order | P1 | P2 | P3 | P4 | P5 | P6 | Critical errors | Tasks shown (count) |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| P01 | | | | | | | | | |
-| P02 | | | | | | | | | |
-| P03 | | | | | | | | | |
-| P04 | | | | | | | | | |
-| P05 | | | | | | | | | |
-| Understood (n) | | | | | | | | | |
-| Partly (n) | | | | | | | | | |
-| Not understood (n) | | | | | | | | | |
-| Not tested (n) | | | | | | | | | |
-| Point met under the pass criterion | | | | | | | | | |
+**The analysis contains:**
 
-Add rows as needed. Use U, P, N and T for the four scores.
+1. Counts per point: understood, partly, not understood, not tested.
+2. Each critical misreading, individually: participant ID, role, item, a short
+   quote, and both scorers' calls.
+3. The problem list: one row per problem, with the observed behavior, severity,
+   point or task, the participants who showed it and their count, short quotes,
+   and whether the screen matched the expected tables.
+4. The journey: for each task, how many participants were unaided, prompted,
+   shown, overran or skipped it; and the install segment's stalls.
+5. The variant comparison, T3 only: for each variant, the number of
+   participants, time to find the sentence, aid level, whether they found the
+   sentence, the Lean line or nothing, and the folds opened. Three or four
+   participants per variant cannot show an effect: report the counts, describe
+   any pattern as something to look at in a larger study, and do not name a
+   winner. Do not compare P1 to P4 by variant.
+6. Waiting: each first check's duration, and what participants did and said.
+   Outside any summary judgement.
+7. Second-scorer agreement, as a count.
 
-## Reporting results
+### Detection limit
 
-Put the result in the release evidence (see `docs/lean-extension-release-evidence.md`
-for how this project records evidence), under a heading "Reader trial". The
-section states, in this order:
+Say this plainly in every report. With five participants, a misreading that one
+reader in seven makes is missed entirely about half the time (46%), and shows up
+in two or more participants only about one time in seven (15%). With eight
+participants the figures are about 29% and 32%. A point with no problems means
+"not seen in N sessions", never "readers understand".
 
-1. **What was run.** Dates, number of valid and void sessions, the participant
-   role descriptions, the environment from the setup record, the exercise file
-   hashes, and the pass-criterion values used. Note any deviation from this protocol.
-2. **What was observed.** Counts per point (the summary table), the critical
-   errors, the tasks that needed the **shown** rung, the cold or warm waits with their
-   durations, and short verbatim quotes. State what was not tested.
-3. **Interpretation.** Separate from the above. Say which findings the owner
-   or the team draws from the observations, and which product changes they lead to.
+### Reporting
+
+Put the result in the release evidence (see
+[`lean-extension-release-evidence.md`](lean-extension-release-evidence.md) for how
+this project records evidence), under a heading "Reader trial". The section
+states, in this order:
+
+1. **What was run.** Dates; valid and void sessions; participants' role
+   descriptions and Lean levels; whether the quota was met; the environment from
+   the setup record, including the tested extension version, the backend
+   environment and the exercise commit and hashes; any deviation from this
+   protocol.
+2. **What was observed.** The items listed above, and what was not tested.
+3. **Interpretation.** Separate from the above: which findings the owner or the
+   team draws from the observations, and which product changes they lead to.
 
 Keep observation and interpretation apart in the wording itself. For example:
 
-> Observed: of 6 participants, 2 described an **Out of date** claim as one whose
-> proof had failed (P03: "so it's broken now"). Interpretation: the label may not
-> convey that the result predates the edit.
+> Observed: of 6 participants, 2 described a claim marked **Out of date** as one
+> whose proof had failed (P03: "so it's broken now"). Interpretation: the label
+> may not convey that the result predates the edit.
 
 Not:
 
@@ -374,59 +962,33 @@ Not:
 Rules for the wording:
 
 - Say "participants", "in this trial" and the number. Do not write "readers
-  understand" or "users find" from six sessions.
-- Name the observed behavior, not the cause. A cause is an interpretation and goes under that heading.
-- Do not turn "not tested" into "no problem". Do not turn a fail into "needs polish".
-- Quote what participants said, shortly, without identifying them beyond ID and role.
-- Do not include an agent's reading of the product, or the facilitator's impression, as a
-  finding. A facilitator's observation of what a participant did is an observation.
-- Write that the trial was small and informal, and that it does not show
-  how readers in general will behave.
+  understand" or "users find" from a handful of sessions.
+- Name the observed behavior, not its cause. A cause is an interpretation.
+- Do not turn "not tested" into "no problem", or a critical misreading into
+  "needs polish".
+- Quote participants shortly, by ID and coarse role only, after they reviewed the
+  quote or as a paraphrase.
+- Do not report an agent's reading of the product, or the facilitator's
+  impression, as a finding. A facilitator's observation of what a participant did
+  is an observation.
+- Write that the trial was small and informal and does not show how readers in
+  general behave.
 - Note that the exercise is core-only and small, so it says nothing about long
-  waits on large Mathlib notebooks, which the release evidence measures separately.
+  waits on large Mathlib notebooks, which the release evidence measures
+  separately.
 
-The sidecar files `*.glitnir.json` and `*.glitnir-observations.json` from a
-session can hold source text or local paths. Do not commit or publish them.
+## Changes during a series
 
-## Comparing two explanation variants
-
-The exercise exists in two variants of the same notebook.
-
-- **Variant A** (`Exercise.lean`): four `###` headings are marked ` {fold}`. At
-  the initial **Level 1 · Overview** view each folded section shows only its
-  first paragraph, a summary; the second paragraph is collapsed.
-- **Variant B** (`ExerciseB.lean`): the same text, with the ` {fold}` markers
-  removed. Every paragraph is always visible.
-
-The Lean code, declaration names and order, and every word of prose are
-identical. The files differ by those four markers only. The comparison asks
-whether collapsing detail under a summary changes how readers find and
-understand the explanation, and whether it affects P1 to P4 (it should not).
-
-**Assignment and order.** The main session (T1–T12 and the questions) uses one
-variant; the comparison step afterwards uses the other. Counterbalance both
-across participants. For six participants use these orders, written
-main variant then comparison variant, so that each variant is first three times and
-the sequence is not tied to recruitment time:
-
-| Participant | P01 | P02 | P03 | P04 | P05 | P06 |
-| --- | --- | --- | --- | --- | --- | --- |
-| Main, then comparison | A, B | B, A | B, A | A, B | A, B | B, A |
-
-With five participants the split is 3 to 2; with seven or eight keep the pattern going
-(for P07 A, B and for P08 B, A). Record the variant and order on each sheet.
-
-**Comparison step (8 minutes, after the closing questions).** Open the other
-variant. Read: "This is a second version of the same notebook. Please find the
-sentence that explains why the claim about $n + 1$ follows from the claim for the previous number,
-and read it to me." Record the time, whether they opened any folded section
-unaided, and whether they find it. Then ask: "Which of the two versions helped you follow
-the argument better, and why? Was there anything the other made harder?" Do
-not say which version has folds or call either one "new", "old" or "better".
-
-**Analysis.** Compare, per variant, the T3 time and aid level, the comparison
-step, the scores on P1 to P4, and the stated preferences, as counts. With six
-participants, three per variant, differences do not show an effect, and the
-second version always follows the first, which the order balance only partly
-offsets: report order and preferences together, not preferences alone. Describe
-any pattern as something to look at in a larger study. Do not report a winner.
+- Do not change the exercise, this protocol or the software versions during a
+  series.
+- If the product changes in a way that touches what participants see (labels,
+  banners, card notes, the Inspector, proof steps, export, shortcuts, setup),
+  stop the series. Repeat the whole dry run on the new version, update the
+  expected tables here and the claim states in the facilitator README, start a
+  new setup record, and run new sessions. Report the sessions before and after
+  separately; the earlier ones say nothing about the changed points.
+- A change that touches none of these still needs a dry run of T2, T4, T5, T6
+  and T9 on the new version, to confirm the expected tables, recorded on the
+  setup record.
+- Pin the tested extension version, backend environment, exercise commit and
+  file hashes in the evidence.
