@@ -20,6 +20,11 @@ reports for them:
 | `example : 2 * 3 = 6` | `checked`, with `"example": true` |
 | `example : Nat` | not a claim (`non_claims`) |
 
+The example claim is stored under a checker-generated name
+(`_private.Compat.0._glitnir_example_792` in both sets) that moves with its
+position, so tests match it by `"example": true` and its statement, never by
+name.
+
 The notebook also holds prose (headings, inline math, a link, an image, a
 folded section) and one `@view`, `@evidence` and `@decide` directive, which a
 core-only check reads as ordinary Lean comments.

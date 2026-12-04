@@ -6,5 +6,5 @@
   "generated": "2026-12-04",
   "command": "python backend/tests/fixtures/compat/generate.py --wheel <WHEEL_DIR>/glitnir-0.2.3-py3-none-any.whl --out backend/tests/fixtures/compat/records/glitnir-0.2.3 --toolchain 4.36.0 --observation",
   "release_status": "release candidate (draft, unpublished), assets verified against the candidate manifest",
-  "notes": "Records written by this wheel's own check_project, environment_fingerprint, records_from_check and save_records; any observation by its own trace_file and save_observation. The project was checked from a temporary directory."
+  "notes": "Records written by this wheel's own check_project, environment_fingerprint, records_from_check and save_records; any observation by its own trace_file and save_observation. The project was checked from a temporary directory. Before save_observation, the runner stamps the trace with a run id (uuid4 hex) and the source_sha256, exactly as the wheel's own glitnir/service/proof_steps.py does before saving a run."
 }

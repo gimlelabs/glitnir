@@ -1,4 +1,4 @@
-r"""Write one frozen compatibility record set with a real, released Glitnir wheel.
+r"""Write one frozen compatibility record set with a real Glitnir build.
 
 The corpus is a small dependency-free Lake project whose notebook, `Compat.lean`,
 is embedded below so every set is checked from the same bytes. The generator
@@ -63,6 +63,13 @@ NOTES = (
     "and save_observation. The project was checked from a temporary directory."
 )
 
+#: Added to the notes of a set written with `--observation`.
+OBSERVATION_NOTE = (
+    "Before save_observation, the runner stamps the trace with a run id (uuid4 "
+    "hex) and the source_sha256, exactly as the wheel's own "
+    "glitnir/service/proof_steps.py does before saving a run."
+)
+
 LAKEFILE = """\
 name = "compat"
 defaultTargets = ["Compat"]
@@ -112,6 +119,9 @@ example : 2 * 3 = 6 := by
 example : Nat := 7
 """
 
+#: SHA-256 of the frozen `Compat.lean` bytes every set holds.
+SOURCE_SHA256 = "9c19a7c44d6573144e4a03bf26005a4f94bba932085804d3f95d6bf8d28140f4"
+
 OTHER = """\
 /-! # Other
 
@@ -155,7 +165,7 @@ from glitnir.lean.project_checking import check_project
 from glitnir.notebook.check_records import records_from_check, save_records
 
 source = Path(sys.argv[1])
-text = source.read_text()
+text = source.read_text(encoding="utf-8")
 digest = hashlib.sha256(source.read_bytes()).hexdigest()
 result = check_project(source, expected_sha256=digest)
 if result.get("status") != "checked_snapshot":
@@ -199,10 +209,12 @@ def _toolchain(version: str) -> Path:
 def _write_project(root: Path, version: str) -> None:
     """Write the corpus project, declaring the requested toolchain."""
     (root / "assets").mkdir(parents=True)
-    (root / "lakefile.toml").write_text(LAKEFILE)
-    (root / "lean-toolchain").write_text(f"leanprover/lean4:v{version}\n")
-    (root / "Compat.lean").write_text(COMPAT)
-    (root / "Other.lean").write_text(OTHER)
+    (root / "lakefile.toml").write_text(LAKEFILE, encoding="utf-8")
+    (root / "lean-toolchain").write_text(
+        f"leanprover/lean4:v{version}\n", encoding="utf-8"
+    )
+    (root / "Compat.lean").write_text(COMPAT, encoding="utf-8")
+    (root / "Other.lean").write_text(OTHER, encoding="utf-8")
     (root / "assets/figure.png").write_bytes(FIGURE)
 
 
@@ -242,6 +254,9 @@ def main(argv: list[str] | None = None) -> int:
 
     wheel: Path = arguments.wheel
     out: Path = arguments.out
+    source_sha = hashlib.sha256(COMPAT.encode("utf-8")).hexdigest()
+    if source_sha != SOURCE_SHA256:
+        raise SystemExit(f"Compat.lean has SHA-256 {source_sha}, not the frozen one.")
     version = arguments.toolchain.removeprefix("v")
     if wheel.name not in WHEELS:
         raise SystemExit(f"Unknown wheel {wheel.name}; add it to WHEELS first.")
@@ -288,6 +303,8 @@ def main(argv: list[str] | None = None) -> int:
         finished = time.monotonic()
         print(checked.stdout.strip())
         print(f"build {built - started:.1f} s, check {finished - built:.1f} s")
+        # Parse before copying, so a bad summary never leaves a partial set.
+        glitnir_version = json.loads(checked.stdout.strip().splitlines()[-1])["version"]
 
         names = PROJECT_FILES + (RECORDS,)
         if arguments.observation:
@@ -297,16 +314,18 @@ def main(argv: list[str] | None = None) -> int:
             shutil.copyfile(project / name, out / name)
 
     provenance = {
-        "glitnir_version": json.loads(checked.stdout)["version"],
+        "glitnir_version": glitnir_version,
         "wheel": wheel.name,
         "wheel_sha256": actual_sha,
         "toolchain": f"leanprover/lean4:v{version}",
         "generated": datetime.now(UTC).date().isoformat(),
         "command": _command(wheel.name, out, version, arguments.observation),
         "release_status": entry["release_status"],
-        "notes": NOTES,
+        "notes": NOTES + (" " + OBSERVATION_NOTE if arguments.observation else ""),
     }
-    (out / "provenance.json").write_text(json.dumps(provenance, indent=2) + "\n")
+    (out / "provenance.json").write_text(
+        json.dumps(provenance, indent=2) + "\n", encoding="utf-8"
+    )
     return 0
 
 
