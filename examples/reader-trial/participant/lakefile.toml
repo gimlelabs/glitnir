@@ -1,0 +1,6 @@
+name = "notebook"
+version = "0.1.0"
+defaultTargets = ["Notebook"]
+
+[[lean_lib]]
+name = "Notebook"
