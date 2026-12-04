@@ -221,6 +221,7 @@ notebooks and the claim graph.
 | `glitnir.memoryLimitMb` | `16384` (16 GB) | Memory limit for every Lean run, in megabytes, between 1024 and 32768. Unless set, Glitnir uses 16384, or 2048 less than the machine's memory when that is smaller. Applies to previews opened after the change. |
 | `glitnir.pythonPath` | empty | Python with the Glitnir backend installed. Empty finds an existing environment. Changing it closes open previews. |
 | `glitnir.offerBackendUpdate` | `true` | After an extension update, offer once to set up the new version's backend. Nothing downloads until you click **Set Up**. |
+| `glitnir.executionBackend` | `local` | Installed execution provider for saved-file checks, or `local`. Other notebook operations stay local. Experimental: values other than `local` may change in any 1.x release. |
 
 ## Limits
 
