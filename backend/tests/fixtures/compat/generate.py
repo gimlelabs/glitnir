@@ -9,8 +9,8 @@ toolchain that wheel supports, and runs that wheel's own check (and, with
 wheel's own notebook service then runs the notebook's evidence, decision and
 view directives through the routes the editor uses, as described at
 `PROVIDER_NOTE`. It copies the project and the sidecars to `--out` with a
-`provenance.json`, and refuses to touch a set that already has one: a
-committed set is never regenerated.
+`provenance.json` and a `SHA256SUMS` of every file, and refuses to touch a set
+that already has a `provenance.json`: a committed set is never regenerated.
 
 Tests never run this script. Run it by hand, one Lean job at a time:
 
@@ -39,34 +39,64 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+#: Where the wheels of the sets written so far are kept.
+PRIVATE_ARCHIVE = (
+    "The wheel is kept in the owner's private migration-evidence archive and "
+    "is not publicly downloadable."
+)
+
 #: Wheels this generator may use, by file name. `lean` is the one Lean version
-#: the wheel supports, or None where it was not known when the entry was added
-#: (the wheel's own check then refuses any other toolchain).
-WHEELS: dict[str, dict[str, str | None]] = {
+#: the wheel supports; `source` says what is known about the revision it was
+#: built from; `retrievable` says whether anyone can download the wheel, and
+#: `retrieval_note` where it is kept. None marks a value nobody has probed yet:
+#: the generator refuses such an entry until a maintainer fills it in.
+#: `release_status` is recorded prefixed with "as of <generation date>".
+WHEELS: dict[str, dict[str, Any]] = {
     "glitnir-0.1.9-py3-none-any.whl": {
         "sha256": "ba0d8abba72c5dc41edf33c541e304e33f31c1e8cf383024bc715057e15a34d2",
         "lean": "4.35.0",
-        "release_status": "unpublished local development build labelled 0.1.9",
+        "source": "unknown: local development build",
+        "retrievable": False,
+        "retrieval_note": PRIVATE_ARCHIVE,
+        "release_status": "an unpublished local development build labelled 0.1.9",
     },
     "glitnir-0.1.18-py3-none-any.whl": {
         "sha256": "3af034aacd2811502d55aa8e9b8f9f77976f54be5f68417970ff3e683d15fcd9",
         "lean": None,
-        "release_status": "published release (old repository)",
+        "source": None,
+        "retrievable": None,
+        "retrieval_note": None,
+        "release_status": "a published release (old repository)",
     },
     "glitnir-0.2.1-py3-none-any.whl": {
         "sha256": "a7d5abf13dd7a1ff14a86ef4128d6468a9eaa766027ff6a9520621e2623b2377",
         "lean": None,
-        "release_status": "published release (old repository)",
+        "source": None,
+        "retrievable": None,
+        "retrieval_note": None,
+        "release_status": "a published release (old repository)",
     },
     "glitnir-0.2.3-py3-none-any.whl": {
         "sha256": "7c69f453c7d9c9a40ec0ecf14dabc07d2354f14cef3fb3f2dfa174ab14d86ecb",
         "lean": "4.36.0",
+        "source": (
+            "gimlelabs/glitnir commit 9a4ccb36dd57650da7f1084b499bf09852d775a5, "
+            "tag v0.2.3, as named by the candidate manifest glitnir-candidate.json"
+        ),
+        "retrievable": False,
+        "retrieval_note": PRIVATE_ARCHIVE,
         "release_status": (
-            "release candidate (draft, unpublished), assets verified against "
+            "a release candidate (draft, unpublished), assets verified against "
             "the candidate manifest"
         ),
     },
 }
+
+#: The entry fields a maintainer must fill in before a wheel can be used.
+PROBED_FIELDS = ("lean", "source", "retrievable", "retrieval_note")
+
+#: The per-set digest list, in `sha256sum` format.
+SUMS = "SHA256SUMS"
 
 #: What wrote the sidecars, recorded in every set's provenance.
 NOTES = (
@@ -260,6 +290,21 @@ print(json.dumps(summary))
 def _sha256(path: Path) -> str:
     """Hash a file's bytes."""
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def write_sums(directory: Path) -> None:
+    """Write `SHA256SUMS` for every file of a set, sorted, itself excluded.
+
+    The format is `sha256sum`'s: the hex digest, two spaces and the path
+    relative to the set, one line per file.
+    """
+    paths = sorted(
+        path.relative_to(directory).as_posix()
+        for path in directory.rglob("*")
+        if path.is_file() and path.relative_to(directory).as_posix() != SUMS
+    )
+    lines = [f"{_sha256(directory / path)}  {path}\n" for path in paths]
+    (directory / SUMS).write_text("".join(lines), encoding="utf-8")
 
 
 def _toolchain(version: str) -> Path:
@@ -535,11 +580,19 @@ def main(argv: list[str] | None = None) -> int:
     if wheel.name not in WHEELS:
         raise SystemExit(f"Unknown wheel {wheel.name}; add it to WHEELS first.")
     entry = WHEELS[wheel.name]
+    unknown = [field for field in PROBED_FIELDS if entry.get(field) is None]
+    if unknown:
+        raise SystemExit(
+            f"WHEELS has no {', '.join(unknown)} for {wheel.name}. Probe the wheel "
+            "first (see 'Requirements and known limits' in README.md): find the "
+            "one Lean version it supports, where its source and the wheel itself "
+            "can be found, fill those in, and run again."
+        )
     expected_sha, supported = entry["sha256"], entry["lean"]
     actual_sha = _sha256(wheel)
     if actual_sha != expected_sha:
         raise SystemExit(f"{wheel.name} has SHA-256 {actual_sha}, not {expected_sha}.")
-    if supported is not None and version != supported:
+    if version != supported:
         raise SystemExit(f"{wheel.name} supports Lean {supported}, not {version}.")
     provider_sha = None if provider_wheel is None else _provider_sha256(provider_wheel)
     if (out / "provenance.json").exists():
@@ -602,18 +655,23 @@ def main(argv: list[str] | None = None) -> int:
         provenance["provider_wheel"] = provider_wheel.name
         provenance["provider_wheel_sha256"] = provider_sha
         notes += " " + PROVIDER_NOTE
+    generated = datetime.now(UTC).date().isoformat()
     provenance |= {
+        "source": entry["source"],
+        "retrievable": entry["retrievable"],
+        "retrieval_note": entry["retrieval_note"],
         "toolchain": f"leanprover/lean4:v{version}",
-        "generated": datetime.now(UTC).date().isoformat(),
+        "generated": generated,
         "command": _command(
             wheel.name, out, version, arguments.observation, provider_wheel
         ),
-        "release_status": entry["release_status"],
+        "release_status": f"as of {generated}, {entry['release_status']}",
         "notes": notes,
     }
     (out / "provenance.json").write_text(
         json.dumps(provenance, indent=2) + "\n", encoding="utf-8"
     )
+    write_sums(out)
     return 0
 
 

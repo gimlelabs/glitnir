@@ -18,7 +18,14 @@ on purpose (`backend/pyproject.toml`, `backend/.flake8`), so that a new
 formatter release never asks for a change; its source must not be
 reformatted. If the core can no longer serve this wheel, that is a
 break of the 1.x provider interfaces, not a reason to rebuild it. A provider
-written for a later contract goes in a new directory.
+written for a later contract goes in a new directory. `.gitattributes` marks
+this directory `-text`, so git never converts its line endings.
+
+A failing test over this wheel follows the policy in
+`../compat/README.md` ("When a frozen test fails"): fix the core, or document
+the break and take a major-version decision. Never edit the fixture, and
+never weaken a frozen assertion without an explicit "contract change" note in
+the pull request.
 
 ## What it provides
 

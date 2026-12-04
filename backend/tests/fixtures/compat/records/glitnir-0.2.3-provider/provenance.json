@@ -4,9 +4,12 @@
   "wheel_sha256": "7c69f453c7d9c9a40ec0ecf14dabc07d2354f14cef3fb3f2dfa174ab14d86ecb",
   "provider_wheel": "glitnir_sample_provider-1.0.0-py3-none-any.whl",
   "provider_wheel_sha256": "9be776973baabb8139c63ffa1a446b1b12fcc496af552e0c9243114f32a4d560",
+  "source": "gimlelabs/glitnir commit 9a4ccb36dd57650da7f1084b499bf09852d775a5, tag v0.2.3, as named by the candidate manifest glitnir-candidate.json",
+  "retrievable": false,
+  "retrieval_note": "The wheel is kept in the owner's private migration-evidence archive and is not publicly downloadable.",
   "toolchain": "leanprover/lean4:v4.36.0",
   "generated": "2026-12-04",
   "command": "python backend/tests/fixtures/compat/generate.py --wheel <WHEEL_DIR>/glitnir-0.2.3-py3-none-any.whl --out backend/tests/fixtures/compat/records/glitnir-0.2.3-provider --toolchain 4.36.0 --provider-wheel backend/tests/fixtures/sample_provider/glitnir_sample_provider-1.0.0-py3-none-any.whl",
-  "release_status": "release candidate (draft, unpublished), assets verified against the candidate manifest",
+  "release_status": "as of 2026-12-04, a release candidate (draft, unpublished), assets verified against the candidate manifest",
   "notes": "Records written by this wheel's own check_project, environment_fingerprint, records_from_check and save_records; any observation by its own trace_file and save_observation. The project was checked from a temporary directory. The evidence, decisions, views, evidence_failures and decision_failures sections were written by this wheel's own notebook service (its glitnir.service.cli serve, which python -m glitnir.notebook serve runs, with its replay cache and artifact store in the temporary directory as for the check), serving the checked project with the sample provider wheel installed beside it, through the routes the editor uses with the X-Glitnir header: POST /api/evidence/run and POST /api/decide/run, polled through GET /api/notebook, then GET /api/view and GET /api/view/job. A second service, started with GLITNIR_SAMPLE_PROVIDER_FAIL=1, ran the evidence and decision directives again: the provider refused both, and the service saved each refusal as a failure beside the earlier success. No section was written by calling the wheel's with_* functions directly."
 }
