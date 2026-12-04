@@ -114,6 +114,41 @@ def test_the_notebook_endpoint_returns_the_snapshot(server) -> None:
     assert "prose" in [c["kind"] for c in snapshot["cells"]]
 
 
+def test_notebook_http_read_does_not_wait_for_freshness(
+    freshness_notebook, monkeypatch
+):
+    """The actual HTTP read serves historical proof while its comparison is blocked."""
+    from glitnir.preview import snapshot as snapshots
+
+    entered, release = threading.Event(), threading.Event()
+
+    def compare(*args, **kwargs):
+        entered.set()
+        assert release.wait(10)
+        return {"sha256": "f" * 64}
+
+    monkeypatch.setattr(snapshots, "environment_fingerprint", compare)
+    service = SourcePreviewService(freshness_notebook)
+    httpd = make_server(service, 0)
+    worker = threading.Thread(target=httpd.serve_forever, daemon=True)
+    worker.start()
+    try:
+        response, body = _request(httpd, "GET", "/api/notebook")
+        assert response.status == 200 and entered.wait(2)
+        assert not release.is_set()
+        snapshot = json.loads(body)
+        assert snapshot["preview"]["freshness"]["status"] == "checking"
+        assert snapshot["project_claims"][0]["current"] is None
+        # The capability gate also covers this background-enabled route.
+        refused, _ = _request(httpd, "GET", "/api/notebook", app=False)
+        assert refused.status == 403
+    finally:
+        release.set()
+        httpd.shutdown()
+        httpd.server_close()
+        service.close()
+
+
 def test_lean_jobs_route_lists_and_stops_one_job(
     server, notebook, tmp_path, monkeypatch
 ):

@@ -1,0 +1,42 @@
+{
+  "date": "2026-12-04",
+  "implementation_commit": "7c1517bfcb38e491d1a70f3303652b11700aa148",
+  "qualification": "Actual authenticated local notebook HTTP, genuine current saved proof after independent Lean checking; first Python process, unflushed OS caches, shared Mac, no optional provider. Not end-to-end editor/cold-disk/Mathlib qualification.",
+  "platform": "macOS-27.2.1-arm64-arm-64bit",
+  "logical_cpus": 8,
+  "load_average": [
+    18.52880859375,
+    23.8232421875,
+    31.326171875
+  ],
+  "source_sha256": "da4d98bb4506756e90e01e4005cc6c6067b2965c284d0fb78bb2e8bf8f7ee759",
+  "records_sha256": "8e3821cec96df93c8fb7a1a5f341cd1c11537349b42da2315e87b442443f1366",
+  "input_map_file_sha256": "386e4a25293b9bd3faae0dca4f6e0faf20b9f0e9a11980a386a65a08cb3e16fa",
+  "first_http_seconds": 0.009850416012341157,
+  "response_bytes": 1599,
+  "poll_interval_seconds": 0.1,
+  "polls": 75,
+  "until_completed_response_seconds": 8.134448458993575,
+  "first_freshness": {
+    "status": "checking",
+    "message": "Checking freshness in the background."
+  },
+  "first_claims": [
+    {
+      "status": "checked",
+      "current": null
+    }
+  ],
+  "completed_freshness": {
+    "status": "compared",
+    "message": "Freshness comparison completed.",
+    "compared_at": "2026-12-04T17:25:27.472705+00:00"
+  },
+  "completed_claims": [
+    {
+      "status": "checked",
+      "current": true
+    }
+  ],
+  "source_and_sidecars_unchanged": true
+}

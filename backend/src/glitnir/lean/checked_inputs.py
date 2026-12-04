@@ -293,10 +293,16 @@ class _ReadPaths:
     unrelated ancestor directories such as /tmp.
     """
 
-    def __init__(self, deadline: float) -> None:
+    def __init__(self, deadline: float, cancel: threading.Event | None = None) -> None:
         self._deadline = deadline
+        self._cancel = cancel
         self._fds: OrderedDict[Path, int] = OrderedDict()
         self._identities: dict[Path, tuple[int, int, int]] = {}
+
+    @property
+    def cancelled(self) -> bool:
+        """Whether the owning background generation has been superseded."""
+        return self._cancel is not None and self._cancel.is_set()
 
     @staticmethod
     def _identity(info: os.stat_result) -> tuple[int, int, int]:
@@ -304,7 +310,7 @@ class _ReadPaths:
 
     def directory(self, path: Path) -> int:
         """Return a pinned parent, rejecting replacements even after eviction."""
-        if time.monotonic() >= self._deadline:
+        if self.cancelled or time.monotonic() >= self._deadline:
             raise ValueError("Input comparison exceeded its time limit")
         path = path.absolute()
         if path in self._fds:
@@ -313,7 +319,7 @@ class _ReadPaths:
         missing = []
         ancestor = path
         while ancestor not in self._fds:
-            if time.monotonic() >= self._deadline:
+            if self.cancelled or time.monotonic() >= self._deadline:
                 raise ValueError("Input comparison exceeded its time limit")
             missing.append(ancestor)
             if ancestor.parent == ancestor:
@@ -324,7 +330,7 @@ class _ReadPaths:
             self._fds.move_to_end(ancestor)
         flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
         for selected in reversed(missing):
-            if time.monotonic() >= self._deadline:
+            if self.cancelled or time.monotonic() >= self._deadline:
                 raise ValueError("Input comparison exceeded its time limit")
             name = selected.anchor if parent is None else selected.name
             fd = os.open(name, flags, dir_fd=parent)
@@ -370,7 +376,7 @@ class _ReadPaths:
     def verify(self) -> None:
         """Check original directory bindings from children back to ancestors."""
         for path, identity in reversed(list(self._identities.items())):
-            if time.monotonic() >= self._deadline:
+            if self.cancelled or time.monotonic() >= self._deadline:
                 raise ValueError("Input comparison exceeded its time limit")
             parent = None if path.parent == path else self.directory(path.parent)
             current = os.stat(
@@ -392,7 +398,7 @@ def _digest(
     path: Path, deadline: float, remaining: int, paths: _ReadPaths
 ) -> tuple[str, tuple[int, ...], int]:
     """Hash through descriptors, refusing links, replacement and mid-read writes."""
-    if time.monotonic() >= deadline:
+    if paths.cancelled or time.monotonic() >= deadline:
         raise ValueError("Input comparison exceeded its time limit")
     fd = paths.open(path)
     with os.fdopen(fd, "rb") as stream:
@@ -416,6 +422,7 @@ def _digest(
                 read += len(chunk)
                 if (
                     read > min(MAX_FILE_BYTES, remaining)
+                    or paths.cancelled
                     or time.monotonic() >= deadline
                 ):
                     raise ValueError("Input comparison exceeded its byte or time limit")
@@ -433,7 +440,12 @@ def _digest(
         return digest, signature, read
 
 
-def verify(manifest: InputManifest | None, roots: dict[str, Path]) -> InputVerification:
+def verify(
+    manifest: InputManifest | None,
+    roots: dict[str, Path],
+    *,
+    cancel: threading.Event | None = None,
+) -> InputVerification:
     """Compare only recorded inputs; never invoke Lean, Lake or project code."""
     result: InputVerification = {
         "status": "unverified",
@@ -448,7 +460,7 @@ def verify(manifest: InputManifest | None, roots: dict[str, Path]) -> InputVerif
     observations: list[tuple[Path, tuple[int, ...] | None]] = []
     total = 0
     try:
-        with closing(_ReadPaths(deadline)) as paths:
+        with closing(_ReadPaths(deadline, cancel)) as paths:
             inventories = {
                 label: _inventory(roots[label], label, deadline, paths)
                 for label in manifest["inventory"]
@@ -493,7 +505,7 @@ def verify(manifest: InputManifest | None, roots: dict[str, Path]) -> InputVerif
                     )
                     return result
             for path, signature in observations:
-                if time.monotonic() >= deadline:
+                if paths.cancelled or time.monotonic() >= deadline:
                     raise ValueError("Input comparison exceeded its time limit")
                 try:
                     info = paths.stat(path)
@@ -541,7 +553,7 @@ def _inventory(root: Path, label: str, deadline: float, handles: _ReadPaths) -> 
     observed: list[tuple[Path, tuple[int, ...]]] = []
     visited = 0
     while pending:
-        if time.monotonic() >= deadline:
+        if handles.cancelled or time.monotonic() >= deadline:
             raise ValueError("Checking input inventory exceeded its time limit")
         parent, relative_parent = pending.pop()
         directory = handles.directory(parent)
@@ -549,7 +561,11 @@ def _inventory(root: Path, label: str, deadline: float, handles: _ReadPaths) -> 
         with os.scandir(directory) as entries:
             for entry in entries:
                 visited += 1
-                if visited > MAX_TRAVERSAL_ENTRIES or time.monotonic() >= deadline:
+                if (
+                    handles.cancelled
+                    or visited > MAX_TRAVERSAL_ENTRIES
+                    or time.monotonic() >= deadline
+                ):
                     raise ValueError(
                         "Input inventory exceeded its time or traversal limit"
                     )
@@ -585,7 +601,7 @@ def _inventory(root: Path, label: str, deadline: float, handles: _ReadPaths) -> 
             raise ValueError("Checking input directory changed during traversal")
         observed.append((parent, before))
     for path, before in observed:
-        if time.monotonic() >= deadline:
+        if handles.cancelled or time.monotonic() >= deadline:
             raise ValueError("Checking input inventory exceeded its time limit")
         if before != _signature(os.fstat(handles.directory(path))):
             raise ValueError("Checking input directory changed during traversal")

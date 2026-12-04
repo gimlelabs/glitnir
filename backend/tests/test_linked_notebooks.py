@@ -105,7 +105,17 @@ def test_a_sibling_is_served_with_its_own_saved_results(server, project) -> None
         "checked",
         None,
     )
-    assert "not been recorded" in claim["input_verification_message"]
+    assert snapshot["preview"]["freshness"]["status"] == "checking"
+    assert "Checking freshness" in claim["input_verification_message"]
+    server.RequestHandlerClass.notebook._freshness.wait(5)
+    status, compared = _get(server, "ThreeState.lean")
+    assert status == 200
+    assert compared["preview"]["freshness"]["status"] == "compared"
+    assert compared["project_claims"][0]["current"] is None
+    assert (
+        "not been recorded"
+        in compared["project_claims"][0]["input_verification_message"]
+    )
     assert "prose" in [cell["kind"] for cell in snapshot["cells"]]
     # Reading it records nothing for either notebook.
     assert records_path(project / "ThreeState.lean").read_bytes() == before

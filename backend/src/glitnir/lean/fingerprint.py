@@ -13,6 +13,7 @@ import json
 import os
 import re
 import secrets
+import signal
 import stat
 import subprocess
 import threading
@@ -258,8 +259,80 @@ class FingerprintRecord(_Identity):
     input_map_sha256: NotRequired[str]
 
 
+def _check_cancel(cancel: threading.Event | None) -> None:
+    """Stop a superseded comparison before starting another unit of I/O."""
+    if cancel is not None and cancel.is_set():
+        raise ValueError("Freshness comparison cancelled.")
+
+
+def _git_run(
+    command: list[str],
+    directory: Path,
+    env: dict[str, str],
+    timeout: float,
+    cancel: threading.Event | None,
+) -> subprocess.CompletedProcess[str]:
+    """Retain synchronous Git behavior, or reap a cancellable background child."""
+    if cancel is None:
+        return subprocess.run(
+            command,
+            cwd=directory,
+            env=env,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=timeout,
+        )
+    _check_cancel(cancel)
+    deadline = _clock() + timeout
+    process = subprocess.Popen(
+        command,
+        cwd=directory,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        start_new_session=True,
+    )
+    completed = False
+    try:
+        while True:
+            _check_cancel(cancel)
+            remaining = deadline - _clock()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(command, timeout)
+            try:
+                stdout, stderr = process.communicate(timeout=min(0.1, remaining))
+                completed = True
+                return subprocess.CompletedProcess(
+                    command,
+                    process.returncode,
+                    stdout.decode(errors="replace"),
+                    stderr.decode(errors="replace"),
+                )
+            except subprocess.TimeoutExpired:
+                continue
+    finally:
+        if not completed:
+            try:
+                # The leader may already have exited while a descendant
+                # holds a pipe. Kill the group regardless of leader status.
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.wait()
+        # Close pipe descriptors even when communicate was interrupted.
+        if process.stdout is not None:
+            process.stdout.close()
+        if process.stderr is not None:
+            process.stderr.close()
+
+
 def git_state(
-    directory: Path, rev: str | None, deadline: float | None = None
+    directory: Path,
+    rev: str | None,
+    deadline: float | None = None,
+    *,
+    cancel: threading.Event | None = None,
 ) -> GitState:
     """Report whether a dependency checkout is at its manifest commit and clean.
 
@@ -290,20 +363,19 @@ def git_state(
 
     def git(cap: float, *args: str) -> str | None:
         for attempt in range(2):
+            _check_cancel(cancel)
             remaining = deadline - _clock()
             if remaining <= 0:
                 if attempt == 0:  # a retry keeps the timeout as its reason
                     reasons.append(_NOT_REACHED)
                 return None
             try:
-                done = subprocess.run(
+                done = _git_run(
                     ["git", "-c", "core.fsmonitor=false", *args],
-                    cwd=directory,
-                    env=env,
-                    capture_output=True,
-                    text=True,
-                    errors="replace",
-                    timeout=min(cap, remaining),
+                    directory,
+                    env,
+                    min(cap, remaining),
+                    cancel,
                 )
             except subprocess.TimeoutExpired:
                 reasons.append(f"git {args[0]} did not answer in time")
@@ -321,7 +393,16 @@ def git_state(
         return None
 
     lock = _directory_lock(directory)
-    if not lock.acquire(timeout=max(deadline - _clock(), 0)):
+    acquired = False
+    while not acquired:
+        _check_cancel(cancel)
+        remaining = max(deadline - _clock(), 0)
+        acquired = lock.acquire(
+            timeout=min(0.1, remaining) if cancel is not None else remaining
+        )
+        if acquired or _clock() >= deadline:
+            break
+    if not acquired:
         head = status = None
         reasons.append(_NOT_REACHED)
     else:
@@ -541,13 +622,14 @@ def _later_import(
 
 def _read_source(
     path: str,
+    cancel: threading.Event | None = None,
 ) -> tuple[str | None, list[str] | None, tuple[str, int, int, int, int, int] | None]:
     """Hash a regular file by streaming it and read its header's imports.
 
     Returns the SHA-256 (None if the file could not be read whole), the
     header's imports (None if not understood) and the file's identity from an
-    fstat after the read, or None when it changed while being read. Never
-    raises, and never follows a symbolic link.
+    fstat after the read, or None when it changed while being read. Refuses
+    symbolic links. Cancellation raises ValueError; read errors return None.
     """
     try:
         descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -560,6 +642,7 @@ def _read_source(
         digest = hashlib.sha256()
         head = bytearray()
         while chunk := os.read(descriptor, 1024 * 1024):
+            _check_cancel(cancel)
             digest.update(chunk)
             if len(head) < _HEADER_BYTES:
                 head += chunk[: _HEADER_BYTES - len(head)]
@@ -588,7 +671,9 @@ def _stat_key(path: str, info: os.stat_result) -> tuple[str, int, int, int, int,
 
 
 def _source_digest(
-    path: str, info: os.stat_result
+    path: str,
+    info: os.stat_result,
+    cancel: threading.Event | None = None,
 ) -> tuple[str | None, list[str] | None]:
     """Hash a source file and read its imports, reused while its stat is unchanged.
 
@@ -599,7 +684,9 @@ def _source_digest(
         found = _DIGESTS.get(_stat_key(path, info))
     if found is not None:
         return found
-    digest, imports, identity = _read_source(path)
+    digest, imports, identity = (
+        _read_source(path) if cancel is None else _read_source(path, cancel)
+    )
     if digest is None or identity is None:
         return None, imports
     with _DIGESTS_GUARD:
@@ -610,7 +697,11 @@ def _source_digest(
 
 
 def project_sources(
-    root: Path, notebook: Path, imports: list[str] | None = None
+    root: Path,
+    notebook: Path,
+    imports: list[str] | None = None,
+    *,
+    cancel: threading.Event | None = None,
 ) -> Sources:
     """Hash the project's own Lean sources that the notebook may import.
 
@@ -648,8 +739,10 @@ def project_sources(
         errors.append(os.path.relpath(error.filename or root, root))
 
     for directory, dirnames, filenames in os.walk(root, onerror=failed):
+        _check_cancel(cancel)
         dirnames[:] = sorted(name for name in dirnames if not name.startswith("."))
         for name in sorted(filenames):
+            _check_cancel(cancel)
             if not name.endswith(".lean"):
                 continue
             path = os.path.join(directory, name)
@@ -680,10 +773,15 @@ def project_sources(
     closure = imports is not None
     pending = [_module_key(module) for module in imports or []]
     while closure and pending:
+        _check_cancel(cancel)
         for relative, path, info in candidates.get(pending.pop(), []):
             if relative in files:
                 continue
-            digest, found = _source_digest(path, info)
+            digest, found = (
+                _source_digest(path, info)
+                if cancel is None
+                else _source_digest(path, info, cancel)
+            )
             files[relative] = digest
             if found is None:
                 closure = False  # a header not understood: count every source
@@ -691,8 +789,13 @@ def project_sources(
             pending.extend(_module_key(module) for module in found)
     if not closure:
         for relative, path, info in every:
+            _check_cancel(cancel)
             if relative not in files:
-                files[relative] = _source_digest(path, info)[0]
+                files[relative] = (
+                    _source_digest(path, info)
+                    if cancel is None
+                    else _source_digest(path, info, cancel)
+                )[0]
     unknown.extend(name for name, digest in sorted(files.items()) if digest is None)
     return {
         "files": sorted([name, digest] for name, digest in files.items()),
@@ -739,6 +842,8 @@ def preliminary_fingerprint(
     imports: tuple[str, ...] = (),
     known_packages: list[PackageState] | None = None,
     remote: RemoteIdentity | None = None,
+    *,
+    cancel: threading.Event | None = None,
 ) -> FingerprintRecord:
     """Identify toolchain, Lake files, builds, project sources and dependencies.
 
@@ -778,6 +883,7 @@ def preliminary_fingerprint(
     Git gets `FINGERPRINT_SECONDS` in total; dependencies it does not reach in
     time are unknown.
     """
+    _check_cancel(cancel)
     project = describe_project(source)
     files = {
         name: info.get("sha256") or info.get("error")
@@ -792,7 +898,12 @@ def preliminary_fingerprint(
     if project["kind"] == "lake":
         root = Path(project["root"])
         roots.append(root)
-        sources = project_sources(root, source, None if header is None else named)
+        sources = project_sources(
+            root,
+            source,
+            None if header is None else named,
+            **({"cancel": cancel} if cancel is not None else {}),
+        )
         deadline = _clock() + FINGERPRINT_SECONDS
         known = {
             (package.get("name"), package.get("rev")): package
@@ -800,13 +911,19 @@ def preliminary_fingerprint(
             if isinstance(package, dict)
         }
         for entry, base in _package_dirs(root):
+            _check_cancel(cancel)
             roots.append(base)
             reused = known.get((entry["name"], entry.get("rev")))
             if reused is not None:
                 packages.append(reused.copy())
                 continue
             state: GitState = (
-                git_state(base, entry.get("rev"), deadline)
+                git_state(
+                    base,
+                    entry.get("rev"),
+                    deadline,
+                    **({"cancel": cancel} if cancel is not None else {}),
+                )
                 if entry.get("type") == "git" and (base / ".git").exists()
                 else {"head": None, "at_manifest": False, "clean": False}
             )
@@ -814,11 +931,13 @@ def preliminary_fingerprint(
     traces: dict[str, str | None] = {}
     unreadable: list[str] = []
     for module in named:
+        _check_cancel(cancel)
         relative = _trace_relative(module)
         traces[module] = None
         if relative is None:
             continue
         for base in roots:
+            _check_cancel(cancel)
             path = base / ".lake/build/lib/lean" / relative
             traces[module] = trace_digest(path)
             if traces[module] is not None:
@@ -879,6 +998,7 @@ def bind_checked_inputs(
     compare: bool = True,
     source: Path | None = None,
     comparison: tuple[str, InputVerification] | None = None,
+    cancel: threading.Event | None = None,
 ) -> FingerprintRecord:
     """Combine the preliminary identity with captured contents, failing closed.
 
@@ -916,7 +1036,7 @@ def bind_checked_inputs(
                     comparison[1].copy()
                     if comparison is not None
                     and comparison[0] == input_identity(manifest)
-                    else verify_inputs(manifest, roots)
+                    else verify_inputs(manifest, roots, cancel=cancel)
                 )
             elif manifest["unsupported"] or "project" in manifest["inventory"]:
                 verification["message"] = (
@@ -977,10 +1097,11 @@ def environment_fingerprint(
     remote: RemoteIdentity | None = None,
     *,
     comparison: tuple[str, InputVerification] | None = None,
+    cancel: threading.Event | None = None,
 ) -> FingerprintRecord:
     """Verify recorded actual inputs before calling a saved result current."""
     preliminary = preliminary_fingerprint(
-        source, text, imports, known_packages, remote=remote
+        source, text, imports, known_packages, remote=remote, cancel=cancel
     )
     return bind_checked_inputs(
         preliminary,
@@ -989,6 +1110,7 @@ def environment_fingerprint(
         imports,
         source=source,
         comparison=comparison,
+        cancel=cancel,
     )
 
 

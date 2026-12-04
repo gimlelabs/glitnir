@@ -154,6 +154,32 @@ def _reopened(service) -> dict:
         reopened.close()
 
 
+def test_pending_freshness_keeps_candidate_unavailable_in_preview(
+    tmp_path, monkeypatch
+):
+    """Saved checked proposals stay historical until their environment is compared."""
+    service, _ = _service(tmp_path, monkeypatch)
+    try:
+        key = _run(service)
+        pending = service.snapshot(background=True)
+        [card] = pending["decisions"]
+        assert card["status"] == "uncompared"
+        assert card["verification"] == CHECKED and card["outcome"]["block"] == BLOCK
+        service._freshness.wait(5)
+        [ready] = service.snapshot(background=True)["decisions"]
+        assert ready["status"] == "candidate"
+        # Acceptance still uses a new synchronous comparison, not the delivered memo.
+        monkeypatch.setattr(
+            preview_snapshot,
+            "environment_fingerprint",
+            lambda *a, **k: {"sha256": "e" * 64},
+        )
+        with pytest.raises(SnapshotError, match="out of date"):
+            service.decision_candidate(key)
+    finally:
+        service.close()
+
+
 def test_a_proven_decision_is_checked_and_saved_as_a_candidate(tmp_path, monkeypatch):
     seen: list = []
 

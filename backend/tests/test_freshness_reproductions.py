@@ -250,5 +250,12 @@ def test_live_toolchain_only_input_map_can_be_current(
     try:
         [claim] = service.snapshot()["project_claims"]
         assert claim["current"] is True
+        pending = service.snapshot(background=True)
+        assert pending["project_claims"][0]["current"] is None
+        assert pending["preview"]["freshness"]["status"] == "checking"
+        service._freshness.wait(90)
+        ready = service.snapshot(background=True)
+        assert ready["preview"]["freshness"]["status"] == "compared"
+        assert ready["project_claims"][0]["current"] is True
     finally:
         service.close()

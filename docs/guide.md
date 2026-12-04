@@ -69,6 +69,13 @@ because a newer Glitnir wrote it, a check still shows its results but does not
 save them, and the preview says why. Glitnir never replaces or deletes that
 file; move it aside (rename it) to save results again.
 
+The live preview opens the saved notebook while freshness is compared in the
+background. **Checking freshness** means that saved results are Unverified;
+known source changes still show out of date. A completed comparison updates the
+cards. Later refreshes compare again, so the Pending state may reappear. This
+does not rerun Lean or change the saved proof verdict. Candidate acceptance
+still validates the saved source and environment before offering an edit.
+
 ### Imports and caches
 
 The first check replays the imported libraries too, which can take many minutes

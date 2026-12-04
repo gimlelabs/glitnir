@@ -1,0 +1,40 @@
+{
+  "qualification": "Actual local authenticated notebook HTTP response, real saved proof and 12958-file/2.723GB input map. Fresh Python process; OS caches not flushed; shared Mac, not an end-to-end editor timing.",
+  "platform": "macOS-27.2.1-arm64-arm-64bit",
+  "logical_cpus": 8,
+  "load_average": [
+    179.54736328125,
+    139.1259765625,
+    84.8291015625
+  ],
+  "source_sha256": "da4d98bb4506756e90e01e4005cc6c6067b2965c284d0fb78bb2e8bf8f7ee759",
+  "records_sha256": "a2f9af77c48248c3dd25a2c301d5c45597649930e9344c4f0c56cae3971f7acc",
+  "input_map_file_sha256": "386e4a25293b9bd3faae0dca4f6e0faf20b9f0e9a11980a386a65a08cb3e16fa",
+  "first_http_seconds": 0.07450558399432339,
+  "response_bytes": 1585,
+  "first_freshness": {
+    "status": "checking",
+    "message": "Checking freshness in the background."
+  },
+  "first_claims": [
+    {
+      "status": "checked",
+      "current": null
+    }
+  ],
+  "until_completed_response_seconds": 8.750884999986738,
+  "polls": 77,
+  "completed_freshness": {
+    "status": "compared",
+    "message": "Freshness comparison completed.",
+    "compared_at": "2026-12-04T13:52:41.419170+00:00"
+  },
+  "completed_claims": [
+    {
+      "status": "checked",
+      "current": false
+    }
+  ],
+  "date": "2026-12-04",
+  "scope": "background_freshness_verification working tree; fingerprint-only worker, deferred live reads; local authenticated HTTP, not end-to-end editor timing"
+}
