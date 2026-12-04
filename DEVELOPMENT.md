@@ -3,7 +3,9 @@
 This guide is for contributors and maintainers. To install and use Glitnir, see
 the [README](README.md). Pull requests are limited to invited collaborators; see
 [CONTRIBUTING.md](CONTRIBUTING.md). [AGENTS.md](AGENTS.md) holds the repository's
-invariants, its stable interfaces and the release steps.
+invariants, the interface names to review before any rename, and the release
+steps; [docs/1.x-compatibility.md](docs/1.x-compatibility.md) decides what 1.x
+keeps stable.
 
 ## Repository layout
 
