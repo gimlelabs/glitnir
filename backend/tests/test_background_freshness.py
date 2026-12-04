@@ -142,6 +142,28 @@ def test_completed_comparison_expires_instead_of_granting_old_currency(
         service.close()
 
 
+@pytest.mark.parametrize("monotonic_delta,wall_delta", [(0, 3600), (0, -3600), (-1, 0)])
+def test_suspended_or_rewound_clocks_reject_completed_currency(
+    freshness_notebook, monkeypatch, monotonic_delta, wall_delta
+):
+    """Host sleep or a clock anomaly can reject, never revive, a completed sample."""
+    clock = [freshness.time.monotonic(), freshness.time.time()]
+    monkeypatch.setattr(freshness.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(freshness.time, "time", lambda: clock[1])
+    monkeypatch.setattr(
+        snapshots, "environment_fingerprint", lambda *a, **k: {"sha256": FP}
+    )
+    service = SourcePreviewService(freshness_notebook)
+    try:
+        service.snapshot(background=True)
+        service._freshness.wait(5)
+        clock[0] += monotonic_delta
+        clock[1] += wall_delta
+        assert service.snapshot(background=True)["project_claims"][0]["current"] is None
+    finally:
+        service.close()
+
+
 @pytest.mark.parametrize("changed", ["source", "records", "map"])
 def test_replaced_generations_discard_completed_comparison(
     freshness_notebook, monkeypatch, changed

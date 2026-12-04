@@ -25,8 +25,10 @@ changes request scheduling, not fingerprint v6 or independent kernel authority.
    metadata guards reject generation changes; these signatures never enter a
    persisted identity and never establish input equality.
 4. A completion is consumed once and includes a UTC `compared_at` timestamp.
-   A completion older than two seconds is discarded, returning Pending and
-   requesting a new scan. This negative expiry prevents a suspended client
+   Both monotonic and wall-clock ages must lie between zero and two seconds;
+   an old result or clock reversal is discarded, returning Pending and
+   requesting a new scan. The second clock also rejects a completion retained
+   across whole-host sleep. This negative expiry prevents a suspended client
    from consuming an arbitrarily old Current result. Age never makes a result
    match. The worker's completed scan remains a sample, not a continuous
    filesystem guarantee.
@@ -53,7 +55,7 @@ and stock Linux vendor links remain Unverified.
 
 Deterministic barrier tests require the real HTTP read to return while its
 fingerprint function is blocked. They cover pending coalescing, replaced source
-and sidecars, ignored late completion, old completion expiry, single-worker
+and sidecars, ignored late completion, old completion expiry, suspend/clock reversal, single-worker
 target queuing, close during preliminary work, thread startup/fingerprint
 failure, frozen unknown imports, canceled Git locks and descendant cleanup.
 Renderer tests cover initial Pending, completion and periodic revalidation
@@ -77,9 +79,30 @@ remains separate: background scheduling does not eliminate its byte reads.
 Further qualification should include large notebooks, optional-provider reader
 cost, Mathlib and multiple simultaneous previews.
 
+A [second actual HTTP measurement](background-freshness-http-verified.json) used
+the genuinely checked result produced by the successful native positive control.
+The saved source and 2.723 GB input map were unchanged. The first response took
+**9.85 ms**, with the checked verdict historical and currency Unverified; after
+**8.13 seconds** of background comparison/polling it became **Current**. Source
+and sidecars stayed byte-identical. This fresh process used the updated
+old-reader runtime, unflushed OS caches and a shared eight-CPU Mac at load 18.53;
+it is not a quiet-host, cold-disk or end-to-end editor timing. The recorded
+0.1-second polling interval differs from the renderer's one-second pending poll.
+
+The latest repeat of the independent Lean check itself timed out on the busy
+Mac before exercising the background path (capture 51 s, read 97 s,
+reference report 288 s). The earlier genuine positive control passed; the
+stored-proof HTTP comparison above reruns no Lean. Full isolated native CI
+remains required before merging the background follow-up.
+
 The correctness, lifecycle and responsiveness panel found one implementation
 cleanup bug: an exited Git leader could leave a pipe-holding descendant alive
 after cancellation. A failing regression reproduced it; interrupted cleanup now
 kills the entire process group independently of leader status. The panel's
 design findings also led to negative completion expiry, cancellation through
 preliminary work, bounded distinct-target queuing and fingerprint-only workers.
+
+The final lifecycle pass also found that monotonic-only expiry did not bound
+whole-host suspension. Both completion clocks now reject missing, negative or
+expired ages. All three suspend/reversal regressions failed before this change
+and passed afterward; the lifecycle reviewer cleared the fix.

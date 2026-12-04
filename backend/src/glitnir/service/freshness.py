@@ -55,6 +55,7 @@ class _Job:
     result: Fingerprints | None = None
     summary: FreshnessSummary | None = None
     finished: float | None = None
+    finished_wall: float | None = None
 
 
 class BackgroundFreshness:
@@ -76,10 +77,14 @@ class BackgroundFreshness:
             job = self._jobs.get(path)
             if job is None or self._closed:
                 return None
-            if job.key != key or (
-                job.finished is not None
-                and time.monotonic() - job.finished > DELIVERY_SECONDS
-            ):
+            expired = False
+            if job.finished is not None:
+                expired = (
+                    job.finished_wall is None
+                    or not 0 <= time.monotonic() - job.finished <= DELIVERY_SECONDS
+                    or not 0 <= time.time() - job.finished_wall <= DELIVERY_SECONDS
+                )
+            if job.key != key or expired:
                 job.cancel.set()
                 del self._jobs[path]
                 return None
@@ -114,6 +119,7 @@ class BackgroundFreshness:
                     self._worker = None
                     job = self._jobs[path]
                     job.finished = time.monotonic()
+                    job.finished_wall = time.time()
                     job.summary = {
                         "status": "unavailable",
                         "message": f"Freshness comparison could not start: {error}",
@@ -153,6 +159,7 @@ class BackgroundFreshness:
                 ):
                     job.result, job.summary = result, summary
                     job.finished = time.monotonic()
+                    job.finished_wall = time.time()
 
     def wait(self, timeout: float) -> None:
         """Join outside the manager lock so cancellation/publication can finish."""
