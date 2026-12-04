@@ -89,11 +89,15 @@ old-reader runtime, unflushed OS caches and a shared eight-CPU Mac at load 18.53
 it is not a quiet-host, cold-disk or end-to-end editor timing. The recorded
 0.1-second polling interval differs from the renderer's one-second pending poll.
 
-The latest repeat of the independent Lean check itself timed out on the busy
+The local repeat of the independent Lean check itself timed out on the busy
 Mac before exercising the background path (capture 51 s, read 97 s,
 reference report 288 s). The earlier genuine positive control passed; the
-stored-proof HTTP comparison above reruns no Lean. Full isolated native CI
-remains required before merging the background follow-up.
+stored-proof HTTP comparison above reruns no Lean. Subsequently, isolated
+[workflow 47393755085](https://github.com/gimlelabs/glitnir/actions/runs/47393755085)
+passed all four gates on `39c22f64805eade2180fce5e1dcd1a87e693d5ba`, including
+all **110 native Lean tests in 44m40s**. That run exercises the full background
+path after the completion-expiry fixes. Required CI must also pass on the final
+rebased PR head before merging.
 
 The correctness, lifecycle and responsiveness panel found one implementation
 cleanup bug: an exited Git leader could leave a pipe-holding descendant alive
