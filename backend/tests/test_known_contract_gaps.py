@@ -21,9 +21,9 @@ from glitnir.notebook.check_records import (
     records_path,
     save_records,
     saved_evidence,
-    unreadable_reason,
     with_evidence,
 )
+from glitnir.notebook.records_schema import Records
 from glitnir.service import cli
 from glitnir.service import preview as source_preview
 from glitnir.service.cli import _observation_report
@@ -70,16 +70,16 @@ UNREADABLE = {
 UNREADABLE_REASON = {
     "unknown_format": (
         "A.glitnir.json was written in the format glitnir.project-checks/v9, "
-        "which this version of Glitnir does not read; update Glitnir or remove "
-        "the file before saving check results."
+        "which this version of Glitnir does not read; update Glitnir or move it "
+        "aside (rename it) before saving check results."
     ),
     "malformed_json": (
-        "A.glitnir.json exists but cannot be read; fix or remove it before "
-        "saving check results."
+        "A.glitnir.json exists but cannot be read; move it aside (rename it) "
+        "before saving check results."
     ),
     "invalid_evidence_entry": (
-        "A.glitnir.json exists but cannot be read; fix or remove it before "
-        "saving check results."
+        "A.glitnir.json exists but cannot be read, and may have been written by "
+        "a newer Glitnir; move it aside (rename it) before saving check results."
     ),
 }
 
@@ -175,7 +175,7 @@ def test_a_full_check_never_replaces_a_directory_at_the_records_path(
     assert check["status"] == "checked_snapshot"
     assert check["message"] == (
         "ok Results could not be saved: A.glitnir.json exists but cannot be read; "
-        "fix or remove it before saving check results."
+        "move it aside (rename it) before saving check results."
     )
 
 
@@ -201,7 +201,7 @@ def test_a_full_check_never_replaces_a_symlink_at_the_records_path(
     assert check["status"] == "checked_snapshot"
     assert check["message"] == (
         "ok Results could not be saved: A.glitnir.json exists but cannot be read; "
-        "fix or remove it before saving check results."
+        "move it aside (rename it) before saving check results."
     )
 
 
@@ -223,26 +223,62 @@ EVIDENCE_ENTRY = {
 def test_a_full_check_carries_over_records_that_became_readable_meanwhile(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Records another process writes after the check's first read are kept.
+    """Records another process writes before the check's last read are kept.
 
-    The check first finds no records file; another process then saves
-    evidence, just before the check asks whether there is anything to refuse.
-    The check's results are saved with that evidence carried over.
+    The check starts with no records file; another process then saves
+    evidence, just before the check reads the records it will replace. The
+    check's results are saved with that evidence carried over.
     """
     path = tmp_path / "A.lean"
     path.write_text(NOTEBOOK)
+    read = source_preview.load_records
 
-    def written_meanwhile(notebook: Path, action: str) -> str | None:
-        """Save evidence as another process would, then ask as the check does."""
+    def written_meanwhile(notebook: Path) -> Records | None:
+        """Save evidence as another process would, then read as the check does."""
         save_records(notebook, with_evidence(None, "k", EVIDENCE_ENTRY, ["k"]))
-        return unreadable_reason(notebook, action)
+        return read(notebook)
 
-    monkeypatch.setattr(source_preview, "unreadable_reason", written_meanwhile)
+    monkeypatch.setattr(source_preview, "load_records", written_meanwhile)
     check = _checked(path, monkeypatch)
     assert check["message"] == "ok"
     records = json.loads(records_path(path).read_text())
     assert [claim["name"] for claim in records["claims"]] == [STUBBED_CLAIM]
     assert saved_evidence(records) == {"k": EVIDENCE_ENTRY}
+
+
+#: Records a later version writes, in a format this one does not read.
+LATER_RECORDS = json.dumps({"format": "glitnir.project-checks/v9", "claims": []})
+
+
+def test_a_full_check_decides_from_its_last_read_of_the_records(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A newer records file that appears after an earlier look is never replaced.
+
+    Any earlier look found nothing to refuse (stubbed: it finds no reason); a
+    later version then writes its records just before the check reads the
+    records it would replace. That last read decides: the file is kept byte
+    for byte and the result is shown, unsaved.
+    """
+    path = tmp_path / "A.lean"
+    path.write_text(NOTEBOOK)
+    sidecar = records_path(path)
+    read = source_preview.load_records
+
+    def written_meanwhile(notebook: Path) -> Records | None:
+        """Write the later version's records, then read as the check does."""
+        sidecar.write_text(LATER_RECORDS)
+        return read(notebook)
+
+    monkeypatch.setattr(source_preview, "load_records", written_meanwhile)
+    monkeypatch.setattr(source_preview, "unreadable_reason", lambda *args: None)
+    check = _checked(path, monkeypatch)
+    assert sidecar.read_text() == LATER_RECORDS
+    assert check["status"] == "checked_snapshot"
+    assert check["message"] == (
+        "ok Results could not be saved: A.glitnir.json changed while the check "
+        "results were being saved; check again."
+    )
 
 
 def _unvalidated_result(*args: object, **kwargs: object) -> dict[str, object]:

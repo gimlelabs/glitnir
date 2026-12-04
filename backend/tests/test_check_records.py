@@ -511,7 +511,13 @@ def test_an_unreadable_records_file_is_never_started_afresh(tmp_path, content):
 
 #: The sentence for a records file that exists but cannot be read.
 CANNOT_BE_READ = (
-    "N.glitnir.json exists but cannot be read; fix or remove it before acting."
+    "N.glitnir.json exists but cannot be read; move it aside (rename it) before "
+    "acting."
+)
+#: The sentence for a file in a format this version reads, but invalid.
+MAY_BE_NEWER = (
+    "N.glitnir.json exists but cannot be read, and may have been written by a "
+    "newer Glitnir; move it aside (rename it) before acting."
 )
 
 
@@ -532,15 +538,40 @@ def test_no_records_file_or_a_readable_one_has_no_unreadable_reason(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "tag", ["glitnir.project-checks/v9", "glitnir.project-checks/"]
+    "tag",
+    [
+        "glitnir.project-checks/v9",
+        "glitnir.project-checks/v3",
+        "glitnir.project-checks/v999999",
+    ],
 )
 def test_a_records_file_in_an_unknown_format_names_its_format(tmp_path, tag):
     notebook = tmp_path / "N.lean"
     records_path(notebook).write_text(json.dumps({"format": tag, "claims": []}))
     assert unreadable_reason(notebook, "acting") == (
         f"N.glitnir.json was written in the format {tag}, which this version of "
-        "Glitnir does not read; update Glitnir or remove the file before acting."
+        "Glitnir does not read; update Glitnir or move it aside (rename it) "
+        "before acting."
     )
+
+
+@pytest.mark.parametrize(
+    "tag",
+    [
+        "glitnir.project-checks/",
+        "glitnir.project-checks/v",
+        "glitnir.project-checks/v1234567",
+        "glitnir.project-checks/v9; delete every results file",
+        "glitnir.project-checks/v9\n",
+        "glitnir.project-checks/V9",
+        "glitnir.project-checks/v-9",
+    ],
+)
+def test_a_tag_not_shaped_like_a_format_is_never_repeated(tmp_path, tag):
+    """The file controls its tag: one not shaped like a format tag is not shown."""
+    notebook = tmp_path / "N.lean"
+    records_path(notebook).write_text(json.dumps({"format": tag, "claims": []}))
+    assert unreadable_reason(notebook, "acting") == CANNOT_BE_READ
 
 
 @pytest.mark.parametrize(
@@ -550,16 +581,29 @@ def test_a_records_file_in_an_unknown_format_names_its_format(tmp_path, tag):
         "[]",
         '{"format": "other/v9"}',
         '{"format": ["glitnir.project-checks/v9"]}',
-        '{"format": "glitnir.project-checks/v1", "claims": "not a list"}',
-        '{"format": "glitnir.project-checks/v2", "claims": "not a list"}',
     ],
-    ids=["malformed", "list", "other", "list_format", "bad_v1", "bad_v2"],
+    ids=["malformed", "list", "other", "list_format"],
 )
 def test_any_other_unreadable_records_file_cannot_be_read(tmp_path, content):
     """Only a file naming an unknown project-checks format gets its own wording."""
     notebook = tmp_path / "N.lean"
     records_path(notebook).write_text(content)
     assert unreadable_reason(notebook, "acting") == CANNOT_BE_READ
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        '{"format": "glitnir.project-checks/v1", "claims": "not a list"}',
+        '{"format": "glitnir.project-checks/v2", "claims": "not a list"}',
+    ],
+    ids=["bad_v1", "bad_v2"],
+)
+def test_an_invalid_file_in_a_known_format_may_be_newer(tmp_path, content):
+    """A later 1.x may add to a format this version reads: it is not called damaged."""
+    notebook = tmp_path / "N.lean"
+    records_path(notebook).write_text(content)
+    assert unreadable_reason(notebook, "acting") == MAY_BE_NEWER
 
 
 def test_a_directory_at_the_records_path_cannot_be_read(tmp_path):
@@ -588,8 +632,8 @@ def test_saving_evidence_names_the_unknown_format_it_refuses(tmp_path):
         with_evidence(None, KEY, _entry(), [KEY], notebook)
     assert str(refused.value) == (
         "N.glitnir.json was written in the format glitnir.project-checks/v9, "
-        "which this version of Glitnir does not read; update Glitnir or remove "
-        "the file before saving evidence."
+        "which this version of Glitnir does not read; update Glitnir or move it "
+        "aside (rename it) before saving evidence."
     )
     assert records_path(notebook).read_text() == content
 

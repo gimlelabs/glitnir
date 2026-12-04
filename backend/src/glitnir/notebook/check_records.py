@@ -118,15 +118,20 @@ one invalid entry, not a regular file, or in a `glitnir.project-checks/` format
 this version does not know, such as one a later version wrote) is never
 replaced: a check, saving evidence, a decision, a drawing or a failure, and
 discarding a decision all leave it byte for byte, refused with
-`unreadable_reason`'s sentence, which names a format it does not know. A
-check's result is still shown, saying why it was not saved. A check that
-finds nothing to refuse reads the records again before it writes, so a file
-that became readable meanwhile is carried over rather than replaced.
+`unreadable_reason`'s sentence. That sentence names a format it does not know
+only when the tag has the shape of a format tag, says that a file in a format
+it reads but cannot validate may come from a newer Glitnir, and advises moving
+the file aside, never removing it. A check's result is still shown, saying why
+it was not saved. A check decides from the one read of the records it makes
+just before it writes: what that read finds is carried over, and a file it
+cannot read is kept. The preview service orders its own writers with a lock;
+nothing orders writers in other processes.
 """
 
 import copy
 import json
 import os
+import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final, Iterable, Literal, NotRequired, TypedDict, TypeVar
@@ -662,34 +667,40 @@ def saved_decision_failures(
     return lenient_failures(records, _DECISION_FAILURES)
 
 
-#: The prefix of every format tag of saved project-check records.
-_FORMAT_FAMILY: Final = "glitnir.project-checks/"
+#: The shape of a format tag of saved project-check records that may be
+#: repeated in a message: the file controls the tag, so no other text is shown.
+_FORMAT_TAG: Final = re.compile(r"glitnir\.project-checks/v[0-9]{1,6}")
 
 
 def _unreadable_sentence(target: Path, action: str) -> str:
     """Say why the records file at ``target``, which is not read, is kept.
 
-    A file in a format of this family that this version does not know (written
-    by a later one) names that format; anything else cannot be read.
+    A file whose format tag has the shape of this family's tags but is one this
+    version does not know (written by a later one) names that format; a file
+    in a format this version reads that still fails validation may have been
+    written by a newer version; anything else cannot be read. Each advises
+    moving the file aside, never deleting it: it may hold what a later version
+    saved.
     """
     try:
         loaded = json.loads(read_regular(target, _MAX_RECORDS))
     except (OSError, ValueError, RecursionError):
         loaded = None
     tag = loaded.get("format") if isinstance(loaded, dict) else None
-    if (
-        isinstance(tag, str)
-        and tag.startswith(_FORMAT_FAMILY)
-        and tag not in (FORMAT, FORMAT_V1)
-    ):
+    if tag in (FORMAT, FORMAT_V1):
+        return (
+            f"{target.name} exists but cannot be read, and may have been written "
+            f"by a newer Glitnir; move it aside (rename it) before {action}."
+        )
+    if isinstance(tag, str) and _FORMAT_TAG.fullmatch(tag):
         return (
             f"{target.name} was written in the format {tag}, which this version "
-            f"of Glitnir does not read; update Glitnir or remove the file before "
-            f"{action}."
+            f"of Glitnir does not read; update Glitnir or move it aside (rename "
+            f"it) before {action}."
         )
     return (
-        f"{target.name} exists but cannot be read; fix or remove it before "
-        f"{action}."
+        f"{target.name} exists but cannot be read; move it aside (rename it) "
+        f"before {action}."
     )
 
 
