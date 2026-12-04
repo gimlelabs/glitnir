@@ -58,23 +58,7 @@ WHEELS: dict[str, dict[str, Any]] = {
         "source": "unknown: local development build",
         "retrievable": False,
         "retrieval_note": PRIVATE_ARCHIVE,
-        "release_status": "an unpublished local development build labelled 0.1.9",
-    },
-    "glitnir-0.1.18-py3-none-any.whl": {
-        "sha256": "3af034aacd2811502d55aa8e9b8f9f77976f54be5f68417970ff3e683d15fcd9",
-        "lean": None,
-        "source": None,
-        "retrievable": None,
-        "retrieval_note": None,
-        "release_status": "a published release (old repository)",
-    },
-    "glitnir-0.2.1-py3-none-any.whl": {
-        "sha256": "a7d5abf13dd7a1ff14a86ef4128d6468a9eaa766027ff6a9520621e2623b2377",
-        "lean": None,
-        "source": None,
-        "retrievable": None,
-        "retrieval_note": None,
-        "release_status": "a published release (old repository)",
+        "release_status": "an unpublished local development build",
     },
     "glitnir-0.2.3-py3-none-any.whl": {
         "sha256": "7c69f453c7d9c9a40ec0ecf14dabc07d2354f14cef3fb3f2dfa174ab14d86ecb",
@@ -86,8 +70,8 @@ WHEELS: dict[str, dict[str, Any]] = {
         "retrievable": False,
         "retrieval_note": PRIVATE_ARCHIVE,
         "release_status": (
-            "a release candidate (draft, unpublished), assets verified against "
-            "the candidate manifest"
+            "an unpublished release candidate that will not be published; "
+            "Glitnir 1.0 is the first release"
         ),
     },
 }

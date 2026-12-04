@@ -36,8 +36,8 @@ core-only check reads as ordinary Lean comments.
   release. It is kept because it is the oldest writer that was available
   offline. Holds `Compat.glitnir.json`.
 - `records/glitnir-0.2.3/`: written with Lean 4.36.0 by the Glitnir 0.2.3
-  release-candidate wheel (a draft, unpublished; its assets were verified
-  against the candidate manifest). Holds `Compat.glitnir.json` and the
+  release-candidate wheel (unpublished, and it will not be published; its
+  assets were verified against the candidate manifest). Holds `Compat.glitnir.json` and the
   proof-observation sidecar `Compat.glitnir-observations.json`.
 - `records/glitnir-0.2.3-provider/`: written by the same 0.2.3 candidate wheel,
   with the frozen sample provider (`../sample_provider/`) installed beside it.
@@ -58,11 +58,12 @@ sections. Each set holds its own copy of the corpus project on purpose, so a
 set stands alone as exactly what its build checked; `Compat.lean` is pinned
 identical across sets by a test.
 
-The published releases are 0.1.18 and 0.2.1, from the old repository. Their
-wheels were not available offline when this corpus was created, so they have
-no set yet. `generate.py` already lists their SHA-256 digests: once a wheel is
-fetched and its digest verified, add its set as described under "Adding a
-set", into `records/glitnir-VERSION/`.
+Glitnir 1.0 is the first public release. The existing sets were written by
+pre-release builds (a local development build labelled 0.1.9 and the 0.2.3
+candidate, which will not be published) and guard data written before 1.0 in
+the same format. A set written by the 1.0 release candidate is added once
+that candidate exists, as the first use of "Adding a set" below; from then
+on, every release adds its own set.
 
 Each set's `provenance.json` names the wheel by file name and SHA-256, what is
 known about the `source` revision it was built from, whether the wheel is
@@ -136,13 +137,15 @@ with the new code.
 
 ## Naming
 
-A set's directory is `<channel>-<version>[-<variant>]`. The channel is
-`glitnir` for a published release or a release candidate, and `dev-build` for
-an unpublished development build. A variant (such as `-provider`) is another
+A set's directory is `<channel>-<version>[-<variant>]`: `glitnir-<version>`
+for a release candidate or a release, and `dev-build-<version>` for an
+unpublished development build. A variant (such as `-provider`) is another
 set written by the same wheel with something added; it is not additional
 release coverage.
 
 ## Adding a set
+
+Every release, starting with the 1.0 release candidate, adds its own set:
 
 1. Add the wheel to `WHEELS` in `generate.py`: file name, SHA-256, the one
    Lean version it supports (probe it, see above), `source`, `retrievable`,
