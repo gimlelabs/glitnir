@@ -55,6 +55,11 @@ in Git. A result becomes out of date when its relevant source or checked
 environment changes. Results can remain current in another checkout or on
 another machine when the compiled artifacts are byte-identical.
 
+If `<Notebook>.glitnir.json` exists but Glitnir cannot read it, for example
+because a newer Glitnir wrote it, a check still shows its results but does not
+save them, and the preview says why. Glitnir never replaces or deletes that
+file; move it aside (rename it) to save results again.
+
 ### Imports and caches
 
 The first check replays the imported libraries too, which can take many minutes
@@ -250,7 +255,8 @@ Codex and Claude Code, or exports the skill for another agent. Use
 **Glitnir: Copy Validation Command** to give an agent the command for checking
 the notebook.
 
-Optional execution providers can run saved-file checks remotely. Install their
+Optional execution providers, experimental in 1.x, can run saved-file checks
+remotely. Install their
 Python package and companion editor extension, then follow that provider’s setup.
 Proof inspection, views, evidence and decisions continue to run locally.
 
