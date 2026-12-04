@@ -12,6 +12,7 @@ from glitnir.notebook.check_records import (
     EVIDENCE_FAILURE_KINDS,
     MAX_MESSAGE,
     MAX_VIEWS_BYTES,
+    RESULTS_MALFORMED,
     RESULTS_TOO_LARGE,
     _serialised,
     claim_views,
@@ -80,6 +81,11 @@ RESULT = {
         },
     ],
 }
+
+
+def _write_unchecked(notebook, records):
+    """Write records as `save_records` would, but unchecked: a damaged file."""
+    records_path(notebook).write_text(_serialised(records))
 
 
 def views(text, fingerprint=FP):
@@ -263,6 +269,52 @@ def test_saved_records_are_world_readable(tmp_path: Path):
     notebook = tmp_path / "Note.lean"
     save_records(notebook, records_from_check(TEXT, RESULT, FP_SAVED))
     assert records_path(notebook).stat().st_mode & 0o777 == 0o644
+
+
+def _without_axioms(records):
+    """The records with the first claim's axioms not a list."""
+    records["claims"][0]["axioms"] = None
+    return records
+
+
+def _without_environment(records):
+    """The records without their environment."""
+    del records["environment"]
+    return records
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        _without_axioms,
+        _without_environment,
+        lambda records: {**records, "format": "glitnir.project-checks/v9"},
+        lambda records: {**records, "format": FORMAT_V1},
+    ],
+)
+def test_records_that_would_not_read_back_are_never_saved(tmp_path: Path, broken):
+    """`save_records` refuses records `load_records` would refuse, before writing.
+
+    What was saved before stays byte for byte, and no temporary file is left.
+    """
+    notebook = tmp_path / "Note.lean"
+    save_records(notebook, records_from_check(TEXT, RESULT, FP))
+    before = records_path(notebook).read_bytes()
+    with pytest.raises(ValueError) as refused:
+        save_records(notebook, broken(records_from_check(TEXT, RESULT, FP)))
+    assert str(refused.value) == RESULTS_MALFORMED
+    assert records_path(notebook).read_bytes() == before
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["Note.glitnir.json"]
+
+
+def test_records_saved_are_flushed_to_disk_before_and_after_replacing(
+    tmp_path: Path, durable_writes: list[str]
+):
+    """The new file is synced before it replaces the old, its directory after."""
+    notebook = tmp_path / "Note.lean"
+    save_records(notebook, records_from_check(TEXT, RESULT, FP))
+    assert durable_writes == ["file", "replace", "directory"]
+    assert load_records(notebook) == records_from_check(TEXT, RESULT, FP)
 
 
 NOTE = "-- @evidence simulate M (h := 1/100)"
@@ -904,7 +956,7 @@ def test_a_malformed_example_mark_is_unreadable(tmp_path, mark):
     notebook = tmp_path / "A.lean"
     records = records_from_check(EXAMPLES, _example_result(), FP)
     records["claims"][0]["example"] = mark
-    save_records(notebook, records)
+    _write_unchecked(notebook, records)
     assert load_records(notebook) is None
 
 
@@ -959,7 +1011,7 @@ def test_a_malformed_shortened_mark_is_unreadable(tmp_path, mark, key):
     """Only `true` marks a shortened statement."""
     records = records_from_check(EXAMPLES, _example_result(), FP)
     records["claims"][0][key] = mark
-    save_records(tmp_path / "A.lean", records)
+    _write_unchecked(tmp_path / "A.lean", records)
     assert load_records(tmp_path / "A.lean") is None
 
 
@@ -969,7 +1021,7 @@ def test_a_malformed_checked_statement_is_unreadable(tmp_path, statement, key):
     """Only a string within the saved length is a checked statement."""
     records = records_from_check(EXAMPLES, _example_result(), FP)
     records["claims"][0][key] = statement
-    save_records(tmp_path / "A.lean", records)
+    _write_unchecked(tmp_path / "A.lean", records)
     assert load_records(tmp_path / "A.lean") is None
 
 
@@ -1082,7 +1134,7 @@ def test_examples_without_a_proposition_are_saved_as_non_claims(tmp_path):
 def test_malformed_non_claims_are_unreadable(tmp_path, non_claims):
     records = records_from_check(TEXT, RESULT, FP)
     records["non_claims"] = non_claims
-    save_records(tmp_path / "A.lean", records)
+    _write_unchecked(tmp_path / "A.lean", records)
     assert load_records(tmp_path / "A.lean") is None
 
 
@@ -1134,7 +1186,7 @@ def test_malformed_uses_are_unreadable(tmp_path, uses):
     notebook = tmp_path / "N.lean"
     records = records_from_check(TEXT, _with_uses(), FP)
     records["claims"][1]["uses"] = uses
-    save_records(notebook, records)
+    _write_unchecked(notebook, records)
     assert load_records(notebook) is None
 
 
@@ -1318,7 +1370,7 @@ def test_a_check_through_a_claim_without_earlier_records_keeps_nothing_later():
 def test_malformed_withheld_records_are_unreadable(tmp_path, withheld):
     records = records_from_check(THREE, _full_check(), FP)
     records["withheld"] = withheld
-    save_records(tmp_path / "A.lean", records)
+    _write_unchecked(tmp_path / "A.lean", records)
     assert load_records(tmp_path / "A.lean") is None
 
 
@@ -1326,7 +1378,7 @@ def test_a_not_rechecked_mark_is_a_fingerprint_and_v1_has_none(tmp_path):
     previous = records_from_check(THREE, _full_check(), FP)
     records = records_from_check(THREE, _through(2, [_theorem("one", 2)]), FP, previous)
     records["claims"][1]["fingerprint"] = 7
-    save_records(tmp_path / "A.lean", records)
+    _write_unchecked(tmp_path / "A.lean", records)
     assert load_records(tmp_path / "A.lean") is None
     old = _v1(records_from_check(THREE, _through(2, [_theorem("one", 2)]), FP))
     for claim in old["claims"]:
@@ -1420,14 +1472,14 @@ def test_uses_are_capped_and_marked_truncated(tmp_path):
     assert claim_views(TEXT, records, FP)[1]["uses_truncated"] is True
     for bad in (False, 1):
         records["claims"][1]["uses_truncated"] = bad
-        save_records(tmp_path / "N.lean", records)
+        _write_unchecked(tmp_path / "N.lean", records)
         assert load_records(tmp_path / "N.lean") is None
     records["claims"][1]["uses_truncated"] = True
     records["claims"][1]["uses"] = many
-    save_records(tmp_path / "N.lean", records)
+    _write_unchecked(tmp_path / "N.lean", records)
     assert load_records(tmp_path / "N.lean") is None, "over the cap"
     del records["claims"][1]["uses"]
-    save_records(tmp_path / "N.lean", records)
+    _write_unchecked(tmp_path / "N.lean", records)
     assert load_records(tmp_path / "N.lean") is None, "a mark without uses"
 
 

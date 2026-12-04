@@ -17,6 +17,7 @@ from conftest import COMPAT, check_and_wait, fake_result, patch_service_name
 
 import glitnir.execution as execution
 from glitnir.notebook.check_records import (
+    RESULTS_MALFORMED,
     records_path,
     save_records,
     saved_evidence,
@@ -108,10 +109,16 @@ def test_a_full_check_never_replaces_a_records_file_it_cannot_read(
         assert "glitnir.project-checks/v9" in check["message"]
 
 
-def _checked(path: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
-    """Run a stubbed full check of `path` and return the check it shows."""
+def _checked(
+    path: Path, monkeypatch: pytest.MonkeyPatch, result: dict | None = None
+) -> dict:
+    """Run a stubbed full check of `path` and return the check it shows.
+
+    The check finds `result`, or `fake_result` for the file when None.
+    """
     sha = hashlib.sha256(path.read_bytes()).hexdigest()
-    patch_service_name(monkeypatch, "check_project", lambda *a, **k: fake_result(sha))
+    found = fake_result(sha) if result is None else result
+    patch_service_name(monkeypatch, "check_project", lambda *a, **k: found)
     service = SourcePreviewService(path)
     try:
         check_and_wait(service, sha)
@@ -130,6 +137,27 @@ def test_a_full_check_with_no_records_file_saves_its_results(
     assert check["message"] == "ok"
     records = json.loads((tmp_path / "A.glitnir.json").read_text())
     assert [claim["name"] for claim in records["claims"]] == [STUBBED_CLAIM]
+
+
+def test_a_full_check_never_saves_results_that_would_not_read_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A result with one malformed theorem leaves the saved records as they were.
+
+    Saving it would write a file no reader loads again. The result is still
+    shown, and its message says it was not saved.
+    """
+    path = tmp_path / "A.lean"
+    path.write_text(NOTEBOOK)
+    _checked(path, monkeypatch)
+    sidecar = tmp_path / "A.glitnir.json"
+    before = sidecar.read_bytes()
+    malformed = fake_result(hashlib.sha256(path.read_bytes()).hexdigest())
+    malformed["theorems"][0]["axioms"] = None
+    check = _checked(path, monkeypatch, malformed)
+    assert sidecar.read_bytes() == before
+    assert check["status"] == "checked_snapshot"
+    assert check["message"] == f"ok Results could not be saved: {RESULTS_MALFORMED}."
 
 
 def test_a_full_check_never_replaces_a_directory_at_the_records_path(

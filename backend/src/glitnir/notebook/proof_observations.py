@@ -2,9 +2,7 @@
 
 import hashlib
 import json
-import os
 import re
-import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -17,6 +15,7 @@ from glitnir.lean.proof_trace import (
     OBSERVATION_SCHEMA,
     _validate_trace,
 )
+from glitnir.notebook.sidecar_files import replace_file
 
 FORMAT = "glitnir.proof-observations/v1"
 SUFFIX = ".glitnir-observations.json"
@@ -178,7 +177,7 @@ def foreign_recorder(notebook: Path) -> bool:
 
 
 def save_observation(notebook: Path, trace: dict[str, Any]) -> str:
-    """Atomically replace only this notebook's observation sidecar."""
+    """Atomically and durably replace only this notebook's observation sidecar."""
     validated = validate_observation(notebook, trace)
     if validated is None:
         raise ValueError("Saved source changed before the observation could be saved.")
@@ -206,17 +205,7 @@ def save_observation(notebook: Path, trace: dict[str, Any]) -> str:
     ).encode()
     if len(encoded) > MAX_SAVED_BYTES:
         raise ValueError("Proof observation exceeds the 16 MiB saved size limit.")
-    target = observation_path(notebook)
-    handle, temporary = tempfile.mkstemp(
-        prefix=f".{target.name}.", suffix=".tmp", dir=target.parent
-    )
-    try:
-        with os.fdopen(handle, "wb") as stream:
-            stream.write(encoded)
-        os.replace(temporary, target)
-    except BaseException:
-        Path(temporary).unlink(missing_ok=True)
-        raise
+    replace_file(observation_path(notebook), encoded)
     return created
 
 

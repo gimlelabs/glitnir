@@ -108,6 +108,10 @@ When saving would make the records too large, it is dropped after the evidence
 failures, before anything is refused; saving a failure never drops either
 failure section, it is refused instead.
 
+Records that would not load again are never written: `save_records`, which
+every writer goes through, refuses them before touching the file, and syncs
+what it writes to disk before and after replacing the file.
+
 Records are replaced only when they were read, or when nothing is at the
 sidecar path. A records file that exists but cannot be read (malformed, with
 one invalid entry, not a regular file, or in a `glitnir.project-checks/` format
@@ -123,7 +127,6 @@ that became readable meanwhile is carried over rather than replaced.
 import copy
 import json
 import os
-import tempfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final, Iterable, Literal, NotRequired, TypedDict, TypeVar
@@ -165,11 +168,17 @@ from glitnir.notebook.records_schema import (
     well_formed,
     with_lenient_failures,
 )
+from glitnir.notebook.sidecar_files import replace_file
 
 SUFFIX = ".glitnir.json"
 _MAX_RECORDS = 16 * 1024 * 1024
 RESULTS_TOO_LARGE = (
     "the results file would exceed 16 MiB; nothing saved before was dropped"
+)
+#: Why records that would not load again are not saved.
+RESULTS_MALFORMED = (
+    "the results are malformed and could not be read again; nothing saved "
+    "before was changed"
 )
 # Saved results that a check carries over but neither makes nor judges.
 _RESULT_SECTIONS: Final[tuple[Section, ...]] = (
@@ -338,20 +347,21 @@ def _fitted(records: Records) -> Records:
 
 
 def save_records(notebook: Path, records: Records) -> None:
-    """Write records atomically next to the notebook."""
-    target = records_path(notebook)
-    handle, temporary = tempfile.mkstemp(
-        prefix=f".{target.name}.", suffix=".tmp", dir=target.parent
+    """Write records atomically and durably next to the notebook.
+
+    Every writer of the records file saves through here.
+
+    Raises:
+        ValueError: `load_records` would not read ``records`` back (another
+            format, or not `well_formed`), with `RESULTS_MALFORMED`. Nothing
+            is then written, so the file saved before stays byte for byte.
+    """
+    if records.get("format") != FORMAT or not well_formed(dict(records)):
+        raise ValueError(RESULTS_MALFORMED)
+    # The sidecar is shared like the notebook, not private like a temp file.
+    replace_file(
+        records_path(notebook), _serialised(records).encode("utf-8"), mode=0o644
     )
-    try:
-        with os.fdopen(handle, "w") as stream:
-            # mkstemp creates 0600; the sidecar is shared like the notebook.
-            os.fchmod(stream.fileno(), 0o644)
-            stream.write(_serialised(records))
-        os.replace(temporary, target)
-    except BaseException:
-        Path(temporary).unlink(missing_ok=True)
-        raise
 
 
 def records_from_check(

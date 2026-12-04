@@ -77,6 +77,17 @@ def test_observation_round_trip_is_versioned_bounded_and_separate(tmp_path: Path
     assert validated["nodes"][0]["text"] == "trivial"
 
 
+def test_a_saved_observation_is_flushed_to_disk_before_and_after_replacing(
+    tmp_path: Path, durable_writes: list[str]
+):
+    """The new file is synced before it replaces the old, its directory after."""
+    source = tmp_path / "A.lean"
+    source.write_text("theorem t : True := by\n  trivial\n")
+    save_observation(source, _trace(source))
+    assert durable_writes == ["file", "replace", "directory"]
+    assert load_observation(source) is not None
+
+
 def test_changed_source_never_validates_saved_goals(tmp_path: Path):
     """A historical envelope can be reported, but its goals need matching source."""
     source = tmp_path / "A.lean"
@@ -115,7 +126,7 @@ def test_failed_atomic_replace_keeps_previous_observation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A failed writer leaves the previous sidecar and no temporary file."""
-    from glitnir.notebook import proof_observations
+    from glitnir.notebook import sidecar_files
 
     source = tmp_path / "A.lean"
     source.write_text("theorem t : True := by\n  trivial\n")
@@ -125,7 +136,7 @@ def test_failed_atomic_replace_keeps_previous_observation(
     def fail(*_args: object) -> None:
         raise OSError("replace failed")
 
-    monkeypatch.setattr(proof_observations.os, "replace", fail)
+    monkeypatch.setattr(sidecar_files.os, "replace", fail)
     with pytest.raises(OSError, match="replace failed"):
         save_observation(source, _trace(source))
     assert observation_path(source).read_bytes() == previous
