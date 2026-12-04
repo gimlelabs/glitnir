@@ -308,6 +308,7 @@ def test_trace_worker_stays_idle_until_requested_and_cancels(tmp_path, monkeypat
     assert result["status"] == "cancelled"
     assert result["nodes"] == []
     assert not source.with_suffix(".forseti.json").exists()
+    assert not source.with_suffix(".glitnir.json").exists()
     with pytest.raises(ValueError, match="closed"):
         service.start(digest)
 
@@ -546,6 +547,7 @@ def test_editor_trace_routes_are_explicit_and_do_not_write_metadata(
         assert "claim" not in calls[0]
         assert request("/api/proof/cancel", "POST", {})[0] == 202
         assert not source.with_suffix(".forseti.json").exists()
+        assert not source.with_suffix(".glitnir.json").exists()
     finally:
         server.shutdown()
         server.server_close()

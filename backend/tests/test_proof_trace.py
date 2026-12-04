@@ -233,6 +233,7 @@ def test_changed_saved_source_refuses_to_launch(tmp_path):
     assert result["status"] == "unavailable"
     assert "changed" in result["message"]
     assert not source.with_suffix(".forseti.json").exists()
+    assert not source.with_suffix(".glitnir.json").exists()
 
 
 def test_live_trace_uses_frozen_import_after_project_mutation(
@@ -463,6 +464,7 @@ def test_trace_maps_only_saved_source_and_keeps_checking_read_only(
     assert "environment_sha256" not in result
     assert source.read_text() == text
     assert not source.with_suffix(".forseti.json").exists()
+    assert not source.with_suffix(".glitnir.json").exists()
 
 
 def test_project_trace_reads_only_captured_inputs(

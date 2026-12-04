@@ -1,0 +1,182 @@
+{
+  "claims": [
+    {
+      "axioms": [],
+      "declaration_sha256": "b6fb48323eaed10f9d4a6ea11b9a64978721bd88af284c99fed34a3941edf50c",
+      "end_line": 16,
+      "name": "checked_claim",
+      "prefix_sha256": "e3bea615e48baea9d1959976e5035b8d85277a18179b67577d62bfec5608d84c",
+      "proposition_sha256": "31c9860143c53202c791de741f6d72990b938037dcf8ce9fc57ab83ddc57e27e",
+      "start_line": 14,
+      "status": "checked",
+      "type": "Eq (instHAdd.hAdd 1 1) 2",
+      "type_sha256": "635e32faf7cba894c79c584f9f2d14a15c042ec63e94e2d7e80689942758c3b5",
+      "uses": []
+    },
+    {
+      "axioms": [
+        {
+          "module": "Init.Prelude",
+          "name": "sorryAx"
+        }
+      ],
+      "declaration_sha256": "5271f9e4667cdcd2dc3df04959cd94ad4e92f6431c08ccb5c7517d555ad24fe3",
+      "end_line": 23,
+      "name": "admitted_claim",
+      "prefix_sha256": "19bcb800bee753f96bb6e5e4732f8d7b24b88fa80ed32e1646852bbe313b3d32",
+      "proposition_sha256": "8c84a0b8bc511f95df58720620b5b404e1698d436dbae6faeba23c8d51c3e5ff",
+      "start_line": 21,
+      "status": "admitted",
+      "type": "Eq (instHAdd.hAdd 2 2) 4",
+      "type_sha256": "db10f91d15d11bfef1971c7e5164b120a51eca8be15d6a2e543bbe4e88e045fb",
+      "uses": []
+    },
+    {
+      "axioms": [
+        {
+          "module": "Compat",
+          "name": "compat_axiom"
+        }
+      ],
+      "declaration_sha256": "4a4df5f1b457963926380b3bcb1a1dc419d074f9bb53bc60040a9a5ecfe41bd6",
+      "end_line": 30,
+      "name": "assumed_claim",
+      "prefix_sha256": "bb914e87b6411708c0a7cc49083dac9adf762a3f69f81640fcc808f4753be77d",
+      "proposition_sha256": "126871ec98c8674ff098257b9c0f3179b76376def2cbbee157f30e0fff948c82",
+      "start_line": 28,
+      "status": "assumptions",
+      "type": "Eq (instHAdd.hAdd 3 0) 3",
+      "type_sha256": "6ceee1272c4511152537ec62881c7ef8610d57251c600b04d4044ea473c6dab1",
+      "uses": []
+    },
+    {
+      "axioms": [],
+      "declaration_sha256": "eabbee58513c3dcab67c0c31383437236f87323008fbc4c2fb2e0218d71a49e4",
+      "end_line": 35,
+      "example": true,
+      "kernel_statement": "Eq (instHMul.hMul 2 3) 6",
+      "name": "_private.Compat.0._glitnir_example_792",
+      "prefix_sha256": "da1ffb88ed05e7c9810472351a0a70171cab8593bfa8712e485ad46f65aaaf44",
+      "proposition_sha256": "8556bec7c451166bcce860284459ed56cde778dd7bc9e6a07a051e57767df349",
+      "start_line": 34,
+      "statement": "2 * 3 = 6",
+      "status": "checked",
+      "type": "Eq (instHMul.hMul 2 3) 6",
+      "type_sha256": "aeaac0dd45f4bc18b48e9e9688ac70df5bde8965bce17b3e3754a7d0806e89a8",
+      "uses": []
+    }
+  ],
+  "decision_failures": {
+    "ce70ff843dae4022c2344be7db51aeedebb05df92755c596b2d31d40f268a2ef": {
+      "created": "2026-12-04T08:36:36+00:00",
+      "fingerprint": "a7fc52a75674dfd423ffe8aebcbbbd7cf97d191a901bf94207e59c7aef97a711",
+      "kind": "refused",
+      "message": "The sample provider was asked to fail.",
+      "prefix_sha256": "3e70b9950add37d1c7e667645342cf3c00d250cd1697af0b90fe396529126388",
+      "provider": "sample"
+    }
+  },
+  "decisions": {
+    "ce70ff843dae4022c2344be7db51aeedebb05df92755c596b2d31d40f268a2ef": {
+      "created": "2026-12-04T08:36:24+00:00",
+      "fingerprint": "a7fc52a75674dfd423ffe8aebcbbbd7cf97d191a901bf94207e59c7aef97a711",
+      "outcome": {
+        "block": "theorem sample_goal : True := True.intro",
+        "reason": "`True` holds by `True.intro`.",
+        "stages": [
+          [
+            "sample",
+            "proven",
+            "True.intro"
+          ]
+        ],
+        "status": "proven",
+        "theorem": "sample_goal"
+      },
+      "prefix_sha256": "3e70b9950add37d1c7e667645342cf3c00d250cd1697af0b90fe396529126388",
+      "provider": "sample",
+      "verification": {
+        "axioms": [],
+        "message": "The checker reports `sample_goal` as checked.",
+        "status": "checked",
+        "type": "True"
+      }
+    }
+  },
+  "environment": {
+    "check": "1ee625be9524b4e2c2154533e2d09de3cb7852e2e48d0303a3dcd7748e6d6fca",
+    "fingerprint": "a7fc52a75674dfd423ffe8aebcbbbd7cf97d191a901bf94207e59c7aef97a711"
+  },
+  "evidence": {
+    "6b41305315213b1bfea91d6069be033565f027f513d685e51ba369b5a623567a": {
+      "created": "2026-12-04T08:35:59+00:00",
+      "fingerprint": "a7fc52a75674dfd423ffe8aebcbbbd7cf97d191a901bf94207e59c7aef97a711",
+      "prefix_sha256": "7135f5a6fedd505008c6be9487e98eebcda54aa5f6d95690c7860f5a52a051a4",
+      "provider": "sample",
+      "snapshot": {
+        "finite": true,
+        "format": "glitnir.evidence/v1",
+        "provenance": [
+          [
+            "provider",
+            "sample"
+          ]
+        ],
+        "series": {
+          "names": [
+            "count"
+          ],
+          "times": [
+            0.0,
+            1.0,
+            2.0
+          ],
+          "values": [
+            [
+              1.0
+            ],
+            [
+              2.0
+            ],
+            [
+              3.0
+            ]
+          ]
+        }
+      }
+    }
+  },
+  "evidence_failures": {
+    "6b41305315213b1bfea91d6069be033565f027f513d685e51ba369b5a623567a": {
+      "created": "2026-12-04T08:36:34+00:00",
+      "fingerprint": "a7fc52a75674dfd423ffe8aebcbbbd7cf97d191a901bf94207e59c7aef97a711",
+      "kind": "refused",
+      "message": "The sample provider was asked to fail.",
+      "prefix_sha256": "7135f5a6fedd505008c6be9487e98eebcda54aa5f6d95690c7860f5a52a051a4",
+      "provider": "sample"
+    }
+  },
+  "format": "glitnir.project-checks/v2",
+  "non_claims": [
+    {
+      "declaration_sha256": "d5f6c6a7e1bbc9a8a49c188f403ee4216a3e00c1c93e0cf2f9ae4e8e195e8df0",
+      "end_line": 37,
+      "prefix_sha256": "74b810c7235d519f44051dbccf9558f06458947d3f19b9e2599495cb94a83267",
+      "start_line": 37
+    }
+  ],
+  "source_sha256": "9c19a7c44d6573144e4a03bf26005a4f94bba932085804d3f95d6bf8d28140f4",
+  "views": {
+    "9f6746bbb3c32a67430954d328ab52f55453b2ecde375cb2ad83677e88f94172": {
+      "created": "2026-12-04T08:36:30+00:00",
+      "drawing": {
+        "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"20\" viewBox=\"0 0 40 20\"><rect x=\"1\" y=\"1\" width=\"38\" height=\"18\" fill=\"none\" stroke=\"black\"/></svg>"
+      },
+      "fingerprint": "a7fc52a75674dfd423ffe8aebcbbbd7cf97d191a901bf94207e59c7aef97a711",
+      "prefix_sha256": "f2783ae38776c2eec60e8540dec9e8b9b31bf4b6ebbc59a90a600f5a6a940dea",
+      "provider": "sample",
+      "provider_sha256": "7d25c162b7b8d47121f0c5b7718563556b4ad746a1d68d5ce5cf72bbe48aec52"
+    }
+  },
+  "withheld": null
+}

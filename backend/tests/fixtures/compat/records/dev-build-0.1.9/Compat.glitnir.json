@@ -1,0 +1,76 @@
+{
+  "claims": [
+    {
+      "axioms": [],
+      "declaration_sha256": "b6fb48323eaed10f9d4a6ea11b9a64978721bd88af284c99fed34a3941edf50c",
+      "end_line": 16,
+      "name": "checked_claim",
+      "prefix_sha256": "e3bea615e48baea9d1959976e5035b8d85277a18179b67577d62bfec5608d84c",
+      "proposition_sha256": "bb4a3d4dbf5a5586ffe0970f33cc62204c5584b4cb308e1be450fa8a3fdc683d",
+      "start_line": 14,
+      "status": "checked",
+      "uses": []
+    },
+    {
+      "axioms": [
+        {
+          "module": "Init.Prelude",
+          "name": "sorryAx"
+        }
+      ],
+      "declaration_sha256": "5271f9e4667cdcd2dc3df04959cd94ad4e92f6431c08ccb5c7517d555ad24fe3",
+      "end_line": 23,
+      "name": "admitted_claim",
+      "prefix_sha256": "19bcb800bee753f96bb6e5e4732f8d7b24b88fa80ed32e1646852bbe313b3d32",
+      "proposition_sha256": "20400df257c333f8b59ecf740c06e761ecc6658c3aa4704e061283e26ac7a6cf",
+      "start_line": 21,
+      "status": "admitted",
+      "uses": []
+    },
+    {
+      "axioms": [
+        {
+          "module": "Compat",
+          "name": "compat_axiom"
+        }
+      ],
+      "declaration_sha256": "4a4df5f1b457963926380b3bcb1a1dc419d074f9bb53bc60040a9a5ecfe41bd6",
+      "end_line": 30,
+      "name": "assumed_claim",
+      "prefix_sha256": "bb914e87b6411708c0a7cc49083dac9adf762a3f69f81640fcc808f4753be77d",
+      "proposition_sha256": "07b069a65c3e0d3a782eb30f9fed3979e833aa3800533a44e987286c6478efde",
+      "start_line": 28,
+      "status": "assumptions",
+      "uses": []
+    },
+    {
+      "axioms": [],
+      "declaration_sha256": "eabbee58513c3dcab67c0c31383437236f87323008fbc4c2fb2e0218d71a49e4",
+      "end_line": 35,
+      "example": true,
+      "kernel_statement": "Eq (instHMul.hMul 2 3) 6",
+      "name": "_private.Compat.0._glitnir_example_792",
+      "prefix_sha256": "da1ffb88ed05e7c9810472351a0a70171cab8593bfa8712e485ad46f65aaaf44",
+      "proposition_sha256": "35e83a7b85d54b9f387f133744d2b85e62e6df1d0f79870f3c45aec5d31bf1bf",
+      "start_line": 34,
+      "statement": "2 * 3 = 6",
+      "status": "checked",
+      "uses": []
+    }
+  ],
+  "environment": {
+    "check": "b72710eb7dd67535b0a937a9adc9f916f7a44c524eea5d3f036edf3101e30d67",
+    "fingerprint": "754939064c5b90292fa3077c6a705a60c82812402855dbd2de1878b1cb78c178"
+  },
+  "format": "glitnir.project-checks/v2",
+  "non_claims": [
+    {
+      "declaration_sha256": "d5f6c6a7e1bbc9a8a49c188f403ee4216a3e00c1c93e0cf2f9ae4e8e195e8df0",
+      "end_line": 37,
+      "prefix_sha256": "74b810c7235d519f44051dbccf9558f06458947d3f19b9e2599495cb94a83267",
+      "start_line": 37
+    }
+  ],
+  "source_sha256": "9c19a7c44d6573144e4a03bf26005a4f94bba932085804d3f95d6bf8d28140f4",
+  "withheld": null
+}

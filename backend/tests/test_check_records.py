@@ -899,7 +899,11 @@ def test_a_check_without_a_printed_statement_saves_the_kernel_form():
 
 
 def _v1(records):
-    """Write ``records`` as Glitnir saved them before format v2."""
+    """Reconstruct ``records`` as format v1 from the current writer.
+
+    No build from 0.1.9 on writes v1, so no frozen file of that format exists;
+    this stands in for one.
+    """
     old = copy.deepcopy(records)
     old["format"] = "glitnir.project-checks/v1"
     for claim in old["claims"]:

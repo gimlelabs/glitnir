@@ -5,7 +5,8 @@ import hashlib
 import importlib
 import os
 import shutil
-from collections.abc import Callable
+import sys
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import NoReturn
 
@@ -16,6 +17,16 @@ from glitnir.providers import EvidenceProvider, EvidenceRequest, Providers
 from glitnir.service import preview as source_preview
 from glitnir.service import runs as source_runs
 from glitnir.service.preview import SourcePreviewService
+
+#: The frozen compatibility corpus: record sets written by earlier builds.
+COMPAT = Path(__file__).parent / "fixtures" / "compat"
+#: Every frozen record set under `COMPAT / "records"`; a new set is added here
+#: (see the fixtures README), and a test checks the list against the directory.
+COMPAT_SETS = ("dev-build-0.1.9", "glitnir-0.2.3", "glitnir-0.2.3-provider")
+
+#: The frozen sample provider's directory and its one wheel.
+SAMPLE_PROVIDER = Path(__file__).parent / "fixtures" / "sample_provider"
+SAMPLE_WHEEL = SAMPLE_PROVIDER / "glitnir_sample_provider-1.0.0-py3-none-any.whl"
 
 #: `Example.Helper` as `prepared_lean_project` builds it.
 EXAMPLE_HELPER = "def helper : Nat := 1\n"
@@ -266,6 +277,29 @@ def no_caffeinate(monkeypatch):
 
 
 @pytest.fixture
+def sample_provider_wheel(monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    """Put the frozen sample provider's wheel on `sys.path`, as if installed.
+
+    Python imports the package and reads its entry point from the wheel
+    itself. Its module is forgotten afterwards, with the wheel off the path.
+    """
+    monkeypatch.syspath_prepend(str(SAMPLE_WHEEL))
+    importlib.invalidate_caches()
+    yield SAMPLE_WHEEL
+    sys.modules.pop("glitnir_sample_provider", None)
+
+
+@pytest.fixture
+def no_installed_providers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Discover no provider, whatever is installed beside the backend.
+
+    A snapshot of the frozen corpus then depends only on its saved files, not
+    on a provider that happens to be installed in the test environment.
+    """
+    monkeypatch.setattr("glitnir.providers._entry_points", lambda: [])
+
+
+@pytest.fixture
 def awake_depth(monkeypatch):
     """Replace a module's `awake` with one that counts the blocks holding it.
 
@@ -431,6 +465,43 @@ def build_example_project(root, toolchain, helper=EXAMPLE_HELPER):
         env={**os.environ, "LEAN_SYSROOT": str(toolchain)},
     )
     return root
+
+
+#: The corpus project's files a frozen record set holds, besides its sidecars
+#: and its `lean-toolchain`.
+COMPAT_PROJECT_FILES = (
+    "lakefile.toml",
+    "Compat.lean",
+    "Other.lean",
+    "assets/figure.png",
+)
+
+
+def build_compat_project(root: Path, toolchain: Path, record: Path) -> Path:
+    """Copy the corpus project of the frozen set `record` to `root` and build it.
+
+    The sidecars are left behind, and `lean-toolchain` declares the one Lean
+    version this build supports (`TOOLCHAIN`), not the frozen set's. Returns
+    the notebook.
+    """
+    import subprocess
+
+    from glitnir.lean.project_inspection import TOOLCHAIN
+
+    for name in COMPAT_PROJECT_FILES:
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(record / name, root / name)
+    (root / "lean-toolchain").write_text(TOOLCHAIN + "\n")
+    result = subprocess.run(
+        [str(toolchain / "bin/lake"), "--keep-toolchain", "build"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        timeout=300,
+        env={**os.environ, "LEAN_SYSROOT": str(toolchain)},
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    return root / "Compat.lean"
 
 
 @pytest.fixture
