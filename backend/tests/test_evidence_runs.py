@@ -336,7 +336,7 @@ def test_an_unreadable_records_file_is_never_overwritten(tmp_path, monkeypatch):
     finally:
         service.close()
     assert card["run_error"] == (
-        "A.glitnir.json exists but cannot be read; fix or remove it "
+        "A.glitnir.json exists but cannot be read; move it aside (rename it) "
         "before saving evidence."
     )
     assert sidecar.read_text() == "not json"

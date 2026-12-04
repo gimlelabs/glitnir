@@ -1,6 +1,7 @@
 """Saved-source previews with explicitly requested checks, evidence and decisions."""
 
 import hashlib
+import os
 import threading
 import time
 from collections.abc import Mapping
@@ -26,7 +27,9 @@ from glitnir.lean.results import CheckOutcome, with_message
 from glitnir.notebook.check_records import (
     load_records,
     records_from_check,
+    records_path,
     save_records,
+    unreadable_reason,
 )
 from glitnir.notebook.document import (
     NotebookError,
@@ -94,6 +97,22 @@ def _check_state(sha256: str, covered: int | None, result: CheckOutcome) -> Chec
     return {"source_sha256": sha256, "through_line": covered, **result}
 
 
+def _kept_reason(notebook: Path, sidecar: Path) -> str:
+    """Word why a check's results were not saved over an unreadable file.
+
+    The read that refused the file decided; this reads it again only for the
+    wording, without the final ".", as the result's message adds one. Should
+    the file have become readable or gone meanwhile, it says so instead.
+    """
+    reason = unreadable_reason(notebook, "saving check results")
+    if reason is None:
+        return (
+            f"{sidecar.name} changed while the check results were being saved; "
+            "check again"
+        )
+    return reason.removesuffix(".")
+
+
 class SourcePreviewService:
     """Preview source; inspect and check confined projects only on request."""
 
@@ -133,7 +152,8 @@ class SourcePreviewService:
         self._inspection_cancel: threading.Event | None = None
         self._providers_lock = threading.Lock()
         self._loaded_providers: Providers | None = None
-        # Every read-modify-write of the records file, so none drops another's.
+        # Every read-modify-write of the records file by this service, so none
+        # drops another's. It is per process: other processes are not ordered.
         self._records_lock = threading.Lock()
         context = PreviewContext(
             path=path,
@@ -441,7 +461,15 @@ class SourcePreviewService:
             ):
                 try:
                     with self._records_lock:
+                        # This one read decides: what it finds is carried
+                        # over, and a file it cannot read (it may hold what
+                        # a later version saved) is never replaced. The lock
+                        # orders this service's writers only; another
+                        # process may still write before the save below.
                         previous = load_records(self.path)
+                        sidecar = records_path(self.path)
+                        if previous is None and os.path.lexists(sidecar):
+                            raise ValueError(_kept_reason(self.path, sidecar))
                         records = records_from_check(
                             text, result, fingerprint, previous
                         )

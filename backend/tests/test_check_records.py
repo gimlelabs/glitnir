@@ -12,6 +12,7 @@ from glitnir.notebook.check_records import (
     EVIDENCE_FAILURE_KINDS,
     MAX_MESSAGE,
     MAX_VIEWS_BYTES,
+    RESULTS_MALFORMED,
     RESULTS_TOO_LARGE,
     _serialised,
     claim_views,
@@ -30,6 +31,7 @@ from glitnir.notebook.check_records import (
     saved_evidence,
     saved_evidence_failures,
     saved_views,
+    unreadable_reason,
     view_status,
     with_decision,
     with_decision_failure,
@@ -39,6 +41,7 @@ from glitnir.notebook.check_records import (
     without_decision,
 )
 from glitnir.notebook.directives import decision_key, evidence_key
+from glitnir.notebook.records_schema import FORMAT_V1
 from glitnir.providers.outcomes import checked_decision
 
 # Environment fingerprints are SHA-256 digests; any other string matches nothing.
@@ -78,6 +81,11 @@ RESULT = {
         },
     ],
 }
+
+
+def _write_unchecked(notebook, records):
+    """Write records as `save_records` would, but unchecked: a damaged file."""
+    records_path(notebook).write_text(_serialised(records))
 
 
 def views(text, fingerprint=FP):
@@ -261,6 +269,70 @@ def test_saved_records_are_world_readable(tmp_path: Path):
     notebook = tmp_path / "Note.lean"
     save_records(notebook, records_from_check(TEXT, RESULT, FP_SAVED))
     assert records_path(notebook).stat().st_mode & 0o777 == 0o644
+
+
+def _without_axioms(records):
+    """The records with the first claim's axioms not a list."""
+    records["claims"][0]["axioms"] = None
+    return records
+
+
+def _without_environment(records):
+    """The records without their environment."""
+    del records["environment"]
+    return records
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        _without_axioms,
+        _without_environment,
+        lambda records: {**records, "format": "glitnir.project-checks/v9"},
+        lambda records: {**records, "format": FORMAT_V1},
+    ],
+)
+def test_records_that_would_not_read_back_are_never_saved(tmp_path: Path, broken):
+    """`save_records` refuses records `load_records` would refuse, before writing.
+
+    What was saved before stays byte for byte, and no temporary file is left.
+    """
+    notebook = tmp_path / "Note.lean"
+    save_records(notebook, records_from_check(TEXT, RESULT, FP))
+    before = records_path(notebook).read_bytes()
+    with pytest.raises(ValueError) as refused:
+        save_records(notebook, broken(records_from_check(TEXT, RESULT, FP)))
+    assert str(refused.value) == RESULTS_MALFORMED
+    assert records_path(notebook).read_bytes() == before
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["Note.glitnir.json"]
+
+
+def test_records_too_large_to_read_back_are_never_saved(tmp_path: Path, monkeypatch):
+    """Records over the size `load_records` reads are refused before writing."""
+    notebook = tmp_path / "Note.lean"
+    records = records_from_check(TEXT, RESULT, FP)
+    save_records(notebook, records)
+    before = records_path(notebook).read_bytes()
+    size = len(_serialised(records).encode("utf-8"))
+    monkeypatch.setattr(check_records, "_MAX_RECORDS", size - 1)
+    with pytest.raises(ValueError) as refused:
+        save_records(notebook, records)
+    assert str(refused.value) == RESULTS_TOO_LARGE
+    assert records_path(notebook).read_bytes() == before
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["Note.glitnir.json"]
+    monkeypatch.setattr(check_records, "_MAX_RECORDS", size)
+    save_records(notebook, records)
+    assert load_records(notebook) == records
+
+
+def test_records_saved_are_flushed_to_disk_before_and_after_replacing(
+    tmp_path: Path, durable_writes: list[str]
+):
+    """The new file is synced before it replaces the old, its directory after."""
+    notebook = tmp_path / "Note.lean"
+    save_records(notebook, records_from_check(TEXT, RESULT, FP))
+    assert durable_writes == ["file", "replace", "directory"]
+    assert load_records(notebook) == records_from_check(TEXT, RESULT, FP)
 
 
 NOTE = "-- @evidence simulate M (h := 1/100)"
@@ -453,6 +525,135 @@ def test_an_unreadable_records_file_is_never_started_afresh(tmp_path, content):
     records_path(notebook).unlink()
     with_evidence(None, KEY, _entry(), [KEY], notebook)
     with_evidence(None, KEY, _entry(), [KEY])
+
+
+#: The sentence for a records file that exists but cannot be read.
+CANNOT_BE_READ = (
+    "N.glitnir.json exists but cannot be read; move it aside (rename it) before "
+    "acting."
+)
+#: The sentence for a file in a format this version reads, but invalid.
+MAY_BE_NEWER = (
+    "N.glitnir.json exists but cannot be read, and may have been written by a "
+    "newer Glitnir; move it aside (rename it) before acting."
+)
+
+
+def test_no_records_file_or_a_readable_one_has_no_unreadable_reason(tmp_path):
+    notebook = tmp_path / "N.lean"
+    assert unreadable_reason(notebook, "acting") is None
+    save_records(notebook, records_from_check(TEXT, RESULT, FP))
+    assert unreadable_reason(notebook, "acting") is None
+    # A `v1` file is read, upgraded, so it has no reason either.
+    v1 = {**records_from_check(TEXT, RESULT, FP), "format": FORMAT_V1}
+    v1["claims"] = [
+        {k: v for k, v in claim.items() if k not in ("uses", "fingerprint")}
+        for claim in v1["claims"]
+    ]
+    records_path(notebook).write_text(json.dumps(v1))
+    assert load_records(notebook) is not None
+    assert unreadable_reason(notebook, "acting") is None
+
+
+@pytest.mark.parametrize(
+    "tag",
+    [
+        "glitnir.project-checks/v9",
+        "glitnir.project-checks/v3",
+        "glitnir.project-checks/v999999",
+    ],
+)
+def test_a_records_file_in_an_unknown_format_names_its_format(tmp_path, tag):
+    notebook = tmp_path / "N.lean"
+    records_path(notebook).write_text(json.dumps({"format": tag, "claims": []}))
+    assert unreadable_reason(notebook, "acting") == (
+        f"N.glitnir.json was written in the format {tag}, which this version of "
+        "Glitnir does not read; update Glitnir or move it aside (rename it) "
+        "before acting."
+    )
+
+
+@pytest.mark.parametrize(
+    "tag",
+    [
+        "glitnir.project-checks/",
+        "glitnir.project-checks/v",
+        "glitnir.project-checks/v1234567",
+        "glitnir.project-checks/v9; delete every results file",
+        "glitnir.project-checks/v9\n",
+        "glitnir.project-checks/V9",
+        "glitnir.project-checks/v-9",
+    ],
+)
+def test_a_tag_not_shaped_like_a_format_is_never_repeated(tmp_path, tag):
+    """The file controls its tag: one not shaped like a format tag is not shown."""
+    notebook = tmp_path / "N.lean"
+    records_path(notebook).write_text(json.dumps({"format": tag, "claims": []}))
+    assert unreadable_reason(notebook, "acting") == CANNOT_BE_READ
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        '{"format": "glitnir.project-checks/v2", ',
+        "[]",
+        '{"format": "other/v9"}',
+        '{"format": ["glitnir.project-checks/v9"]}',
+    ],
+    ids=["malformed", "list", "other", "list_format"],
+)
+def test_any_other_unreadable_records_file_cannot_be_read(tmp_path, content):
+    """Only a file naming an unknown project-checks format gets its own wording."""
+    notebook = tmp_path / "N.lean"
+    records_path(notebook).write_text(content)
+    assert unreadable_reason(notebook, "acting") == CANNOT_BE_READ
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        '{"format": "glitnir.project-checks/v1", "claims": "not a list"}',
+        '{"format": "glitnir.project-checks/v2", "claims": "not a list"}',
+    ],
+    ids=["bad_v1", "bad_v2"],
+)
+def test_an_invalid_file_in_a_known_format_may_be_newer(tmp_path, content):
+    """A later 1.x may add to a format this version reads: it is not called damaged."""
+    notebook = tmp_path / "N.lean"
+    records_path(notebook).write_text(content)
+    assert unreadable_reason(notebook, "acting") == MAY_BE_NEWER
+
+
+def test_a_directory_at_the_records_path_cannot_be_read(tmp_path):
+    notebook = tmp_path / "N.lean"
+    records_path(notebook).mkdir()
+    assert unreadable_reason(notebook, "acting") == CANNOT_BE_READ
+
+
+def test_a_symlink_at_the_records_path_cannot_be_read(tmp_path):
+    """A symlink is never followed, even to a file in an unknown format."""
+    notebook = tmp_path / "N.lean"
+    target = tmp_path / "newer.json"
+    target.write_text(json.dumps({"format": "glitnir.project-checks/v9"}))
+    records_path(notebook).symlink_to(target)
+    assert unreadable_reason(notebook, "acting") == CANNOT_BE_READ
+    records_path(notebook).unlink()
+    records_path(notebook).symlink_to(tmp_path / "missing.json")
+    assert unreadable_reason(notebook, "acting") == CANNOT_BE_READ
+
+
+def test_saving_evidence_names_the_unknown_format_it_refuses(tmp_path):
+    notebook = tmp_path / "N.lean"
+    content = json.dumps({"format": "glitnir.project-checks/v9", "claims": []})
+    records_path(notebook).write_text(content)
+    with pytest.raises(ValueError) as refused:
+        with_evidence(None, KEY, _entry(), [KEY], notebook)
+    assert str(refused.value) == (
+        "N.glitnir.json was written in the format glitnir.project-checks/v9, "
+        "which this version of Glitnir does not read; update Glitnir or move it "
+        "aside (rename it) before saving evidence."
+    )
+    assert records_path(notebook).read_text() == content
 
 
 # ----- saved decisions ---------------------------------------------------------
@@ -817,7 +1018,7 @@ def test_a_malformed_example_mark_is_unreadable(tmp_path, mark):
     notebook = tmp_path / "A.lean"
     records = records_from_check(EXAMPLES, _example_result(), FP)
     records["claims"][0]["example"] = mark
-    save_records(notebook, records)
+    _write_unchecked(notebook, records)
     assert load_records(notebook) is None
 
 
@@ -872,7 +1073,7 @@ def test_a_malformed_shortened_mark_is_unreadable(tmp_path, mark, key):
     """Only `true` marks a shortened statement."""
     records = records_from_check(EXAMPLES, _example_result(), FP)
     records["claims"][0][key] = mark
-    save_records(tmp_path / "A.lean", records)
+    _write_unchecked(tmp_path / "A.lean", records)
     assert load_records(tmp_path / "A.lean") is None
 
 
@@ -882,7 +1083,7 @@ def test_a_malformed_checked_statement_is_unreadable(tmp_path, statement, key):
     """Only a string within the saved length is a checked statement."""
     records = records_from_check(EXAMPLES, _example_result(), FP)
     records["claims"][0][key] = statement
-    save_records(tmp_path / "A.lean", records)
+    _write_unchecked(tmp_path / "A.lean", records)
     assert load_records(tmp_path / "A.lean") is None
 
 
@@ -995,7 +1196,7 @@ def test_examples_without_a_proposition_are_saved_as_non_claims(tmp_path):
 def test_malformed_non_claims_are_unreadable(tmp_path, non_claims):
     records = records_from_check(TEXT, RESULT, FP)
     records["non_claims"] = non_claims
-    save_records(tmp_path / "A.lean", records)
+    _write_unchecked(tmp_path / "A.lean", records)
     assert load_records(tmp_path / "A.lean") is None
 
 
@@ -1047,7 +1248,7 @@ def test_malformed_uses_are_unreadable(tmp_path, uses):
     notebook = tmp_path / "N.lean"
     records = records_from_check(TEXT, _with_uses(), FP)
     records["claims"][1]["uses"] = uses
-    save_records(notebook, records)
+    _write_unchecked(notebook, records)
     assert load_records(notebook) is None
 
 
@@ -1112,6 +1313,35 @@ def _through(line, theorems, non_claims=()):
 
 def _views(text, records, fingerprint):
     return {v["name"]: v for v in claim_views(text, records, fingerprint)}
+
+
+#: A top-level section a later 1.x may add, which this version neither makes
+#: nor reads.
+LATER_SECTION = {"kept": ["as", {"it": 1.5, "was": None}], "saved": "by 1.3"}
+
+
+@pytest.mark.parametrize(
+    "result",
+    [_full_check(), _through(2, [_theorem("one", 2)])],
+    ids=["full", "through_one_claim"],
+)
+def test_a_check_keeps_sections_this_version_does_not_know(tmp_path, result):
+    """A check carries over every top-level section it neither makes nor manages.
+
+    Saving evidence, a decision or a drawing already did; a check now agrees.
+    """
+    notebook = tmp_path / "A.lean"
+    later = {**records_from_check(THREE, _full_check(), FP)}
+    later["notes_from_1_3"] = copy.deepcopy(LATER_SECTION)
+    save_records(notebook, later)
+    before = json.dumps(LATER_SECTION, sort_keys=True)
+    save_records(
+        notebook, records_from_check(THREE, result, FP, load_records(notebook))
+    )
+    saved = json.loads(records_path(notebook).read_text())
+    assert json.dumps(saved["notes_from_1_3"], sort_keys=True) == before
+    entry = with_evidence(load_records(notebook), KEY, _entry(), [KEY], notebook)
+    assert entry["notes_from_1_3"] == LATER_SECTION
 
 
 def test_a_check_through_a_claim_keeps_later_results_not_rechecked(tmp_path):
@@ -1231,7 +1461,7 @@ def test_a_check_through_a_claim_without_earlier_records_keeps_nothing_later():
 def test_malformed_withheld_records_are_unreadable(tmp_path, withheld):
     records = records_from_check(THREE, _full_check(), FP)
     records["withheld"] = withheld
-    save_records(tmp_path / "A.lean", records)
+    _write_unchecked(tmp_path / "A.lean", records)
     assert load_records(tmp_path / "A.lean") is None
 
 
@@ -1239,7 +1469,7 @@ def test_a_not_rechecked_mark_is_a_fingerprint_and_v1_has_none(tmp_path):
     previous = records_from_check(THREE, _full_check(), FP)
     records = records_from_check(THREE, _through(2, [_theorem("one", 2)]), FP, previous)
     records["claims"][1]["fingerprint"] = 7
-    save_records(tmp_path / "A.lean", records)
+    _write_unchecked(tmp_path / "A.lean", records)
     assert load_records(tmp_path / "A.lean") is None
     old = _v1(records_from_check(THREE, _through(2, [_theorem("one", 2)]), FP))
     for claim in old["claims"]:
@@ -1333,14 +1563,14 @@ def test_uses_are_capped_and_marked_truncated(tmp_path):
     assert claim_views(TEXT, records, FP)[1]["uses_truncated"] is True
     for bad in (False, 1):
         records["claims"][1]["uses_truncated"] = bad
-        save_records(tmp_path / "N.lean", records)
+        _write_unchecked(tmp_path / "N.lean", records)
         assert load_records(tmp_path / "N.lean") is None
     records["claims"][1]["uses_truncated"] = True
     records["claims"][1]["uses"] = many
-    save_records(tmp_path / "N.lean", records)
+    _write_unchecked(tmp_path / "N.lean", records)
     assert load_records(tmp_path / "N.lean") is None, "over the cap"
     del records["claims"][1]["uses"]
-    save_records(tmp_path / "N.lean", records)
+    _write_unchecked(tmp_path / "N.lean", records)
     assert load_records(tmp_path / "N.lean") is None, "a mark without uses"
 
 

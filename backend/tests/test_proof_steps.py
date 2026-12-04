@@ -1,10 +1,11 @@
 """Editor proof observation lifecycle is explicit, cancellable and read-only."""
 
 import hashlib
+import shutil
 import threading
 
 import pytest
-from conftest import settle
+from conftest import COMPAT, settle
 
 from glitnir.service.proof_steps import ProofSteps
 
@@ -267,6 +268,24 @@ def test_malformed_saved_goals_never_reach_the_preview(tmp_path, monkeypatch):
         assert answer["nodes"] == []
         assert answer["status"] == "unavailable"
         assert "invalid" in answer["message"]
+    finally:
+        service.close()
+
+
+def test_a_foreign_recorder_observation_leaves_the_preview_idle(tmp_path):
+    """An observation from a later recorder contract shows no goals and no error.
+
+    The editor treats it as it treats any sidecar it cannot load: idle, with
+    no comparison started, so it is never called invalid.
+    """
+    project = tmp_path / "glitnir-0.2.3"
+    shutil.copytree(COMPAT / "records" / "glitnir-0.2.3", project)
+    foreign = COMPAT / "derived/foreign-recorder-0.2.3/Compat.glitnir-observations.json"
+    shutil.copyfile(foreign, project / foreign.name)
+    service = ProofSteps(project / "Compat.lean")
+    try:
+        assert service.snapshot() == {"status": "idle", "nodes": []}
+        assert service._freshness_worker is None
     finally:
         service.close()
 

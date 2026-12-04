@@ -5,6 +5,7 @@ import hashlib
 import importlib
 import os
 import shutil
+import stat
 import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -287,6 +288,32 @@ def sample_provider_wheel(monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     importlib.invalidate_caches()
     yield SAMPLE_WHEEL
     sys.modules.pop("glitnir_sample_provider", None)
+
+
+@pytest.fixture
+def durable_writes(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Record, in order, each `os.replace` and what each `os.fsync` synced.
+
+    An entry is "replace", or "file" or "directory" for the kind of the
+    descriptor synced; both calls still do their work.
+    """
+    events: list[str] = []
+    fsync, replace = os.fsync, os.replace
+
+    def recording_fsync(descriptor: int) -> None:
+        """Note whether a file or a directory is synced, then sync it."""
+        mode = os.fstat(descriptor).st_mode
+        events.append("directory" if stat.S_ISDIR(mode) else "file")
+        fsync(descriptor)
+
+    def recording_replace(*args: object, **kwargs: object) -> None:
+        """Note the replace, then make it."""
+        events.append("replace")
+        replace(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(os, "fsync", recording_fsync)
+    monkeypatch.setattr(os, "replace", recording_replace)
+    return events
 
 
 @pytest.fixture
