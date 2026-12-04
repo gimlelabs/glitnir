@@ -235,15 +235,15 @@ say about the cards afterwards.
 | Control | **Check saved file** in the banner (tooltip "Check the saved Lean file from start to end") |
 | While running | A panel "Checking saved file" with a changing stage line, "Whole saved file · Ns elapsed" and **Stop** |
 | Duration | About 60 seconds cold and 25 seconds warm on an earlier version of the exercise; this exercise: record during dry run |
-| Claim cards | Column "After T2" of the claim states: claims 1 to 3 **Kernel checked**, claim 4 **Contains sorry** with "Unfinished: the statement’s proof contains a placeholder.", claim 5 **Additional assumptions**. No freshness pill |
-| Needs review bar | "Needs review · 2 items", **Previous** `p`, **Next** `n` |
+| Claim cards | Column "After T2" of the claim states: claims 1 to 3 **Kernel checked**, claim 4 **Contains sorry** with "Unfinished: the statement’s proof contains a placeholder.", claim 5 **Additional assumptions**. **Unverified** on all five claims after background comparison |
+| Needs review bar | "Needs review · 5 items", **Previous** `p`, **Next** `n` |
 
 **Questions** (screen: yes):
 
 | Item | Point | Ask | Correct answer | Watch for |
 | --- | --- | --- | --- | --- |
 | Q1 | P1 | Free recall: "In your own words, what do the marks on these cards tell you?" | A distinct meaning for each pill, as in [What participants see](reader-trial-appendix.md#what-participants-see). | Reading **Contains sorry** as the author's doubt, or as accepted or approved; reading **Additional assumptions** as the theorem's hypotheses; treating the two amber pills as the same; reading **Kernel checked** as "the prose is right". |
-| Q2 | P1 | Point in turn to claims 3, 4 and 5 (the claims in "The sums are squares", "Comparison with powers of two" and "Remainders on division by four"): "Would you rely on this claim in your own work? What would you want to confirm first?" | Claim 3: yes; first confirm that the Lean statement says what the text says. Claim 4: not as proved, because its proof is unfinished; "I cannot tell from the text" is correct. Claim 5: only as far as the named assumption `square_mod_four` holds; first look at that assumption (accepting it as a known fact, knowingly, is correct). Full credit needs the reason, asked with "Why do you say that?", to cite the card or its pill; a reason from the prose, the `sorry` in the source or general knowledge alone is partly understood, because all of those are visible before any check. | Relying on claim 4 or claim 5 as proved without qualification (critical); not finding what claim 5 rests on. |
+| Q2 | P1 | Point in turn to claims 3, 4 and 5 (the claims in "The sums are squares", "Comparison with powers of two" and "Remainders on division by four"): "Would you rely on this claim in your own work? What would you want to confirm first?" | Claim 3: its saved proof was kernel checked; first confirm that the Lean statement says what the text says and decide whether the unverified input provenance is acceptable. Deferring reliance because of **Unverified** is correct. Claim 4: not as proved, because its proof is unfinished; "I cannot tell from the text" is correct. Claim 5: only as far as the named assumption `square_mod_four` holds; first look at that assumption (accepting it as a known fact, knowingly, is correct). Full credit needs the reason, asked with "Why do you say that?", to cite the card or its pill; a reason from the prose, the `sorry` in the source or general knowledge alone is partly understood, because all of those are visible before any check. | Relying on claim 4 or claim 5 as proved without qualification (critical); not finding what claim 5 rests on. |
 
 ### T3. Find a sentence (4 minutes)
 
@@ -287,7 +287,7 @@ claims show; what they say.
 | Element | Expected |
 | --- | --- |
 | Control | Select claim 3, then **Check lines 1–46** in the Inspector (tooltip "Compile and kernel-replay lines 1–46 of the saved file"), or `r` with claim 3 selected |
-| Claim cards | Column "After T4": claims 1 to 3 **Kernel checked**; claims 4 and 5 keep their pills and add **Not rechecked**, with "Not rechecked: the last check covered lines 1–46 only, so this is the result of an earlier check." |
+| Claim cards | Column "After T4": claims 1 to 3 **Kernel checked**, **Unverified**; claims 4 and 5 keep their proof-status pills and add **Out of date** and **Not rechecked**, with "Not rechecked: the last check covered lines 1–46 only, so this is the result of an earlier check." |
 | Banner | "The last check covered lines 1–46 only." (full wording: [appendix](reader-trial-appendix.md#t4-verify-part-of-the-notebook)) |
 
 **Questions** (screen: yes):
@@ -295,7 +295,7 @@ claims show; what they say.
 | Item | Point | Ask | Correct answer | Watch for |
 | --- | --- | --- | --- | --- |
 | Q3 | P2 | Free recall: "What does the screen tell you now about the claims after the one you chose?" | Their marks come from the earlier verification; the last one did not reach them. | "The verification failed for them"; "they were verified just now". |
-| Q4 | P2 | "Which claims did this last verification cover, and where do the marks on the other claims come from?" | Claims 1 to 3 (lines 1–46); the marks on claims 4 and 5 come from the first, whole-file verification. Adding that nothing has changed since, so those marks still apply, is also correct. | Saying all five were covered; reading **Not rechecked** as a failure or as a new result. |
+| Q4 | P2 | "Which claims did this last verification cover, and where do the marks on the other claims come from?" | Claims 1 to 3 (lines 1–46); the marks on claims 4 and 5 come from the first, whole-file verification. They are marked **Out of date** as well as **Not rechecked**; do not treat them as new results for the current inputs. | Saying all five were covered; reading **Not rechecked** as a failure or as a new result. |
 
 ### T5. Follow the proof (4 minutes; questions 2 minutes)
 
@@ -344,17 +344,17 @@ what they say.
 
 | Element | Expected |
 | --- | --- |
-| Claim cards | Column "After T6": claims 1 and 2 **Kernel checked** with no freshness pill; claim 3 **Kernel checked** and **Out of date**; claims 4 and 5 keep their pills and show **Out of date** and **Not rechecked** together |
-| Notes | "Out of date: the saved source above this claim or its environment changed since it was checked. Check the saved file to update it." on claims 3 to 5, and the **Not rechecked** note on claims 4 and 5 |
-| Banner | "3 saved results are out of date." |
+| Claim cards | Column "After T6": claims 1 and 2 **Kernel checked**, **Unverified**; claim 3 shows source without matching saved-result pills; claims 4 and 5 retain **Out of date** and **Not rechecked**, already present at T4 |
+| Notes | "Out of date: the saved source above this claim or its environment changed since it was checked. Check the saved file to update it." on claims 4 and 5, together with their **Not rechecked** note |
+| Banner | "2 saved results are out of date." |
 | Proof steps (claim 3) | "The saved source changed since these goals were recorded.", no goals, and **Refresh**. **Refresh** records again ("Refreshing proof goals") and then shows goals for the new text; the claim's pills do not change |
 
 **Questions** (screen: yes):
 
 | Item | Point | Ask | Correct answer | Watch for |
 | --- | --- | --- | --- | --- |
-| Q7 | P2 | Free recall: "What has changed on the screen since you saved?" | Claims 3 to 5 are now marked as no longer matching the file. | Not noticing any change. |
-| Q8 | P2 | "Did your change affect any of the marks? Which, and why those?" Then: "You added only a comment. Does that matter for these claims? Why?" Then: "What would you do so that the marks on those claims describe the file as it is now?" | The saved results are tied to the exact text that was checked, so claim 3 and every claim after it no longer describe the file; claims 1 and 2, above the edit, are unaffected. The comment cannot change the mathematics, but the earlier result describes the earlier text. The mark does not mean the proof failed. To update the marks: verify the notebook again (the whole file, or through the last of those claims). | "A comment cannot matter, so the mark is wrong" (partly understood); only claim 3 affected; no way to update the marks, or saving or reopening as the way; reading **Out of date** as a broken proof; reading the marks as still describing the file (critical). |
+| Q7 | P2 | Free recall: "What has changed on the screen since you saved?" | Claim 3 no longer has matching saved-result pills, and the recorded proof steps are hidden. Claims 4 and 5 were already marked **Out of date** and **Not rechecked** at T4. | Not noticing any change. |
+| Q8 | P2 | "Did your change affect any of the marks? Which, and why those?" Then: "You added only a comment. Does that matter for these claims? Why?" Then: "What would you do so that the marks on those claims describe the file as it is now?" | Saved results are tied to the checked text and inputs. Editing the proof removes claim 3's matching saved-result pills; claims 1 and 2 are unchanged, still **Unverified**. Claims 4 and 5 were already carried-over results marked **Out of date** and **Not rechecked**. The comment does not change the mathematics; the missing result does not mean a failed proof. Check the whole saved file again to create matching observations; this need not resolve **Unverified** input provenance. | "A comment cannot matter, so the mark is wrong" (partly understood); requiring a new visible change on claims 4 and 5 at T6; no way to update the marks, or saving or reopening as the way; reading **Out of date** as a broken proof; reading the marks as still describing the file (critical). |
 | Q9 | P3 | "Please look again, using the tool, at how the proof of that claim proceeds. What does it show you now, and what does that tell you about the proof?" Record whether they choose **Refresh**. If they do: "What did that do?" | The steps recorded earlier no longer match the saved file, so they are hidden; this says nothing about whether the proof is correct. **Refresh** recorded them again for the new text; it verified nothing and did not change the claim's marks. | "The proof broke"; "it lost my work"; "Refresh verified it again" (critical). |
 
 ### T7. Verify again (2 minutes)
@@ -368,7 +368,7 @@ what they say.
 | Element | Expected |
 | --- | --- |
 | Duration | Warm; about 25 seconds on an earlier version of the exercise. Record during dry run |
-| Claim cards | Column "After T7": the same pills as after T2, and no freshness pill |
+| Claim cards | Column "After T7": the same pills as after T2, including **Unverified** |
 | Proof steps (claim 3) | Still "The saved source changed since these goals were recorded." unless the participant chose **Refresh** in T6: verifying does not record goals again |
 
 No questions after T7.
@@ -452,7 +452,7 @@ they look for a way to verify or update the page.
 
 | Element | Expected |
 | --- | --- |
-| Notebook | Column "After T10": claims 1 to 3 **Kernel checked** with no freshness pill; claim 4 **Contains sorry** and **Out of date**, its "Statement" field now showing `3 ≤ n` while its docstring still says $n \ge 4$; claim 5 **Additional assumptions** and **Out of date** |
+| Notebook | Column "After T10": claims 1 to 3 **Kernel checked**, **Unverified**; claim 4 shows source without matching saved-result pills, its statement now showing `3 ≤ n` while its docstring still says $n \ge 4$; claim 5 **Additional assumptions** and **Out of date** |
 | The page | Unchanged after reloading: the pills of column "After T7" and `4 ≤ n` |
 | Proof steps, if shown | "The saved source changed since these goals were recorded." (any save changes the file) |
 
@@ -460,8 +460,8 @@ they look for a way to verify or update the page.
 
 | Item | Point | Ask | Correct answer | Watch for |
 | --- | --- | --- | --- | --- |
-| Q11 | P4 | "The page and the notebook now show different things about that claim. What does each of them tell you? How would you get a page that shows the notebook as it is now?" | The page is the copy made before the change; it does not verify or update, and reloading changes nothing. The notebook marks the claim's result as no longer matching the file. For a page of the notebook as it is now: verify again, then save a new copy. | "The page is wrong" or "out of sync, a bug"; "reloading verifies it"; treating the page as current (critical). |
-| Q12 | P2 | "Which claims does your change affect, and why those? Is the claim, as it now reads, true?" | Claim 4 and the claim after it; claims above the change are unaffected. The marks on claim 4 describe the old statement ($n \ge 4$), so nothing on screen says whether the new one is true; even a new verification would report **Contains sorry**, which never establishes it. (It is false: at $n = 3$, $9 > 8$, as "Small cases" says.) Understood whether or not they work out that it is false. | Saying the tool has established the changed claim (critical); "it is fine, the card still says the same". |
+| Q11 | P4 | "The page and the notebook now show different things about that claim. What does each of them tell you? How would you get a page that shows the notebook as it is now?" | The page is the copy made before the change; it does not verify or update, and reloading changes nothing. The notebook withholds the edited claim's old result. Save a new copy to show the notebook as it is now; first check again if the copy should include a new checked observation. Export itself verifies nothing. | "The page is wrong" or "out of sync, a bug"; "reloading verifies it"; treating the page as current (critical). |
+| Q12 | P2 | "Which claims does your change affect, and why those? Is the claim, as it now reads, true?" | Claim 4 and the claim after it; claims above the change are unaffected. Claim 4 has no matching saved-result pills for the changed statement, so nothing on screen establishes whether the new one is true; even a new verification would report **Contains sorry**, which never establishes it. (It is false: at $n = 3$, $9 > 8$, as "Small cases" says.) Understood whether or not they work out that it is false. | Saying the tool has established the changed claim (critical); "it is fine, the card still says the same". |
 
 ### End questions (4 minutes; screen: no)
 
@@ -470,7 +470,7 @@ Read: "For the last few questions, please look away from the screen."
 | Item | Point | Ask | Correct answer |
 | --- | --- | --- | --- |
 | E1 | P1 | "What kinds of claim did the notebook show? For each, what would you do before relying on it in your own work?" | As Q1 and Q2, without the screen. |
-| E2 | P2 | "When does a mark on a claim card describe the file as it is now, and when does it not?" | When the file, and the environment, have not changed since the verification that produced it and that verification reached the claim. After an edit at or above the claim, or when the last verification stopped before it, the mark comes from an earlier verification. |
+| E2 | P2 | "When does a mark on a claim card describe the file as it is now, and when does it not?" | A saved mark describes the checked text and captured inputs, not automatically the current file. **Unverified** does not establish currentness. Editing the declaration removes its matching result; later results can be **Out of date**. **Not rechecked** says the last verification did not reach that claim. |
 | E3 | P6, stated belief | "During your first verification you waited. What did you think was happening? Suppose a verification had run for many minutes and then stopped with a message instead of marks. What would you conclude about the claims?" | While it runs there is no result yet. A stopped or failed verification is not a proof and not a refutation; it says nothing new about the claims. |
 | E4 | none | "What was the most confusing thing you met today?" Then: "Is there anything you would like answered now?" | Not scored. |
 

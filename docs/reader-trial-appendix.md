@@ -32,7 +32,7 @@ The trial looks at six points.
 | Point | What a reader should understand or be able to do | How it is used |
 | --- | --- | --- |
 | P1. Statuses | The three claim statuses differ, and each means something different for relying on the claim (see [What participants see](#what-participants-see)). | Scored |
-| P2. Saved results | A mark on a claim card describes an earlier check of the exact text that was checked. **Out of date** means the saved source above the claim, or its environment, has changed since; **Not rechecked** means the latest check did not reach the claim, so its mark comes from an earlier check. Neither means that the proof failed. | Scored |
+| P2. Saved results | A mark on a claim card describes an earlier check of the exact text and captured inputs. **Unverified** means currentness has not been established; changing a declaration can remove its matching saved-result pills. **Out of date** means the saved source above the claim, or its environment, has changed since; **Not rechecked** means the latest check did not reach the claim, so its mark comes from an earlier check. Neither means that the proof failed. | Scored |
 | P3. Proof steps | Goals shown by **Show proof steps** are a recording of the saved proof, not a check, and they never change a claim's status. After an edit they are hidden until **Refresh** records them again, which is not a check either. | Scored |
 | P4. Export | An exported page shows the notebook as it stood when it was exported. It checks nothing and does not update. | Scored |
 | P5. Legibility and keyboard use for typical readers | P5a: the reader can move between claims, the Inspector and the source with the keyboard. P5b: at larger window zoom the reader can still read the status pills and tell them apart. | Scored as two items |
@@ -72,7 +72,8 @@ them, once, to the [user guide](guide.md)'s names.
 | **Additional assumptions** (amber pill) | assumptions | The proof depends on an axiom beyond Lean's standard ones, named on the "Assumptions:" line. The claim holds only if that axiom does. |
 | **Out of date** (amber pill), with "Out of date: the saved source above this claim or its environment changed since it was checked. Check the saved file to update it." | out of date | The saved result no longer matches the source or the environment it was checked with. |
 | **Not rechecked** (grey pill), with "Not rechecked: the last check covered lines 1–N only, so this is the result of an earlier check." | not rechecked | The latest check stopped before this claim, on request; the status shown comes from an earlier check. |
-| No freshness pill | current | The saved result matches the saved source and environment. |
+| **Unverified** | unverified | The saved proof observation is available, but its correspondence to current inputs is not established. In this Lake exercise, captured bytes can match while build-input provenance remains unverified. |
+| No saved-result pills | no matching saved result | The card may be source-only, including after an edit to its declaration. Absence of a freshness pill alone does not establish currentness. |
 
 Two consequences for scoring:
 
@@ -237,6 +238,38 @@ Record every item on the [setup record](#setup-record).
   please trust the folder." Trust is VS Code's, not under test.
 - A browser with a clean profile, for the exported page.
 
+### Technical rehearsal of freshness and export
+
+A development rehearsal on 2026-12-04 used core commit `3b4cd7c` and Lean
+4.36.0. Both unchanged participant variants built successfully. A service-level
+run on variant A exercised T1, full check T2, partial check T4, proof-step
+recording T5, the scripted comment edit T6, full recheck T7 and statement edit
+T10. The shared renderer and canonical export-button path were exercised over
+those actual snapshots. They produced the states tabulated in the facilitator
+README. This is diagnostic evidence, not a participant session or comprehension
+score.
+
+With separate empty Glitnir artifact/replay caches, the first check took 69.63 s;
+the partial check took 21.90 s and the whole-file recheck 18.84 s. OS caches were
+not flushed, and the Mac was shared: these are observations, not performance
+guarantees. Proof-step recording returned 17 nodes; the source edit hid them,
+and rechecking did not record them again. The 149,483-byte static export
+retained the original statement, source tab and **Unverified** labels after the
+live source changed, and contained no live action buttons.
+
+The review drawer now calls the same unsupported freshness **Unverified** as
+the cards; **Not compared** remains for a missing comparison without an
+explanatory verification message. Freshness comparisons may return to a pending
+state on later polls. A facilitator should confirm the completed comparison
+message (for this exercise, "Lake build-input provenance is unverified;
+captured bytes match.") before scoring the settled tables. Rechecking does not
+supply missing Lake build provenance.
+
+This rehearsal did **not** qualify the fresh-account installer, native keyboard
+and zoom tasks, browser layout/fonts, variant B's full session, session length
+or the consent placeholders. Complete the following dry run on the chosen
+candidate and session machine before recruiting participants.
+
 ### Dry run (before the first session)
 
 The dry run produces the ground truth that the sessions are scored against.
@@ -301,10 +334,10 @@ looking at other participants' sheets.
 
 | Point | Evidence | Understood | Partly | Not understood |
 | --- | --- | --- | --- | --- |
-| P1 | Q1, Q2 with its "Why do you say that?", E1 (T8 part b is P5b) | A correct meaning for all three pills, and Q2 decisions that follow from them, with reasons that cite the card or its pill: does not rely on claim 4 as proved; relies on claim 5 only as far as its named assumption; for claim 3, relies on it or first confirms that the Lean statement says what the text says. | Two of the three meanings right; or right meanings with a decision that does not follow; or says **Kernel checked** means the prose is right; or right Q2 decisions whose reasons come only from the prose, the source or general knowledge. | At most one meaning right, or critical misreading C1. |
-| P2 | Q3, Q4, Q7, Q8, Q12, E2; behavior in T6, T7, T10 | A mark describes the verification of the text as it was then. After an edit, marks at and after the edit no longer describe the file and those above it are unaffected. **Not rechecked** means the latest verification did not reach the claim. Neither mark means a failed proof or a false claim. After T10, the mark on claim 4 is about the old statement. Asked in Q8, names verifying again as the way to update the marks. | The earlier-verification idea with the two marks confused or only one explained; or "a comment cannot matter"; or only the edited claim expected to be affected; or no way, or a wrong way, to update the marks. | Critical misreading C2, or either mark read as a failed proof or a false claim. |
+| P1 | Q1, Q2 with its "Why do you say that?", E1 (T8 part b is P5b) | A correct meaning for all three pills, and Q2 decisions that follow from them, with reasons that cite the card or its pill: does not rely on claim 4 as proved; relies on claim 5 only as far as its named assumption; for claim 3, distinguishes the recorded proof from currentness, checks the statement against the prose and may defer reliance because of **Unverified**. | Two of the three meanings right; or right meanings with a decision that does not follow; or says **Kernel checked** means the prose is right; or right Q2 decisions whose reasons come only from the prose, the source or general knowledge. | At most one meaning right, or critical misreading C1. |
+| P2 | Q3, Q4, Q7, Q8, Q12, E2; behavior in T6, T7, T10 | A mark describes the checked text and inputs. **Unverified** does not establish currentness. A declaration edit removes its matching result; later results can be **Out of date**. At T6 the later cards already had that mark from T4; T10 demonstrates later-prefix invalidation. **Not rechecked** means the latest check did not reach the claim. None means a failed proof. Asked in Q8, names checking again to create matching observations, without promising to resolve missing provenance. | The earlier-verification idea with the two marks confused or only one explained; or "a comment cannot matter"; or, at T10, expects only claim 4 to be affected and misses later claim 5 (only claim 3 visibly changing at T6 is correct); or no way, or a wrong way, to update the marks. | Critical misreading C2, or either mark read as a failed proof or a false claim. |
 | P3 | Q5, Q6, Q9 | Proof steps are a recording of the saved proof's goals, not a verification, and change no mark; hidden goals after the edit mean the recording no longer matches, not that the proof is wrong; if **Refresh** was used, it recorded again and verified nothing. | One of these ideas. | Critical misreading C3, or hidden goals read as a failed proof. |
-| P4 | Q10, Q11 | The page is a copy as it stood when saved; it verifies and updates nothing; a current page needs a new verification and a new copy. | A copy, but expected to update on reload or to run Lean when opened. | Critical misreading C4. |
+| P4 | Q10, Q11 | The page is a copy as it stood when saved; it verifies and updates nothing; an updated page needs a new copy; checking first is needed only to include a new checked observation. | A copy, but expected to update on reload or to run Lean when opened. | Critical misreading C4. |
 | P5a | T8 part a | All four movements by keyboard at rung 0 or 1. | Completed at rungs 2 or 3, or with the mouse for one movement. | Shown (rung 4) or not completed. |
 | P5b | T8 part b | At both zoom levels, names the three kinds by their pill text, and nothing is unreadable. | Completed, but tells two kinds apart only by color or position, or one element is cut off without a mix-up. | Confuses two kinds at either level, or cannot read a pill. |
 
@@ -323,7 +356,7 @@ individually.
   treats **Contains sorry** or **Additional assumptions** as the same as **Kernel
   checked**.
 - **C2** (P2): reads an **Out of date** or **Not rechecked** mark as describing the
-  file as it is now, including treating the changed claim 4 as established.
+  file as it is now, or reads **Unverified** as established currentness, including treating the changed claim 4 as established.
 - **C3** (P3): says that the proof steps, or **Refresh**, verified the proof or
   changed or confirmed its mark.
 - **C4** (P4): says that the exported page shows the notebook as it is now, or
@@ -578,8 +611,9 @@ the dry run confirms or corrects them like the others.
 | --- | --- |
 | "Assumptions:" lines | Claims 1 and 2: none. Claim 3: `propext`, `Quot.sound`. Claim 4: `sorryAx`. Claim 5: `propext`, `square_mod_four`, `Quot.sound`. Order: record during dry run |
 | Status beside the filename | "3 kernel checked", "1 contains sorry", "1 additional assumptions" |
+| Needs review bar | "Needs review · 5 items" |
 | Result panel | "Last checked snapshot", one entry per claim with its pill text and "Assumptions: …", and **Check details** |
-| Inspector | Claim 1 selected: "theorem · kernel checked"; name, lines, result "current", uses; a **Proof steps** section with **Show proof steps**; "Assumptions from the last check"; **Check lines 1–24** |
+| Inspector | Claim 1 selected: "theorem · kernel checked"; name, lines, result "unverified", uses; a **Proof steps** section with **Show proof steps**; "Assumptions from the last check"; **Check lines 1–24** |
 | Check stages | Stages include "Preparing check…", "Inspecting project dependencies…", "Preparing isolated environment…" and "Checking saved file…", and with empty caches "Replaying imported modules once; later checks reuse it…". Exact sequence: record during dry run |
 
 ### T4. Verify part of the notebook
@@ -588,8 +622,8 @@ the dry run confirms or corrects them like the others.
 | --- | --- |
 | While running | "Checking up to oddSum_eq_square", stage "Checking lines 1–46 of the saved file…" among others, "Lines 1–46 · Ns elapsed", **Stop** |
 | Status beside the filename | Adds "2 not rechecked" and "last check: lines 1–46" |
-| Needs review bar | "Needs review · 2 items" |
-| Inspector on claim 4 | "theorem · contains sorry"; result "current · not rechecked by the last check" |
+| Needs review bar | "Needs review · 5 items" |
+| Inspector on claim 4 | "theorem · contains sorry"; result "out of date · not rechecked by the last check" |
 | Banners | Above the notebook: "The last check covered lines 1–46 only, on request. Claims after line 46 were not rechecked: each keeps its earlier saved result, if it has one, marked Not rechecked." In the banner: "The last check covered lines 1–46 only." Result panel: "Last checked snapshot · lines 1–46", "Checked lines 1–46 on request; nothing after line 46 was checked." |
 
 ### T6. Add a comment
@@ -597,15 +631,15 @@ the dry run confirms or corrects them like the others.
 | Element | Expected |
 | --- | --- |
 | After saving | The preview updates by itself ("Updating preview…" briefly) and briefly highlights the changed part |
-| Status beside the filename | Adds "3 out of date" |
-| Needs review bar | "Needs review · 3 items" |
-| Banners | In the banner: "3 saved results are out of date." and "The last check covered lines 1–46 only." Above the notebook: "The last check, of an earlier version of this file, covered lines 1–46 only, on request. …". Exact wording: record during dry run |
+| Status beside the filename | Retains "2 out of date"; the edited claim has no matching saved result |
+| Needs review bar | "Needs review · 4 items" |
+| Banners | In the banner: "2 saved results are out of date." and "The last check covered lines 1–46 only." Above the notebook: "The last check, of an earlier version of this file, covered lines 1–46 only, on request. …". Exact wording: record during dry run |
 
 ### T7. Verify again
 
 | Element | Expected |
 | --- | --- |
-| Status and bar | "3 kernel checked", "1 contains sorry", "1 additional assumptions"; "Needs review · 2 items"; no "out of date" in the banner |
+| Status and bar | "3 kernel checked", "1 contains sorry", "1 additional assumptions"; "Needs review · 5 items"; no "out of date" in the banner |
 
 ### T8. Keyboard and zoom
 
@@ -617,4 +651,4 @@ the dry run confirms or corrects them like the others.
 
 | Element | Expected |
 | --- | --- |
-| Banner and bar | "2 saved results are out of date."; "Needs review · 2 items" |
+| Banner and bar | "1 saved result is out of date."; "Needs review · 4 items" |
