@@ -17,6 +17,9 @@ from glitnir.service import preview as source_preview
 from glitnir.service import runs as source_runs
 from glitnir.service.preview import SourcePreviewService
 
+#: The frozen compatibility corpus: record sets written by earlier builds.
+COMPAT = Path(__file__).parent / "fixtures" / "compat"
+
 #: `Example.Helper` as `prepared_lean_project` builds it.
 EXAMPLE_HELPER = "def helper : Nat := 1\n"
 
