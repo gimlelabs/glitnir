@@ -116,6 +116,14 @@ The repository has three parts:
   replay remain; supported toolchain-only currentness additionally binds the whole
   saved file. A partial recheck does not grant its new map to carried claims.
 
+  Capture and input-map readers share a ceiling of 150,000 file records. A
+  measured full-Mathlib notebook with additional packages requires about 115,000
+  records after including the trusted toolchain and source inventories. Input
+  maps have a separate 64 MiB limit. The 32 GiB
+  snapshot byte budget, 500,000 traversal-entry budget, deadlines, cancellation
+  and independent replay checks still apply; Lake build provenance remains
+  unverified even when captured bytes match.
+
 The [freshness regressions](docs/freshness-reproductions.md) exercise transitive
 artifact changes, unsupported embedded-input provenance and swapped artifacts
 using real Lean checks and preview status. Run `backend/scripts/measure_freshness.py
