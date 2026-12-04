@@ -25,6 +25,12 @@ FIELDS = (
 #: The report and sidecar formats the observation command promises.
 REPORT_FORMAT = "glitnir.proof-observation-report/v1"
 OBSERVATION_FORMAT = "glitnir.proof-observations/v1"
+#: The frozen 0.2.3 observation as saved by a later recorder payload contract.
+FOREIGN_OBSERVATION = (
+    COMPAT / "derived/foreign-recorder-0.2.3/Compat.glitnir-observations.json"
+)
+#: The frozen 0.2.3 observation, whose digest predates the derived edit.
+FROZEN_OBSERVATION = COMPAT / "records/glitnir-0.2.3/Compat.glitnir-observations.json"
 
 
 class _Reached(Exception):
@@ -139,3 +145,44 @@ def test_the_saved_recorder_reaches_the_input_comparison(source, monkeypatch, ca
     report = json.loads(capsys.readouterr().out)
     assert reached == [True]
     assert report["freshness"]["status"] != "stale"
+
+
+def _foreign_sidecar(source: Path, **changes: str) -> None:
+    """Place the derived foreign-recorder sidecar beside `source`, edited.
+
+    Each change replaces one top-level envelope field; the observation itself
+    and every other field stay as the derived fixture holds them.
+    """
+    envelope = json.loads(FOREIGN_OBSERVATION.read_text(encoding="utf-8"))
+    envelope.update(changes)
+    (source.parent / FOREIGN_OBSERVATION.name).write_text(
+        json.dumps(envelope), encoding="utf-8"
+    )
+
+
+def test_an_observation_from_another_recorder_contract_is_stale(source):
+    """A later recorder's intact observation is historical, not damaged.
+
+    Only the status is pinned; its goals are never shown.
+    """
+    _foreign_sidecar(source)
+    report = _observation_report(source)
+    assert report["freshness"]["status"] == "stale"
+    assert report["observation"] is None
+
+
+def test_a_foreign_observation_with_a_stale_digest_stays_unavailable(source):
+    """The newer contract does not excuse an observation its digest disowns."""
+    frozen = json.loads(FROZEN_OBSERVATION.read_text(encoding="utf-8"))
+    _foreign_sidecar(source, observation_sha256=frozen["observation_sha256"])
+    report = _observation_report(source)
+    assert report["freshness"]["status"] == "unavailable"
+    assert report["observation"] is None
+
+
+def test_a_foreign_observation_in_an_unknown_envelope_stays_unavailable(source):
+    """An envelope format this reader does not know is never read as stale."""
+    _foreign_sidecar(source, format="glitnir.proof-observations/v2")
+    report = _observation_report(source)
+    assert report["freshness"]["status"] == "unavailable"
+    assert report["observation"] is None

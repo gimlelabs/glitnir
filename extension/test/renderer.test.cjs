@@ -4565,6 +4565,24 @@ test('after a check through a claim, later claims say they were not rechecked', 
   } finally { other.close(); }
 });
 
+test('a records file the backend cannot read is named in the banner, as text', async () => {
+  const snapshot = projectNotebook();
+  snapshot.records_error = 'Demo<b>x</b>.glitnir.json exists but cannot be read; move it aside (rename it) before saving results.';
+  const window = await renderSnapshot(snapshot);
+  const $ = id => window.document.getElementById(id);
+  try {
+    assert.equal($('banner').hidden, false);
+    assert.equal($('banner').classList.contains('quiet'), false, 'a kept, unread file needs attention');
+    assert.match($('banner-text').textContent, /Demo<b>x<\/b>\.glitnir\.json exists but cannot be read; move it aside \(rename it\) before saving results\./);
+    assert.equal($('banner-text').querySelector('b'), null, 'the sentence is text, never markup');
+  } finally { window.close(); }
+  // Without the field, or with null, the banner says nothing about the records file.
+  const quiet = await renderSnapshot({...projectNotebook(), records_error: null});
+  try {
+    assert.doesNotMatch(quiet.document.getElementById('banner-text').textContent, /cannot be read/);
+  } finally { quiet.close(); }
+});
+
 test('a linked notebook offers no check through its claims', async () => {
   const {main, linked} = linkedNotebooks();
   const window = await renderSnapshot(main, {onLinked: path => (path === '/api/linked?path=ThreeState.lean' ? {json: linked} : undefined)});

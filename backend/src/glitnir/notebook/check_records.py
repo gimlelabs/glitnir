@@ -40,6 +40,10 @@ current only while that fingerprint and its source through its last line still
 match, as for any claim, and the preview marks it not rechecked. A later check
 of the whole file replaces every result.
 
+A check keeps, unchanged, every top-level section it neither makes nor
+manages, such as one a later 1.x version added, as saving evidence, a decision
+or a drawing does.
+
 Format `v1` records are still read: they are upgraded on loading to the current
 format, and the one statement they saved for an example, the kernel form,
 becomes its `"kernel_statement"`.
@@ -107,15 +111,43 @@ decision saved or discarded by one of them leaves an older failure in place.
 When saving would make the records too large, it is dropped after the evidence
 failures, before anything is refused; saving a failure never drops either
 failure section, it is refused instead.
+
+Records that would not load again are never written: `save_records`, which
+every writer goes through, refuses them before touching the file, and syncs
+what it writes to disk before and after replacing the file.
+
+Records are replaced only when they were read, or when nothing is at the
+sidecar path. A records file that exists but cannot be read (malformed, with
+one invalid entry, not a regular file, or in a `glitnir.project-checks/` format
+this version does not know, such as one a later version wrote) is never
+replaced: a check, saving evidence, a decision, a drawing or a failure, and
+discarding a decision all leave it byte for byte, refused with
+`unreadable_reason`'s sentence. That sentence names a format it does not know
+only when the tag has the shape of a format tag, says that a file in a format
+it reads but cannot validate may come from a newer Glitnir, and advises moving
+the file aside, never removing it. A check's result is still shown, saying why
+it was not saved. A check decides from the one read of the records it makes
+just before it writes: what that read finds is carried over, and a file it
+cannot read is kept. The preview service orders its own writers with a lock;
+nothing orders writers in other processes.
 """
 
 import copy
 import json
 import os
-import tempfile
+import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any, Final, Iterable, Literal, NotRequired, TypedDict, TypeVar
+from typing import (
+    Any,
+    Final,
+    Iterable,
+    Literal,
+    NotRequired,
+    TypedDict,
+    TypeVar,
+    cast,
+)
 
 from glitnir.lean.digest import fingerprint_ok
 from glitnir.lean.lexing import command_boundaries
@@ -154,11 +186,17 @@ from glitnir.notebook.records_schema import (
     well_formed,
     with_lenient_failures,
 )
+from glitnir.notebook.sidecar_files import replace_file
 
 SUFFIX = ".glitnir.json"
 _MAX_RECORDS = 16 * 1024 * 1024
 RESULTS_TOO_LARGE = (
     "the results file would exceed 16 MiB; nothing saved before was dropped"
+)
+#: Why records that would not load again are not saved.
+RESULTS_MALFORMED = (
+    "the results are malformed and could not be read again; nothing saved "
+    "before was changed"
 )
 # Saved results that a check carries over but neither makes nor judges.
 _RESULT_SECTIONS: Final[tuple[Section, ...]] = (
@@ -167,6 +205,19 @@ _RESULT_SECTIONS: Final[tuple[Section, ...]] = (
     "views",
     "evidence_failures",
     "decision_failures",
+)
+# Every top-level section a check makes or manages; it carries over any other
+# section unchanged.
+_CHECK_SECTIONS: Final = frozenset(
+    {
+        "format",
+        "source_sha256",
+        "environment",
+        "withheld",
+        "claims",
+        "non_claims",
+        *_RESULT_SECTIONS,
+    }
 )
 _RESULT_SUCCESSES: Final[tuple[Literal["evidence", "decisions", "views"], ...]] = (
     "evidence",
@@ -327,20 +378,23 @@ def _fitted(records: Records) -> Records:
 
 
 def save_records(notebook: Path, records: Records) -> None:
-    """Write records atomically next to the notebook."""
-    target = records_path(notebook)
-    handle, temporary = tempfile.mkstemp(
-        prefix=f".{target.name}.", suffix=".tmp", dir=target.parent
-    )
-    try:
-        with os.fdopen(handle, "w") as stream:
-            # mkstemp creates 0600; the sidecar is shared like the notebook.
-            os.fchmod(stream.fileno(), 0o644)
-            stream.write(_serialised(records))
-        os.replace(temporary, target)
-    except BaseException:
-        Path(temporary).unlink(missing_ok=True)
-        raise
+    """Write records atomically and durably next to the notebook.
+
+    Every writer of the records file saves through here.
+
+    Raises:
+        ValueError: `load_records` would not read ``records`` back: another
+            format or not `well_formed` (`RESULTS_MALFORMED`), or larger than
+            it reads (`RESULTS_TOO_LARGE`). Nothing is then written, so the
+            file saved before stays byte for byte.
+    """
+    if records.get("format") != FORMAT or not well_formed(dict(records)):
+        raise ValueError(RESULTS_MALFORMED)
+    encoded = _serialised(records).encode("utf-8")
+    if len(encoded) > _MAX_RECORDS:
+        raise ValueError(RESULTS_TOO_LARGE)
+    # The sidecar is shared like the notebook, not private like a temp file.
+    replace_file(records_path(notebook), encoded, mode=0o644)
 
 
 def records_from_check(
@@ -354,7 +408,10 @@ def records_from_check(
     Saved evidence, decisions, drawings and failed evidence and decision runs
     in the ``previous`` records are carried over unchanged: a check neither makes nor
     judges them. The saved drawings, then the saved failures, are dropped
-    instead when they would make the records too large.
+    instead when they would make the records too large. Any other top-level
+    section of ``previous`` (one a later version added) is carried over
+    unchanged and never dropped, as saving evidence, a decision or a drawing
+    keeps it.
     Raises:
         ValueError: ``fingerprint`` is not an environment digest (see
             `fingerprint_ok`), or the records, with the saved evidence and
@@ -453,7 +510,13 @@ def records_from_check(
         lenient = lenient_failures(previous, failures)
         if lenient:
             kept[failures] = lenient
-    kept = _fitted(kept)
+    # Sections a later version added are kept as they were, never dropped.
+    later = {
+        key: copy.deepcopy(value)
+        for key, value in (previous or {}).items()
+        if key not in _CHECK_SECTIONS
+    }
+    kept = _fitted(cast(Records, {**kept, **later}))
     if _too_large(kept):
         raise ValueError(RESULTS_TOO_LARGE)
     return kept
@@ -641,17 +704,67 @@ def saved_decision_failures(
     return lenient_failures(records, _DECISION_FAILURES)
 
 
+#: The shape of a format tag of saved project-check records that may be
+#: repeated in a message: the file controls the tag, so no other text is shown.
+_FORMAT_TAG: Final = re.compile(r"glitnir\.project-checks/v[0-9]{1,6}")
+
+
+def _unreadable_sentence(target: Path, action: str) -> str:
+    """Say why the records file at ``target``, which is not read, is kept.
+
+    A file whose format tag has the shape of this family's tags but is one this
+    version does not know (written by a later one) names that format; a file
+    in a format this version reads that still fails validation may have been
+    written by a newer version; anything else cannot be read. Each advises
+    moving the file aside, never deleting it: it may hold what a later version
+    saved.
+    """
+    try:
+        loaded = json.loads(read_regular(target, _MAX_RECORDS))
+    except (OSError, ValueError, RecursionError):
+        loaded = None
+    tag = loaded.get("format") if isinstance(loaded, dict) else None
+    if tag in (FORMAT, FORMAT_V1):
+        return (
+            f"{target.name} exists but cannot be read, and may have been written "
+            f"by a newer Glitnir; move it aside (rename it) before {action}."
+        )
+    if isinstance(tag, str) and _FORMAT_TAG.fullmatch(tag):
+        return (
+            f"{target.name} was written in the format {tag}, which this version "
+            f"of Glitnir does not read; update Glitnir or move it aside (rename "
+            f"it) before {action}."
+        )
+    return (
+        f"{target.name} exists but cannot be read; move it aside (rename it) "
+        f"before {action}."
+    )
+
+
+def unreadable_reason(notebook: Path, action: str) -> str | None:
+    """Say why the notebook's records file must not be replaced, if it must not.
+
+    None when nothing is at the sidecar path or `load_records` reads it;
+    otherwise the sentence ``action`` is refused with.
+    """
+    target = records_path(notebook)
+    if not os.path.lexists(target) or load_records(notebook) is not None:
+        return None
+    return _unreadable_sentence(target, action)
+
+
 def _refuse_unreadable(
     records: Records | None, notebook: Path | None, action: str
 ) -> None:
-    """Refuse to replace a records file that exists but could not be read."""
+    """Refuse to replace a records file that exists but could not be read.
+
+    ``records`` is what the caller read: when it is None, anything now at the
+    sidecar path is refused, with `unreadable_reason`'s sentence.
+    """
     if records is None and notebook is not None:
         target = records_path(notebook)
         if os.path.lexists(target):
-            raise ValueError(
-                f"{target.name} exists but cannot be read; fix or remove it "
-                f"before {action}."
-            )
+            raise ValueError(_unreadable_sentence(target, action))
 
 
 def _with_entry(

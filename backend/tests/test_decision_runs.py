@@ -864,6 +864,26 @@ def test_discard_never_overwrites_an_unreadable_records_file(tmp_path, monkeypat
     assert sidecar.read_text() == "not json"
 
 
+def test_a_refused_discard_save_is_a_snapshot_error(tmp_path, monkeypatch):
+    """A save the records refuse surfaces like any other refused discard."""
+    service, _calls = _service(tmp_path, monkeypatch)
+    try:
+        key = _run(service)
+        before = records_path(service.path).read_text()
+
+        def refused(*_args: object) -> None:
+            """Refuse the save, as `save_records` refuses malformed records."""
+            raise ValueError("the results are refused")
+
+        monkeypatch.setattr(source_runs, "save_records", refused)
+        with pytest.raises(SnapshotError, match="^the results are refused$"):
+            service.discard_decision(sha(TEXT), LINE)
+    finally:
+        service.close()
+    assert records_path(service.path).read_text() == before
+    assert key in _saved(service.path)
+
+
 def test_close_cancels_the_decision_and_refuses_new_runs(tmp_path, monkeypatch):
     started = threading.Event()
 
