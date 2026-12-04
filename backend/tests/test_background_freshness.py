@@ -63,6 +63,30 @@ def test_pending_preserves_definite_source_mismatch(freshness_notebook, monkeypa
         service.close()
 
 
+@pytest.mark.parametrize("payload", ["{", '{"format":"glitnir.project-checks/v9"}'])
+def test_background_read_preserves_unreadable_or_future_records(
+    freshness_notebook, monkeypatch, payload
+):
+    """The old-reader guard stays visible and starts no comparison for unknown data."""
+    path = records_path(freshness_notebook)
+    path.write_text(payload)
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("unreadable records must not request a fingerprint")
+
+    monkeypatch.setattr(snapshots, "environment_fingerprint", forbidden)
+    service = SourcePreviewService(freshness_notebook)
+    try:
+        result = service.snapshot(background=True)
+        assert result["records_error"]
+        assert result["project_claims"] == []
+        assert "freshness" not in result["preview"]
+        assert not service._freshness._jobs
+        assert path.read_text() == payload
+    finally:
+        service.close()
+
+
 @pytest.mark.parametrize("stale_reason", ["carried", "failed_check"])
 def test_pending_preserves_carried_claims_and_failed_checks(
     freshness_notebook, monkeypatch, stale_reason
