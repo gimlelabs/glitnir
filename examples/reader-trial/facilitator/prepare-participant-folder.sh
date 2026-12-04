@@ -29,10 +29,20 @@ if [ -e "$target" ] && [ -n "$(ls -A "$target")" ]; then
   echo "$target already exists and is not empty. Delete it or choose another folder." >&2
   exit 1
 fi
-mkdir -p "$target"
+created=no
+if [ ! -e "$target" ]; then
+  mkdir -p "$target"
+  created=yes
+fi
+# Remove the target folder, but only if this script created it.
+discard() {
+  if [ "$created" = yes ]; then
+    rm -rf "$target"
+  fi
+}
 if git -C "$target" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   echo "$target is inside a Git working tree. Use a folder outside any repository." >&2
-  rmdir "$target" 2>/dev/null || true
+  discard
   exit 1
 fi
 
@@ -40,7 +50,14 @@ cp "$participant/$variant/Notebook.lean" "$target/Notebook.lean"
 cp "$participant/lakefile.toml" "$target/lakefile.toml"
 cp "$participant/lean-toolchain" "$target/lean-toolchain"
 
-(cd "$target" && "${LAKE:-lake}" build)
+if ! (cd "$target" && "${LAKE:-lake}" build); then
+  echo "lake build failed in $target." >&2
+  if [ "$created" = yes ]; then
+    echo "Removed $target, which this script created." >&2
+  fi
+  discard
+  exit 1
+fi
 
 # Only the three copied files and Lake's own output may be in the folder.
 unexpected=$(ls -A "$target" | grep -v -x -e Notebook.lean -e lakefile.toml \

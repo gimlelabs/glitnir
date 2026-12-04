@@ -1,7 +1,8 @@
 # Reader-trial exercise: facilitator material
 
 This folder is for the facilitator of the reader trial described in
-[`docs/reader-trial.md`](../../../docs/reader-trial.md). It holds the answer key
+[`docs/reader-trial.md`](../../../docs/reader-trial.md) and its
+[appendix](../../../docs/reader-trial-appendix.md). It holds the answer key
 for the exercise. **Nothing in `facilitator/` may reach a participant's
 machine**, and a participant's folder never holds more than one variant.
 
@@ -38,8 +39,9 @@ The script copies only `Notebook.lean` for that variant, `lakefile.toml` and
 `lean-toolchain`, runs `lake build` in the new folder, refuses to finish if
 anything else is there, and prints the SHA-256 of the three copied files.
 Compare those with the setup record. It refuses a folder that already has
-files in it and one inside a Git working tree. Set `LAKE` to use a particular
-`lake` executable.
+files in it and one inside a Git working tree. If `lake build` fails, it removes
+the folder, but only if it created it. Set `LAKE` to use a particular `lake`
+executable.
 
 Without the script, the same steps are:
 
@@ -126,8 +128,10 @@ cases, a three-step `calc`, a rewrite and `omega`. Its Inspector offers
 session):
 
 - Every statement agrees with its docstring and its prose.
-- Claim 4 is true ($n^2 \le 2^n$ for $n \ge 4$, by induction), and a core-Lean
-  proof exists, but the notebook leaves it unfinished. Its prose gives small
+- Claim 4's statement is true, since $S(n) = n^2$ and $n^2 \le 2^n$ for
+  $n \ge 4$: equality holds at $4$, and if $k \ge 4$ and $k^2 \le 2^k$, then
+  $(k + 1)^2 = k^2 + 2k + 1 \le 2k^2 \le 2^{k+1}$, because $2k + 1 \le k^2$ for
+  $k \ge 3$. The notebook leaves its proof unfinished. Its prose gives small
   cases and an intuition, not a proof, so "I cannot tell by reading" is a
   correct answer.
 - The axiom is true (check $n \bmod 4$ case by case) but needs a short case
@@ -142,8 +146,8 @@ The expected-on-screen state of each claim card after each task of the session
 script, for a participant who completes every task as written. "KC" is **Kernel
 checked**, "CS" **Contains sorry**, "AA" **Additional assumptions**, "OOD" the
 **Out of date** pill and "NR" the **Not rechecked** pill. A dash means no pill.
-The protocol's per-task "Expected on screen" tables describe the rest of the
-screen.
+The [session script](../../../docs/reader-trial.md#session-script)'s per-task
+"Expected on screen" tables describe the rest of the screen.
 
 | Claim | T1 (no check yet) | After T2 | After T4 | After T6 | After T7 | After T10 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -160,6 +164,8 @@ lines 1–46 only, so this is the result of an earlier check." An **Out of date*
 card also reads "Out of date: the saved source above this claim or its
 environment changed since it was checked. Check the saved file to update it."
 
-The dry run confirms every cell on the machine used for the sessions and
-corrects any that differ, before the first session; see the protocol's
-pre-check.
+The [dry run](../../../docs/reader-trial-appendix.md#dry-run-before-the-first-session)
+confirms every cell on the machine used for the sessions, and corrects any that
+differ, before the first session. [Before each
+session](../../../docs/reader-trial.md#before-each-session) says how each
+participant's folder is prepared and checked.
