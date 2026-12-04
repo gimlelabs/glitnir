@@ -1,10 +1,11 @@
-"""Characterize known gaps in how old readers treat newer or damaged data.
+"""Pin how old readers treat newer or damaged data, gaps and guards alike.
 
-Passing these tests confirms the gaps, not their resolution. A future fix should
-replace the affected assertions with guards: a full check must leave a records
-file it cannot read untouched, the check command must reject a provider result
-it cannot validate, and an observation from a newer recorder should not read
-as damaged.
+A full check leaves a records file it cannot read untouched and says why its
+results were not saved: that is a guard. The other tests characterize known
+gaps; passing them confirms the gaps, not their resolution. A future fix should
+replace their assertions with guards: the check command must reject a provider
+result it cannot validate, and an observation from a newer recorder should not
+read as damaged.
 """
 
 import hashlib
@@ -46,7 +47,7 @@ def _records_with_a_broken_evidence_entry(path: Path) -> str:
     return json.dumps(records)
 
 
-#: Records files a full check cannot read; each is replaced by the check today.
+#: Records files a full check cannot read; the check leaves each one untouched.
 UNREADABLE = {
     "unknown_format": lambda path: json.dumps(
         {"format": "glitnir.project-checks/v9", "claims": []}
@@ -54,35 +55,90 @@ UNREADABLE = {
     "malformed_json": lambda path: '{"format": "glitnir.project-checks/v2", ',
     "invalid_evidence_entry": _records_with_a_broken_evidence_entry,
 }
+#: What the check's message names for each unreadable file, after the refusal.
+UNREADABLE_REASON = {
+    "unknown_format": (
+        "A.glitnir.json was written in the format glitnir.project-checks/v9, "
+        "which this version of Glitnir does not read; update Glitnir or remove "
+        "the file before saving check results."
+    ),
+    "malformed_json": (
+        "A.glitnir.json exists but cannot be read; fix or remove it before "
+        "saving check results."
+    ),
+    "invalid_evidence_entry": (
+        "A.glitnir.json exists but cannot be read; fix or remove it before "
+        "saving check results."
+    ),
+}
 
 
-@pytest.mark.parametrize("make", UNREADABLE.values(), ids=UNREADABLE.keys())
-def test_known_gap_a_full_check_replaces_a_records_file_it_cannot_read(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make
+@pytest.mark.parametrize("case", UNREADABLE.keys())
+def test_a_full_check_never_replaces_a_records_file_it_cannot_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
 ) -> None:
-    """A full check overwrites a records file this reader cannot read.
+    """A full check leaves a records file it cannot read byte for byte.
 
-    The service's check is stubbed wherever the service looks it up; the file
-    afterwards is the stub's fresh result, and what was there is gone.
+    The service's check is stubbed wherever the service looks it up. The
+    check's result is still shown, and its message says why it was not saved.
     """
     path = tmp_path / "A.lean"
     path.write_text(NOTEBOOK)
     sidecar = tmp_path / "A.glitnir.json"
-    before = make(path)
-    sidecar.write_text(before)
+    sidecar.write_text(UNREADABLE[case](path))
+    before = sidecar.read_bytes()
+    check = _checked(path, monkeypatch)
+    assert sidecar.read_bytes() == before
+    assert check["status"] == "checked_snapshot"
+    assert "Results could not be saved" in check["message"]
+    assert check["message"] == (
+        f"ok Results could not be saved: {UNREADABLE_REASON[case]}"
+    )
+    if case == "unknown_format":
+        assert "glitnir.project-checks/v9" in check["message"]
+
+
+def _checked(path: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
+    """Run a stubbed full check of `path` and return the check it shows."""
     sha = hashlib.sha256(path.read_bytes()).hexdigest()
     patch_service_name(monkeypatch, "check_project", lambda *a, **k: fake_result(sha))
     service = SourcePreviewService(path)
     try:
         check_and_wait(service, sha)
+        return service.snapshot()["preview"]["check"]
     finally:
         service.close()
-    after = sidecar.read_text()
-    assert after != before
-    records = json.loads(after)
-    assert records["format"] != "glitnir.project-checks/v9"
+
+
+def test_a_full_check_with_no_records_file_saves_its_results(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With nothing at the sidecar path there is nothing to keep: it is saved."""
+    path = tmp_path / "A.lean"
+    path.write_text(NOTEBOOK)
+    check = _checked(path, monkeypatch)
+    assert check["message"] == "ok"
+    records = json.loads((tmp_path / "A.glitnir.json").read_text())
     assert [claim["name"] for claim in records["claims"]] == [STUBBED_CLAIM]
-    assert "evidence" not in records
+
+
+def test_a_full_check_never_replaces_a_directory_at_the_records_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A directory at the sidecar path is left alone and the result still shown."""
+    path = tmp_path / "A.lean"
+    path.write_text(NOTEBOOK)
+    sidecar = tmp_path / "A.glitnir.json"
+    sidecar.mkdir()
+    check = _checked(path, monkeypatch)
+    assert sidecar.is_dir()
+    assert list(sidecar.iterdir()) == []
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["A.glitnir.json", "A.lean"]
+    assert check["status"] == "checked_snapshot"
+    assert check["message"] == (
+        "ok Results could not be saved: A.glitnir.json exists but cannot be read; "
+        "fix or remove it before saving check results."
+    )
 
 
 def _unvalidated_result(*args: object, **kwargs: object) -> dict[str, object]:

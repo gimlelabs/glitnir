@@ -44,6 +44,15 @@ Format `v1` records are still read: they are upgraded on loading to the current
 format, and the one statement they saved for an example, the kernel form,
 becomes its `"kernel_statement"`.
 
+Records are replaced only when they were read, or when nothing is at the
+sidecar path. A records file that exists but cannot be read (malformed, with
+one invalid entry, not a regular file, or in a `glitnir.project-checks/` format
+this version does not know, such as one a later version wrote) is never
+replaced: a check, saving evidence, a decision, a drawing or a failure, and
+discarding a decision all leave it byte for byte, refused with
+`unreadable_reason`'s sentence, which names a format it does not know. A
+check's result is still shown, saying why it was not saved.
+
 Saved evidence follows the same rule, keyed by its directive line: it is
 current while the environment fingerprint and the exact source text up to and
 including the directive are unchanged.
@@ -641,17 +650,61 @@ def saved_decision_failures(
     return lenient_failures(records, _DECISION_FAILURES)
 
 
+#: The prefix of every format tag of saved project-check records.
+_FORMAT_FAMILY: Final = "glitnir.project-checks/"
+
+
+def _unreadable_sentence(target: Path, action: str) -> str:
+    """Say why the records file at ``target``, which is not read, is kept.
+
+    A file in a format of this family that this version does not know (written
+    by a later one) names that format; anything else cannot be read.
+    """
+    try:
+        loaded = json.loads(read_regular(target, _MAX_RECORDS))
+    except (OSError, ValueError, RecursionError):
+        loaded = None
+    tag = loaded.get("format") if isinstance(loaded, dict) else None
+    if (
+        isinstance(tag, str)
+        and tag.startswith(_FORMAT_FAMILY)
+        and tag not in (FORMAT, FORMAT_V1)
+    ):
+        return (
+            f"{target.name} was written in the format {tag}, which this version "
+            f"of Glitnir does not read; update Glitnir or remove the file before "
+            f"{action}."
+        )
+    return (
+        f"{target.name} exists but cannot be read; fix or remove it before "
+        f"{action}."
+    )
+
+
+def unreadable_reason(notebook: Path, action: str) -> str | None:
+    """Say why the notebook's records file must not be replaced, if it must not.
+
+    None when nothing is at the sidecar path or `load_records` reads it;
+    otherwise the sentence ``action`` is refused with.
+    """
+    target = records_path(notebook)
+    if not os.path.lexists(target) or load_records(notebook) is not None:
+        return None
+    return _unreadable_sentence(target, action)
+
+
 def _refuse_unreadable(
     records: Records | None, notebook: Path | None, action: str
 ) -> None:
-    """Refuse to replace a records file that exists but could not be read."""
+    """Refuse to replace a records file that exists but could not be read.
+
+    ``records`` is what the caller read: when it is None, anything now at the
+    sidecar path is refused, with `unreadable_reason`'s sentence.
+    """
     if records is None and notebook is not None:
         target = records_path(notebook)
         if os.path.lexists(target):
-            raise ValueError(
-                f"{target.name} exists but cannot be read; fix or remove it "
-                f"before {action}."
-            )
+            raise ValueError(_unreadable_sentence(target, action))
 
 
 def _with_entry(

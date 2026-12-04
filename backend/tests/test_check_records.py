@@ -30,6 +30,7 @@ from glitnir.notebook.check_records import (
     saved_evidence,
     saved_evidence_failures,
     saved_views,
+    unreadable_reason,
     view_status,
     with_decision,
     with_decision_failure,
@@ -39,6 +40,7 @@ from glitnir.notebook.check_records import (
     without_decision,
 )
 from glitnir.notebook.directives import decision_key, evidence_key
+from glitnir.notebook.records_schema import FORMAT_V1
 from glitnir.providers.outcomes import checked_decision
 
 # Environment fingerprints are SHA-256 digests; any other string matches nothing.
@@ -453,6 +455,79 @@ def test_an_unreadable_records_file_is_never_started_afresh(tmp_path, content):
     records_path(notebook).unlink()
     with_evidence(None, KEY, _entry(), [KEY], notebook)
     with_evidence(None, KEY, _entry(), [KEY])
+
+
+#: The sentence for a records file that exists but cannot be read.
+CANNOT_BE_READ = (
+    "N.glitnir.json exists but cannot be read; fix or remove it before acting."
+)
+
+
+def test_no_records_file_or_a_readable_one_has_no_unreadable_reason(tmp_path):
+    notebook = tmp_path / "N.lean"
+    assert unreadable_reason(notebook, "acting") is None
+    save_records(notebook, records_from_check(TEXT, RESULT, FP))
+    assert unreadable_reason(notebook, "acting") is None
+    # A `v1` file is read, upgraded, so it has no reason either.
+    v1 = {**records_from_check(TEXT, RESULT, FP), "format": FORMAT_V1}
+    v1["claims"] = [
+        {k: v for k, v in claim.items() if k not in ("uses", "fingerprint")}
+        for claim in v1["claims"]
+    ]
+    records_path(notebook).write_text(json.dumps(v1))
+    assert load_records(notebook) is not None
+    assert unreadable_reason(notebook, "acting") is None
+
+
+@pytest.mark.parametrize(
+    "tag", ["glitnir.project-checks/v9", "glitnir.project-checks/"]
+)
+def test_a_records_file_in_an_unknown_format_names_its_format(tmp_path, tag):
+    notebook = tmp_path / "N.lean"
+    records_path(notebook).write_text(json.dumps({"format": tag, "claims": []}))
+    assert unreadable_reason(notebook, "acting") == (
+        f"N.glitnir.json was written in the format {tag}, which this version of "
+        "Glitnir does not read; update Glitnir or remove the file before acting."
+    )
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        '{"format": "glitnir.project-checks/v2", ',
+        "[]",
+        '{"format": "other/v9"}',
+        '{"format": ["glitnir.project-checks/v9"]}',
+        '{"format": "glitnir.project-checks/v1", "claims": "not a list"}',
+        '{"format": "glitnir.project-checks/v2", "claims": "not a list"}',
+    ],
+    ids=["malformed", "list", "other", "list_format", "bad_v1", "bad_v2"],
+)
+def test_any_other_unreadable_records_file_cannot_be_read(tmp_path, content):
+    """Only a file naming an unknown project-checks format gets its own wording."""
+    notebook = tmp_path / "N.lean"
+    records_path(notebook).write_text(content)
+    assert unreadable_reason(notebook, "acting") == CANNOT_BE_READ
+
+
+def test_a_directory_at_the_records_path_cannot_be_read(tmp_path):
+    notebook = tmp_path / "N.lean"
+    records_path(notebook).mkdir()
+    assert unreadable_reason(notebook, "acting") == CANNOT_BE_READ
+
+
+def test_saving_evidence_names_the_unknown_format_it_refuses(tmp_path):
+    notebook = tmp_path / "N.lean"
+    content = json.dumps({"format": "glitnir.project-checks/v9", "claims": []})
+    records_path(notebook).write_text(content)
+    with pytest.raises(ValueError) as refused:
+        with_evidence(None, KEY, _entry(), [KEY], notebook)
+    assert str(refused.value) == (
+        "N.glitnir.json was written in the format glitnir.project-checks/v9, "
+        "which this version of Glitnir does not read; update Glitnir or remove "
+        "the file before saving evidence."
+    )
+    assert records_path(notebook).read_text() == content
 
 
 # ----- saved decisions ---------------------------------------------------------

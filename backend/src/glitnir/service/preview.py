@@ -24,6 +24,7 @@ from glitnir.notebook.check_records import (
     load_records,
     records_from_check,
     save_records,
+    unreadable_reason,
 )
 from glitnir.notebook.document import (
     NotebookError,
@@ -421,6 +422,15 @@ class SourcePreviewService:
                 try:
                     with self._records_lock:
                         previous = load_records(self.path)
+                        # Never replace a records file this version cannot
+                        # read: it may hold what a later version saved.
+                        if previous is None:
+                            reason = unreadable_reason(
+                                self.path, "saving check results"
+                            )
+                            if reason is not None:
+                                # Shown below as one sentence ending in ".".
+                                raise ValueError(reason.removesuffix("."))
                         records = records_from_check(
                             text, result, fingerprint, previous
                         )
