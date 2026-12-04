@@ -457,6 +457,7 @@ def test_project_cli_reports_json_without_metadata(tmp_path, monkeypatch, capsys
         == hashlib.sha256(source.read_bytes()).hexdigest()
     )
     assert not source.with_suffix(".forseti.json").exists()
+    assert not source.with_suffix(".glitnir.json").exists()
     result["theorems"] = [{"status": "admitted"}]
     assert cli.main(["check", str(source)]) == 1
     source.unlink()

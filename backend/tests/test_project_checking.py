@@ -347,6 +347,7 @@ def test_live_project_check_preserves_names_and_axiom_policy(prepared_lean_proje
     assert found["assumed"]["axioms"] == [{"name": "custom", "module": "Example"}]
     assert source.read_bytes() == before
     assert not source.with_suffix(".forseti.json").exists()
+    assert not source.with_suffix(".glitnir.json").exists()
 
 
 def test_live_scoped_options_preserve_claims_and_ranges(prepared_lean_project):

@@ -1,0 +1,13 @@
+{
+  "glitnir_version": "0.1.9",
+  "wheel": "glitnir-0.1.9-py3-none-any.whl",
+  "wheel_sha256": "ba0d8abba72c5dc41edf33c541e304e33f31c1e8cf383024bc715057e15a34d2",
+  "source": "unknown: local development build",
+  "retrievable": false,
+  "retrieval_note": "The wheel is kept in the owner's private migration-evidence archive and is not publicly downloadable.",
+  "toolchain": "leanprover/lean4:v4.35.0",
+  "generated": "2026-12-04",
+  "command": "python backend/tests/fixtures/compat/generate.py --wheel <WHEEL_DIR>/glitnir-0.1.9-py3-none-any.whl --out backend/tests/fixtures/compat/records/dev-build-0.1.9 --toolchain 4.35.0",
+  "release_status": "as of 2026-12-04, an unpublished local development build",
+  "notes": "Records written by this wheel's own check_project, environment_fingerprint, records_from_check and save_records; any observation by its own trace_file and save_observation. The project was checked from a temporary directory."
+}
