@@ -166,3 +166,24 @@ verified-current currency.
 Native provider regressions also explicitly preserve real computed evidence and
 kernel-checked candidate verdict/type while requiring stale/historical currency
 and refusing candidate acceptance when actual input provenance is unavailable.
+
+
+## Isolated-runner complete-input timing
+
+The [retained full-match result](freshness-first-open-isolated.json) is from
+[CI run 47342769299](https://github.com/gimlelabs/glitnir/actions/runs/47342769299),
+commit `1b9840191d40d11b9ba6ad5178eb6a56cef91b42`. On the helpers job's separate
+four-CPU Linux runner, after helper elaboration and with no competing test/build
+process, it measured **2.584 seconds** for the first process comparison and
+**0.749 / 0.769 seconds** for repeated comparisons. All **12,991 files** matched.
+The first comparison hashed **2,801,512,030 bytes**; repeats hashed zero bytes.
+Load averages were 1.56–1.60; peak Python RSS was 59,592,704 bytes.
+
+This is the **materialized-toolchain positive control** described above. The
+source/map digests, environment, outcomes and byte counts are retained in the
+JSON. A fresh process does not imply cold disk: fixture preparation warmed OS
+caches, which were not flushed. These numbers measure input verification, not
+the complete editor opening path, and do not qualify stock Linux vendor links
+or representative Mathlib inputs. Together with the paired Mac runs they support
+keeping the directory-walk optimization; further responsiveness work should
+remove full comparison from synchronous preview requests.
