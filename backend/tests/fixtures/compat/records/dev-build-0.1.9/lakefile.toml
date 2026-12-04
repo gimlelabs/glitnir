@@ -1,0 +1,6 @@
+name = "compat"
+defaultTargets = ["Compat"]
+
+[[lean_lib]]
+name = "Compat"
+roots = ["Compat", "Other"]
