@@ -77,5 +77,8 @@ def test_frozen_observation_is_stale_after_a_source_edit(source):
     with source.open("a", encoding="utf-8") as handle:
         handle.write("\n")
     report = _observation_report(source)
-    assert report["freshness"]["status"] == "stale"
+    assert report["freshness"] == {
+        "status": "stale",
+        "message": "The saved source changed.",
+    }
     assert report["observation"] is None
