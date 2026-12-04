@@ -1,11 +1,11 @@
 """Pin how old readers treat newer or damaged data, gaps and guards alike.
 
 A full check leaves a records file it cannot read untouched and says why its
-results were not saved: that is a guard. The other tests characterize known
-gaps; passing them confirms the gaps, not their resolution. A future fix should
-replace their assertions with guards: the check command must reject a provider
-result it cannot validate, and an observation from a newer recorder should not
-read as damaged.
+results were not saved, and the check command refuses an execution provider's
+result it cannot validate: those are guards. The remaining test characterizes a
+known gap; passing it confirms the gap, not its resolution. A future fix should
+replace its assertions with a guard: an observation from a newer recorder
+should not read as damaged.
 """
 
 import hashlib
@@ -33,8 +33,12 @@ from glitnir.service.preview import SourcePreviewService
 NOTEBOOK = "/-! # Title -/\ntheorem result : True := by\n  trivial\n"
 #: The claim `fake_result` reports.
 STUBBED_CLAIM = "A.result"
-#: Python's own words for indexing a string by a key, which the gap B check hits.
-STRING_INDEX = "string indices must be integers"
+#: What the check command prints for a provider result it cannot validate.
+REFUSED = {
+    "status": "unavailable",
+    "message": "Execution provider demo returned an invalid result.",
+    "theorems": [],
+}
 #: The observation derived from the frozen 0.2.3 one with a newer payload.
 FOREIGN_OBSERVATION = (
     COMPAT / "derived/foreign-recorder-0.2.3/Compat.glitnir-observations.json"
@@ -220,22 +224,23 @@ def _unvalidated_result(*args: object, **kwargs: object) -> dict[str, object]:
     return {"status": "checked_snapshot", "theorems": "not a list"}
 
 
-def test_known_gap_the_check_command_trusts_a_provider_result(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_the_check_command_refuses_a_malformed_provider_result(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:
-    """Under an execution provider the check command prints its result unvalidated."""
+    """Under an execution provider a result it cannot validate is unavailable."""
     source = tmp_path / "A.lean"
     source.write_text("theorem t : True := True.intro\n")
+    monkeypatch.setattr(cli, "selected_name", lambda: "demo")
     monkeypatch.setattr(cli, "from_environment", lambda: object())
     monkeypatch.setattr(cli, "check_remote", _unvalidated_result)
-    with pytest.raises(TypeError, match=STRING_INDEX):
-        cli.main(["check", str(source)])
+    assert cli.main(["check", str(source)]) == 2
+    assert capsys.readouterr().out == json.dumps(REFUSED) + "\n"
 
 
-def test_known_gap_a_selected_execution_provider_result_is_trusted(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_a_selected_provider_with_a_malformed_result_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:
-    """The same gap, with the provider selected as a user selects one.
+    """The same guard, with the provider selected as a user selects one.
 
     `GLITNIR_EXECUTION_BACKEND` names an installed `glitnir.execution` entry
     point; nothing in the check command is patched.
@@ -243,16 +248,19 @@ def test_known_gap_a_selected_execution_provider_result_is_trusted(
     source = tmp_path / "A.lean"
     source.write_text("theorem t : True := True.intro\n")
     provider = execution.ExecutionProvider(
-        name="example",
+        name="demo",
         configured=lambda: "settings",
         identity=lambda path: None,
         check=_unvalidated_result,
     )
-    entry = SimpleNamespace(name="example", load=lambda: lambda: provider)
-    monkeypatch.setenv("GLITNIR_EXECUTION_BACKEND", "example")
+    entry = SimpleNamespace(name="demo", load=lambda: lambda: provider)
+    monkeypatch.setenv("GLITNIR_EXECUTION_BACKEND", "demo")
     monkeypatch.setattr(execution.metadata, "entry_points", lambda **_: (entry,))
-    with pytest.raises(TypeError, match=STRING_INDEX):
-        cli.main(["check", str(source)])
+    assert cli.main(["check", str(source)]) == 2
+    assert capsys.readouterr().out == (
+        '{"status": "unavailable", "message": "Execution provider demo returned '
+        'an invalid result.", "theorems": []}\n'
+    )
 
 
 def test_known_gap_an_observation_from_a_newer_recorder_reads_as_invalid(

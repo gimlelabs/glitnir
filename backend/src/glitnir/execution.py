@@ -56,12 +56,27 @@ def _selected() -> ExecutionProvider | None:
     return provider
 
 
+def selected_name() -> str | None:
+    """Return the selected provider's validated name, or None for local checking."""
+    provider = _selected()
+    return None if provider is None else provider.name
+
+
 def from_environment() -> object | None:
-    """Return the provider's validated settings, or None for local checking."""
+    """Return the provider's validated settings, or None for local checking.
+
+    A provider that raises while reading its settings is reported without its
+    exception, whose text may hold credentials.
+    """
     provider = _selected()
     if provider is None:
         return None
-    settings = provider.configured()
+    try:
+        settings = provider.configured()
+    except Exception:
+        raise ValueError(
+            f"Execution provider {provider.name} could not be configured"
+        ) from None
     if settings is None:
         raise ValueError(f"Execution provider {provider.name} is not configured")
     return settings
