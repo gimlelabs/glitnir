@@ -464,6 +464,54 @@ def project_toolchain(request):
     return toolchain
 
 
+@pytest.fixture(scope="session")
+def regular_toolchain_factory(tmp_path_factory):
+    """Materialize vendor links only for full-match positive controls.
+
+    The installed tree is never changed. Only capture-selected libraries and
+    the real lean/lake binaries are copied; native checks still run those bytes.
+    Separate unsafe-link tests retain the production Unverified behavior.
+    """
+    from glitnir.lean.project_inspection import _toolchain_directory
+
+    copies = {}
+
+    def materialize(original):
+        links = [p for p in (original / "lib").rglob("*") if p.is_symlink()]
+        if original in copies:
+            return copies[original]
+        assert all(p.resolve().is_relative_to(original) for p in links)
+        root = (
+            tmp_path_factory.mktemp("regular-toolchain")
+            / "toolchains"
+            / _toolchain_directory()
+        )
+        (root / "bin").mkdir(parents=True)
+        for name in ("lean", "lake"):
+            shutil.copy2(original / "bin" / name, root / "bin" / name)
+        shutil.copytree(
+            original / "lib",
+            root / "lib",
+            symlinks=False,
+            ignore=lambda _directory, names: [
+                name for name in names if Path(name).suffix in (".a", ".ilean", ".tbd")
+            ],
+        )
+        copies[original] = root
+        return root
+
+    return materialize
+
+
+@pytest.fixture
+def regular_input_toolchain(project_toolchain, regular_toolchain_factory, monkeypatch):
+    """Select a real no-link capture tree for native full-input-match controls."""
+    regular = regular_toolchain_factory(project_toolchain)
+    if regular != project_toolchain:
+        monkeypatch.setenv("ELAN_HOME", str(regular.parent.parent))
+    return regular
+
+
 def build_example_project(root, toolchain, helper=EXAMPLE_HELPER):
     """Write and build the minimal `Example` project at `root`.
 
@@ -703,6 +751,39 @@ def project_snapshot_inputs(tmp_path):
 
 
 @pytest.fixture
+def checked_input_capture(tmp_path, project_snapshot_inputs, monkeypatch):
+    """Record real captures of small inert inputs, without running any Lean code."""
+    import threading
+
+    from glitnir.lean import project_inspection, project_snapshot
+    from glitnir.lean.checked_inputs import record
+    from glitnir.lean.fingerprint import header_identity
+
+    root, toolchain, source, artifact, setup = project_snapshot_inputs
+    (root / "lakefile.toml").write_text('name = "demo"\n')
+    monkeypatch.setattr(project_inspection, "_toolchain", lambda: toolchain)
+    sequence = []
+
+    def capture(cancel=None, lake=True):
+        destination = tmp_path / f"capture-{len(sequence)}"
+        destination.mkdir()
+        sequence.append(destination)
+        snapshot = project_snapshot.capture(
+            destination,
+            source,
+            setup if lake else {**setup, "importArts": {}},
+            toolchain,
+            root if lake else None,
+            threading.Event(),
+        )
+        return record(
+            snapshot, source, header_identity(source.read_text()), cancel=cancel
+        )
+
+    return capture, {"project": root, "toolchain": toolchain}, source, artifact, setup
+
+
+@pytest.fixture
 def prepared_git_project(tmp_path, project_toolchain):
     """Build only test-owned Git dependencies, including a nested transitive one."""
     import json
@@ -833,6 +914,11 @@ def patch_fingerprint(monkeypatch):
             return fake(*args)
 
         patch_service_name(monkeypatch, "environment_fingerprint", call)
+        monkeypatch.setattr(
+            source_preview,
+            "bind_checked_inputs",
+            lambda preliminary, *a, **k: preliminary,
+        )
         monkeypatch.setattr(preview_snapshot, "environment_fingerprint", call)
 
     return patch

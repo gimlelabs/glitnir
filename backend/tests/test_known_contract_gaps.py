@@ -32,6 +32,11 @@ from glitnir.service.preview import SourcePreviewService
 NOTEBOOK = "/-! # Title -/\ntheorem result : True := by\n  trivial\n"
 #: The claim `fake_result` reports.
 STUBBED_CLAIM = "A.result"
+#: The fake checker captures no input map; saving succeeds with unknown currency.
+UNVERIFIED_CHECK_MESSAGE = (
+    "ok Actual checking inputs have not been recorded; "
+    "saved-result freshness is unverified."
+)
 #: What the check command prints for a provider result it cannot validate.
 REFUSED = {
     "status": "unavailable",
@@ -171,7 +176,7 @@ def test_a_full_check_with_no_records_file_saves_its_results(
     path = tmp_path / "A.lean"
     path.write_text(NOTEBOOK)
     check = _checked(path, monkeypatch)
-    assert check["message"] == "ok"
+    assert check["message"] == UNVERIFIED_CHECK_MESSAGE
     records = json.loads((tmp_path / "A.glitnir.json").read_text())
     assert [claim["name"] for claim in records["claims"]] == [STUBBED_CLAIM]
 
@@ -277,7 +282,7 @@ def test_a_full_check_carries_over_records_that_became_readable_meanwhile(
 
     monkeypatch.setattr(source_preview, "load_records", written_meanwhile)
     check = _checked(path, monkeypatch)
-    assert check["message"] == "ok"
+    assert check["message"] == UNVERIFIED_CHECK_MESSAGE
     records = json.loads(records_path(path).read_text())
     assert [claim["name"] for claim in records["claims"]] == [STUBBED_CLAIM]
     assert saved_evidence(records) == {"k": EVIDENCE_ENTRY}

@@ -487,7 +487,9 @@ def test_a_busy_slot_is_a_transient_import_error(tmp_path, monkeypatch):
         assert _imports_error(source) == {"error": SLOT_BUSY, "transient": True}
 
 
-def test_live_evidence_run_saves_a_current_snapshot(prepared_lean_project, monkeypatch):
+def test_live_evidence_run_preserves_data_with_unverified_inputs(
+    prepared_lean_project, monkeypatch
+):
     """A real Lake notebook runs a demo evidence provider in the sandbox."""
     import os
     import subprocess
@@ -550,8 +552,8 @@ def test_live_evidence_run_saves_a_current_snapshot(prepared_lean_project, monke
         [card] = service.snapshot()["evidence"]
     finally:
         service.close()
-    assert card["run_error"] is None, card
-    assert (card["key"], card["status"]) == (key, "current")
+    assert "unverified" in card["run_error"], card
+    assert (card["key"], card["status"]) == (key, "stale")
     assert card["snapshot"]["series"] == {
         "times": [0.0, 1.0],
         "values": [[0.0], [1.0]],

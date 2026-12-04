@@ -1,0 +1,272 @@
+{
+  "date": "2026-12-04",
+  "baseline_commit": "87b8441feaa8a3b22e9687de2289744a60fb01da",
+  "scope": "Fresh-process and repeated input fingerprint verification, not complete VS Code opening time",
+  "machine": {
+    "logical_cpus": 8,
+    "memory_bytes": 25769803776
+  },
+  "conditions": "Shared Mac after large Lean builds ended; passive background activity remained. Alternating baseline/optimized/optimized/baseline. Fresh process per run; OS caches not flushed. The isolated CI helper job supplies dedicated-runner qualification.",
+  "runs": [
+    {
+      "platform": "macOS-27.2.1-arm64-arm-64bit",
+      "python": "3.12.16",
+      "backend_version": "0.2.3",
+      "source_sha256": "da4d98bb4506756e90e01e4005cc6c6067b2965c284d0fb78bb2e8bf8f7ee759",
+      "max_rss_bytes": 70205440,
+      "measurements": [
+        {
+          "open": 1,
+          "seconds": 10.326425,
+          "load_average": [
+            3.27880859375,
+            3.97314453125,
+            7.81591796875
+          ],
+          "unknown": false,
+          "input_map_sha256": "bada9cabee4014256773b4b35f0e29784a7edb525e52b7279aed6b9fc2b1faae",
+          "verification": {
+            "status": "matched",
+            "message": "Recorded checking inputs match their current bytes.",
+            "files": 12958,
+            "hashed_bytes": 2723289017,
+            "inputs_match": true
+          }
+        },
+        {
+          "open": 2,
+          "seconds": 5.642412,
+          "load_average": [
+            3.5302734375,
+            4.005859375,
+            7.78271484375
+          ],
+          "unknown": false,
+          "input_map_sha256": "bada9cabee4014256773b4b35f0e29784a7edb525e52b7279aed6b9fc2b1faae",
+          "verification": {
+            "status": "matched",
+            "message": "Recorded checking inputs match their current bytes.",
+            "files": 12958,
+            "hashed_bytes": 0,
+            "inputs_match": true
+          }
+        },
+        {
+          "open": 3,
+          "seconds": 5.734402,
+          "load_average": [
+            3.80810546875,
+            4.05517578125,
+            7.77783203125
+          ],
+          "unknown": false,
+          "input_map_sha256": "bada9cabee4014256773b4b35f0e29784a7edb525e52b7279aed6b9fc2b1faae",
+          "verification": {
+            "status": "matched",
+            "message": "Recorded checking inputs match their current bytes.",
+            "files": 12958,
+            "hashed_bytes": 0,
+            "inputs_match": true
+          }
+        }
+      ],
+      "engine": "baseline",
+      "implementation_sha256": "0398627352fbff2f9a496d0914b21b84fb4c068762a005f5a4a02d568edbdf48"
+    },
+    {
+      "platform": "macOS-27.2.1-arm64-arm-64bit",
+      "python": "3.12.16",
+      "backend_version": "0.2.3",
+      "source_sha256": "da4d98bb4506756e90e01e4005cc6c6067b2965c284d0fb78bb2e8bf8f7ee759",
+      "max_rss_bytes": 66043904,
+      "measurements": [
+        {
+          "open": 1,
+          "seconds": 4.680205,
+          "load_average": [
+            3.7431640625,
+            4.03759765625,
+            7.74951171875
+          ],
+          "unknown": false,
+          "input_map_sha256": "bada9cabee4014256773b4b35f0e29784a7edb525e52b7279aed6b9fc2b1faae",
+          "verification": {
+            "status": "matched",
+            "message": "Recorded checking inputs match their current bytes.",
+            "files": 12958,
+            "hashed_bytes": 2723289017,
+            "inputs_match": true
+          }
+        },
+        {
+          "open": 2,
+          "seconds": 0.911136,
+          "load_average": [
+            3.7431640625,
+            4.03759765625,
+            7.74951171875
+          ],
+          "unknown": false,
+          "input_map_sha256": "bada9cabee4014256773b4b35f0e29784a7edb525e52b7279aed6b9fc2b1faae",
+          "verification": {
+            "status": "matched",
+            "message": "Recorded checking inputs match their current bytes.",
+            "files": 12958,
+            "hashed_bytes": 0,
+            "inputs_match": true
+          }
+        },
+        {
+          "open": 3,
+          "seconds": 0.823935,
+          "load_average": [
+            3.7431640625,
+            4.03759765625,
+            7.74951171875
+          ],
+          "unknown": false,
+          "input_map_sha256": "bada9cabee4014256773b4b35f0e29784a7edb525e52b7279aed6b9fc2b1faae",
+          "verification": {
+            "status": "matched",
+            "message": "Recorded checking inputs match their current bytes.",
+            "files": 12958,
+            "hashed_bytes": 0,
+            "inputs_match": true
+          }
+        }
+      ],
+      "engine": "optimized",
+      "implementation_sha256": "516b43e3d363220991770c1473fbfdf2b2e89baf47b1024d867159814f84c9ff"
+    },
+    {
+      "platform": "macOS-27.2.1-arm64-arm-64bit",
+      "python": "3.12.16",
+      "backend_version": "0.2.3",
+      "source_sha256": "da4d98bb4506756e90e01e4005cc6c6067b2965c284d0fb78bb2e8bf8f7ee759",
+      "max_rss_bytes": 72630272,
+      "measurements": [
+        {
+          "open": 1,
+          "seconds": 2.149987,
+          "load_average": [
+            3.7431640625,
+            4.03759765625,
+            7.74951171875
+          ],
+          "unknown": false,
+          "input_map_sha256": "bada9cabee4014256773b4b35f0e29784a7edb525e52b7279aed6b9fc2b1faae",
+          "verification": {
+            "status": "matched",
+            "message": "Recorded checking inputs match their current bytes.",
+            "files": 12958,
+            "hashed_bytes": 2723289017,
+            "inputs_match": true
+          }
+        },
+        {
+          "open": 2,
+          "seconds": 0.761697,
+          "load_average": [
+            3.84375,
+            4.05322265625,
+            7.7333984375
+          ],
+          "unknown": false,
+          "input_map_sha256": "bada9cabee4014256773b4b35f0e29784a7edb525e52b7279aed6b9fc2b1faae",
+          "verification": {
+            "status": "matched",
+            "message": "Recorded checking inputs match their current bytes.",
+            "files": 12958,
+            "hashed_bytes": 0,
+            "inputs_match": true
+          }
+        },
+        {
+          "open": 3,
+          "seconds": 0.914304,
+          "load_average": [
+            3.84375,
+            4.05322265625,
+            7.7333984375
+          ],
+          "unknown": false,
+          "input_map_sha256": "bada9cabee4014256773b4b35f0e29784a7edb525e52b7279aed6b9fc2b1faae",
+          "verification": {
+            "status": "matched",
+            "message": "Recorded checking inputs match their current bytes.",
+            "files": 12958,
+            "hashed_bytes": 0,
+            "inputs_match": true
+          }
+        }
+      ],
+      "engine": "optimized",
+      "implementation_sha256": "516b43e3d363220991770c1473fbfdf2b2e89baf47b1024d867159814f84c9ff"
+    },
+    {
+      "platform": "macOS-27.2.1-arm64-arm-64bit",
+      "python": "3.12.16",
+      "backend_version": "0.2.3",
+      "source_sha256": "da4d98bb4506756e90e01e4005cc6c6067b2965c284d0fb78bb2e8bf8f7ee759",
+      "max_rss_bytes": 64552960,
+      "measurements": [
+        {
+          "open": 1,
+          "seconds": 8.493973,
+          "load_average": [
+            4.01611328125,
+            4.08544921875,
+            7.72314453125
+          ],
+          "unknown": false,
+          "input_map_sha256": "bada9cabee4014256773b4b35f0e29784a7edb525e52b7279aed6b9fc2b1faae",
+          "verification": {
+            "status": "matched",
+            "message": "Recorded checking inputs match their current bytes.",
+            "files": 12958,
+            "hashed_bytes": 2723289017,
+            "inputs_match": true
+          }
+        },
+        {
+          "open": 2,
+          "seconds": 5.577941,
+          "load_average": [
+            4.01318359375,
+            4.08251953125,
+            7.67919921875
+          ],
+          "unknown": false,
+          "input_map_sha256": "bada9cabee4014256773b4b35f0e29784a7edb525e52b7279aed6b9fc2b1faae",
+          "verification": {
+            "status": "matched",
+            "message": "Recorded checking inputs match their current bytes.",
+            "files": 12958,
+            "hashed_bytes": 0,
+            "inputs_match": true
+          }
+        },
+        {
+          "open": 3,
+          "seconds": 5.620695,
+          "load_average": [
+            4.091796875,
+            4.09765625,
+            7.6630859375
+          ],
+          "unknown": false,
+          "input_map_sha256": "bada9cabee4014256773b4b35f0e29784a7edb525e52b7279aed6b9fc2b1faae",
+          "verification": {
+            "status": "matched",
+            "message": "Recorded checking inputs match their current bytes.",
+            "files": 12958,
+            "hashed_bytes": 0,
+            "inputs_match": true
+          }
+        }
+      ],
+      "engine": "baseline",
+      "implementation_sha256": "0398627352fbff2f9a496d0914b21b84fb4c068762a005f5a4a02d568edbdf48"
+    }
+  ]
+}

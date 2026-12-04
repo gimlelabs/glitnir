@@ -504,13 +504,19 @@ class Fingerprints:
             try:
                 if imports:
                     # The dependencies' git states are the notebook's own.
-                    packages = self.environment().get("packages")
+                    base = self.environment()
+                    packages = base.get("packages")
+                    compared = base.get("input_verification")
+                    input_map = base.get("input_map_sha256")
                     found = environment_fingerprint(
                         self._path,
                         self._text,
                         imports,
                         packages,
                         remote=remote_identity(self._path),
+                        comparison=(
+                            (input_map, compared) if input_map and compared else None
+                        ),
                     )
                 else:
                     found = environment_fingerprint(
@@ -635,6 +641,22 @@ def build_snapshot(
                 environment,
                 compare_environment=compare_environment,
             )
+            if (
+                compare_environment
+                and environment
+                and isinstance(fingerprint, Fingerprints)
+            ):
+                verification = fingerprint.environment().get("input_verification")
+                if verification and verification["status"] == "unverified":
+                    source_views = claim_views(
+                        text, records, "", compare_environment=False
+                    )
+                    for claim, source_view in zip(project_claims, source_views):
+                        if source_view["current"] and not claim.get("not_rechecked"):
+                            claim["current"] = None
+                            claim["input_verification_message"] = verification[
+                                "message"
+                            ]
         except Exception:  # noqa: BLE001 - saved results must not break preview
             project_claims, project_non_claims = [], []
     _with_use_links(project_claims, path)

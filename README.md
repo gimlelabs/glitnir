@@ -37,12 +37,13 @@ buttons in the preview.
 - **Claim review:** **Next** and **Previous** step through the claims that need
   attention: out of date, not rechecked, containing `sorry`, resting on
   additional assumptions, or where checking stopped.
-- **Checking:** **Check saved file** replays the saved file in Lean's kernel,
-  independently of the project's compiled files, and marks each claim
+- **Checking:** **Check saved file** captures the saved source and resolved
+  inputs, independently kernel-checks the declarations, and marks each claim
   **checked**, **admitted** (it uses `sorry`) or **assumptions** (it uses extra
   axioms). Results are saved beside the notebook in `<Notebook>.glitnir.json`,
-  and stay current in another clone or on another machine with byte-identical
-  builds.
+  and remain readable after moving a checkout. Live currency compares actual
+  captured inputs; missing or unsupported provenance shows **Unverified**.
+  Lake build-input provenance remains Unverified even when compiled bytes match.
 - **Proof steps:** **Show proof steps** in the Notebook Inspector shows the tactic
   and goals before and after each step of the saved proof. An explicit recording
   is saved beside the notebook in `<Notebook>.glitnir-observations.json` and can

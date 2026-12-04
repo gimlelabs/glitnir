@@ -964,6 +964,7 @@ def _check_text(
     progress: Callable[[str], None],
     rest: str | None = None,
     acquired: Callable[[], None] = lambda: None,
+    observed_inputs: Callable[[ProjectSnapshot], None] | None = None,
     stages: StageTimes | None = None,
     job_kind: str = "check",
 ) -> Checked:
@@ -1010,6 +1011,8 @@ def _check_text(
         acquired()
         environment = _resolve(check)
         frozen = _capture(check, environment, Path(temporary).resolve(), store)
+        if observed_inputs is not None:
+            observed_inputs(frozen.snapshot)
         read = _read(check, frozen)
         compiled = _compile(check, frozen, read)
         reported = _report(check, frozen, environment, read)
@@ -1068,6 +1071,7 @@ def check_project(
     through_line: int | None = None,
     acquired: Callable[[], None] = lambda: None,
     include_error_detail: bool = False,
+    observed_inputs: Callable[[ProjectSnapshot], None] | None = None,
 ) -> CheckOutcome:
     """Check a saved file; on a later failure, check only the commands before it.
 
@@ -1143,6 +1147,7 @@ def check_project(
                     progress=progress,
                     rest=rest,
                     acquired=acquired,
+                    observed_inputs=observed_inputs,
                     stages=stages,
                 ),
                 checked_lines,
@@ -1189,6 +1194,7 @@ def check_project(
                     progress=progress,
                     rest=text[len(prefix) :] if requested else None,
                     acquired=acquired,
+                    observed_inputs=observed_inputs,
                     stages=stages,
                 ),
                 line,

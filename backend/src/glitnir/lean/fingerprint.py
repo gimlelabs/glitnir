@@ -1,15 +1,11 @@
-"""A fast identity for the environment a notebook is checked in.
+"""Portable saved-result identity, verified against actual captured input bytes.
 
-It reads small files Lean and Lake already maintain, never ``.olean`` files,
-and runs no project code. It decides whether saved results are still current;
-the full identity recorded by an explicit check stays the authority.
-
-The identity names no location: project sources are keyed by their path
-relative to the project, files and dependency states by their contents and
-commits, and each imported module by the build identity in its Lake trace
-(`trace_digest`). Saved results therefore stay current in another checkout,
-on another machine or operating system, exactly when the toolchain, sources,
-dependencies and compiled artifacts are byte-identical there.
+The preliminary v5 identity keeps normalized Lake traces and source/Git state.
+The v6 identity additionally binds the input map recorded by an explicit check.
+Readers hash actual artifacts without running Lean, Lake or project code. Local
+stat signatures accelerate subsequent comparisons but never enter saved digests.
+Missing provenance is unverified. Byte equality alone cannot establish that a
+Lake build reflects all its source/data inputs; those projects remain unverified.
 """
 
 import hashlib
@@ -30,6 +26,13 @@ from glitnir.lean import (
     project_inspection,
     provider_lean,
 )
+from glitnir.lean.checked_inputs import (
+    InputManifest,
+    InputVerification,
+)
+from glitnir.lean.checked_inputs import identity as input_identity
+from glitnir.lean.checked_inputs import load_manifest
+from glitnir.lean.checked_inputs import verify as verify_inputs
 from glitnir.lean.lexing import code_tokens, scan
 from glitnir.lean.project import describe_project, read_regular
 
@@ -251,6 +254,8 @@ class FingerprintRecord(_Identity):
     sha256: str
     stable_sha256: str
     unknown: bool
+    input_verification: NotRequired[InputVerification]
+    input_map_sha256: NotRequired[str]
 
 
 def git_state(
@@ -280,7 +285,7 @@ def git_state(
         for k, v in os.environ.items()
         if not k.startswith("GIT_") and k != "GLITNIR_TASKVALET_TOKEN"
     }
-    env.update(GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0", LC_ALL="C")
+    env.update({"GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"})
     reasons: list[str] = []
 
     def git(cap: float, *args: str) -> str | None:
@@ -728,7 +733,7 @@ def checker_identity() -> CheckerIdentity:
     }
 
 
-def environment_fingerprint(
+def preliminary_fingerprint(
     source: Path,
     text: str,
     imports: tuple[str, ...] = (),
@@ -857,6 +862,136 @@ def environment_fingerprint(
     }
 
 
+def header_identity(text: str) -> str:
+    """Bind an input map to the exact understood import header, not later proofs."""
+    words = header_words(text)
+    if words is None:
+        raise ValueError("The source import header could not be understood")
+    return hashlib.sha256(json.dumps(words).encode()).hexdigest()
+
+
+def bind_checked_inputs(
+    preliminary: FingerprintRecord,
+    manifest: InputManifest | None,
+    text: str,
+    imports: tuple[str, ...] = (),
+    *,
+    compare: bool = True,
+    source: Path | None = None,
+    comparison: tuple[str, InputVerification] | None = None,
+) -> FingerprintRecord:
+    """Combine the preliminary identity with captured contents, failing closed.
+
+    A writer uses the actual capture's expected digests. A reader compares the
+    recorded files without invoking Lake or the project's code. Unsupported
+    scopes and absent provenance never match a saved result.
+    """
+    verification: InputVerification = {
+        "status": "unverified",
+        "message": "Actual checking inputs have not been recorded.",
+        "files": 0,
+        "hashed_bytes": 0,
+        "inputs_match": None,
+    }
+    try:
+        if preliminary.get("execution"):
+            raise ValueError("Remote checking inputs cannot be verified locally.")
+        if manifest is not None:
+            if manifest["header"] != header_identity(text):
+                raise ValueError(
+                    "The recorded input map belongs to another import header."
+                )
+            if any(module not in manifest["modules"] for module in imports):
+                raise ValueError(
+                    "Additional provider imports have no recorded input map."
+                )
+            if compare:
+                if source is None:
+                    raise ValueError("The checking input roots are unavailable.")
+                project = describe_project(source)
+                roots = {"toolchain": project_inspection._toolchain()}
+                if project["kind"] == "lake":
+                    roots["project"] = Path(project["root"])
+                verification = (
+                    comparison[1].copy()
+                    if comparison is not None
+                    and comparison[0] == input_identity(manifest)
+                    else verify_inputs(manifest, roots)
+                )
+            elif manifest["unsupported"] or "project" in manifest["inventory"]:
+                verification["message"] = (
+                    manifest["unsupported"][0]
+                    if manifest["unsupported"]
+                    else "Lake build-input provenance is unverified."
+                )
+                verification["inputs_match"] = True
+            else:
+                verification.update(
+                    {
+                        "status": "matched",
+                        "inputs_match": True,
+                        "message": "Actual checking inputs were captured.",
+                    }
+                )
+    except (OSError, ValueError) as error:
+        verification["message"] = str(error)
+    content = input_identity(manifest) if manifest is not None else "unrecorded"
+    known = not preliminary["unknown"] and verification["status"] == "matched"
+    portable = {
+        "preliminary": preliminary["stable_sha256"],
+        "inputs": content,
+        "comparison": verification["status"],
+        "observed": verification.get("observed_sha256"),
+        # A Lean elaborator can read the entire frozen source, including text
+        # below an earlier claim. Supported currentness therefore binds it all.
+        "source": (
+            hashlib.sha256(text.replace("\r\n", "\n").encode()).hexdigest()
+            if manifest is not None and "project" not in manifest["inventory"]
+            else None
+        ),
+    }
+    stable = hashlib.sha256(
+        b"glitnir.environment-fingerprint/v6\0"
+        + json.dumps(portable, sort_keys=True).encode()
+    ).hexdigest()
+    digest = (
+        stable
+        if known
+        else hashlib.sha256(stable.encode() + secrets.token_bytes(16)).hexdigest()
+    )
+    return {
+        **preliminary,
+        "sha256": digest,
+        "stable_sha256": stable,
+        "unknown": not known,
+        "input_verification": verification,
+        "input_map_sha256": content,
+    }
+
+
+def environment_fingerprint(
+    source: Path,
+    text: str,
+    imports: tuple[str, ...] = (),
+    known_packages: list[PackageState] | None = None,
+    remote: RemoteIdentity | None = None,
+    *,
+    comparison: tuple[str, InputVerification] | None = None,
+) -> FingerprintRecord:
+    """Verify recorded actual inputs before calling a saved result current."""
+    preliminary = preliminary_fingerprint(
+        source, text, imports, known_packages, remote=remote
+    )
+    return bind_checked_inputs(
+        preliminary,
+        load_manifest(source),
+        text,
+        imports,
+        source=source,
+        comparison=comparison,
+    )
+
+
 def _exists(path: Path) -> bool:
     """Whether something is at `path`; True when that cannot be told."""
     try:
@@ -898,6 +1033,14 @@ def unknown_git_note(fingerprint: FingerprintRecord) -> str | None:
     if traces:
         shown = ", ".join(traces[:5]) + (", …" if len(traces) > 5 else "")
         notes.append(f"Could not read the build traces of {shown}")
+    verification = fingerprint.get("input_verification")
+    if verification and verification["status"] != "matched":
+        notes.append(verification["message"].rstrip("."))
     if not notes:
         return None
-    return "; ".join(notes) + "; results are saved as out of date."
+    suffix = (
+        "; saved-result freshness is unverified."
+        if verification and verification["status"] == "unverified"
+        else "; results are saved as out of date."
+    )
+    return "; ".join(notes) + suffix

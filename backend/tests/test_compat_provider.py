@@ -25,6 +25,7 @@ from conftest import (
     settle,
 )
 
+from glitnir.lean.project_snapshot import SnapshotError
 from glitnir.notebook.check_records import load_records
 from glitnir.notebook.directives import (
     decision_directives,
@@ -205,8 +206,9 @@ def test_live_frozen_provider_runs_through_the_core(
     saved sidecars, is served by the editor's preview service with the frozen
     wheel discovered through its entry point. Its evidence, decision and view
     run through the service's entry points, as the editor's routes call them,
-    and save what 0.2.3 saved: the evidence snapshot, the decision outcome
-    (whose block the kernel check accepts) and the drawing's SVG.
+    and retain the evidence snapshot, kernel-checked decision outcome and
+    drawing's SVG. Missing actual-input provenance leaves these historical,
+    not Current, and refuses candidate acceptance.
     """
     monkeypatch.delenv(FAIL_VARIABLE, raising=False)
     monkeypatch.delenv("GLITNIR_EXECUTION_BACKEND", raising=False)
@@ -228,13 +230,17 @@ def test_live_frozen_provider_runs_through_the_core(
         settle(service, timeout=RUN_SECONDS)
         drawing = _drawn(service, view["cell"], view["line"])
         snapshot = service.snapshot()
+        with pytest.raises(SnapshotError, match="out of date"):
+            service.decision_candidate(decision["key"])
     finally:
         service.close()
 
     [evidence_card] = snapshot["evidence"]
-    assert evidence_card["run_error"] is None, evidence_card
+    assert "unverified" in evidence_card["run_error"], evidence_card
+    assert evidence_card["status"] == "stale"
     [decision_card] = snapshot["decisions"]
-    assert decision_card["run_error"] is None, decision_card
+    assert "unverified" in decision_card["run_error"], decision_card
+    assert decision_card["status"] == "stale"
     records = load_records(source)
     assert records is not None
     saved = records["evidence"][evidence["key"]]["snapshot"]
@@ -244,5 +250,5 @@ def test_live_frozen_provider_runs_through_the_core(
     assert decided["verification"]["status"] == "checked"
     [frozen_drawing] = frozen["views"].values()
     assert drawing.get("svg") == frozen_drawing["drawing"]["svg"], drawing
-    assert not drawing.get("uncertain")
+    assert drawing.get("uncertain") is True
     assert source.read_text(encoding="utf-8") == text

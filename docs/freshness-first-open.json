@@ -1,0 +1,73 @@
+{
+  "date": "2026-12-04",
+  "scope": "First-process and repeated fingerprint/input verification, not complete editor opening latency",
+  "hardware": {
+    "logical_cpus": 8,
+    "memory_bytes": 25769803776
+  },
+  "measured_wheel_sha256": "e158fbc32bc2a2ae6db7dcdb0553e023f6488a5740f0d845c669cb195d7e2365",
+  "qualification": "Contended failure-path measurement only. All comparisons exceeded the 90-second guard; normal-load complete-input latency remains unqualified. OS caches were not flushed.",
+  "result": {
+    "platform": "macOS-27.2.1-arm64-arm-64bit",
+    "python": "3.12.16",
+    "backend_version": "0.2.3",
+    "source_sha256": "da4d98bb4506756e90e01e4005cc6c6067b2965c284d0fb78bb2e8bf8f7ee759",
+    "max_rss_bytes": 45432832,
+    "measurements": [
+      {
+        "open": 1,
+        "seconds": 91.062407,
+        "load_average": [
+          55.6494140625,
+          41.43115234375,
+          31.41455078125
+        ],
+        "unknown": true,
+        "input_map_sha256": "bada9cabee4014256773b4b35f0e29784a7edb525e52b7279aed6b9fc2b1faae",
+        "verification": {
+          "status": "unverified",
+          "message": "Checking inputs could not be verified: Checking input inventory exceeded its traversal limit.",
+          "files": 12958,
+          "hashed_bytes": 2723289017,
+          "inputs_match": null
+        }
+      },
+      {
+        "open": 2,
+        "seconds": 94.565202,
+        "load_average": [
+          123.90869140625,
+          66.74658203125,
+          42.14013671875
+        ],
+        "unknown": true,
+        "input_map_sha256": "bada9cabee4014256773b4b35f0e29784a7edb525e52b7279aed6b9fc2b1faae",
+        "verification": {
+          "status": "unverified",
+          "message": "Checking inputs could not be verified: Input comparison exceeded its time limit.",
+          "files": 12958,
+          "hashed_bytes": 0,
+          "inputs_match": null
+        }
+      },
+      {
+        "open": 3,
+        "seconds": 93.001093,
+        "load_average": [
+          138.51806640625,
+          86.61328125,
+          52.28564453125
+        ],
+        "unknown": true,
+        "input_map_sha256": "bada9cabee4014256773b4b35f0e29784a7edb525e52b7279aed6b9fc2b1faae",
+        "verification": {
+          "status": "unverified",
+          "message": "Checking inputs could not be verified: Checking input inventory exceeded its traversal limit.",
+          "files": 12958,
+          "hashed_bytes": 0,
+          "inputs_match": null
+        }
+      }
+    ]
+  }
+}

@@ -304,7 +304,16 @@ def test_project_check_is_explicit_historical_and_cancelled(tmp_path, monkeypatc
     started, finish = threading.Event(), threading.Event()
     calls = []
 
-    def check(source, *, expected_sha256, cancel, progress, through_line, acquired):
+    def check(
+        source,
+        *,
+        expected_sha256,
+        cancel,
+        progress,
+        through_line,
+        acquired,
+        observed_inputs,
+    ):
         calls.append(source)
         assert through_line is None, "a check of the whole file by default"
         progress("Checking saved file")
@@ -358,7 +367,16 @@ def test_a_check_saves_the_environment_it_compiled_in(
     environment = {"sha256": first}
     patch_fingerprint(lambda *a: dict(environment))
 
-    def check(source, *, expected_sha256, cancel, progress, through_line, acquired):
+    def check(
+        source,
+        *,
+        expected_sha256,
+        cancel,
+        progress,
+        through_line,
+        acquired,
+        observed_inputs,
+    ):
         environment["sha256"] = second  # changed while the check waited
         acquired()
         result = fake_result(expected_sha256)
@@ -551,8 +569,11 @@ def test_close_waits_for_worker_start(tmp_path, monkeypatch):
     assert closed.is_set()
 
 
-def test_check_saves_records_and_shows_claim_cells(tmp_path, monkeypatch):
+def test_check_saves_records_and_shows_claim_cells(
+    tmp_path, monkeypatch, patch_fingerprint
+):
     """After a check, the claim's lines become a claim cell with a current result."""
+    patch_fingerprint(lambda *a: {"sha256": FP})
     import hashlib
 
     from glitnir.service import preview as source_preview
@@ -615,8 +636,11 @@ def test_saved_claim_can_supply_a_hoare_display(tmp_path, monkeypatch):
         service.close()
 
 
-def test_checked_examples_show_their_statement_and_non_claims(tmp_path, monkeypatch):
+def test_checked_examples_show_their_statement_and_non_claims(
+    tmp_path, monkeypatch, patch_fingerprint
+):
     """An example claim carries its checked statement; others are marked."""
+    patch_fingerprint(lambda *a: {"sha256": FP})
     import hashlib
 
     from glitnir.service import preview as source_preview
@@ -716,6 +740,7 @@ def test_snapshot_survives_a_fingerprint_failure(
     tmp_path, monkeypatch, patch_fingerprint
 ):
     """A failed fingerprint matches nothing: saved claims show, out of date."""
+    patch_fingerprint(lambda *a: {"sha256": FP})
     import hashlib
 
     from glitnir.service import preview as source_preview
@@ -864,15 +889,21 @@ def _saved_then(tmp_path, monkeypatch, later):
     return saved, claim
 
 
-def test_unavailable_recheck_marks_saved_claims_out_of_date(tmp_path, monkeypatch):
+def test_unavailable_recheck_marks_saved_claims_out_of_date(
+    tmp_path, monkeypatch, patch_fingerprint
+):
     """A fresh check that could not run must not leave cards shown as current."""
+    patch_fingerprint(lambda *a: {"sha256": FP})
     later = {"status": "unavailable", "message": "build failed", "theorems": []}
     saved, claim = _saved_then(tmp_path, monkeypatch, later)
     assert saved["current"] is True
     assert claim["current"] is False
 
 
-def test_cancelled_recheck_keeps_saved_claims_current(tmp_path, monkeypatch):
+def test_cancelled_recheck_keeps_saved_claims_current(
+    tmp_path, monkeypatch, patch_fingerprint
+):
+    patch_fingerprint(lambda *a: {"sha256": FP})
     later = {
         "status": "unavailable",
         "message": "Project check cancelled.",
@@ -882,8 +913,11 @@ def test_cancelled_recheck_keeps_saved_claims_current(tmp_path, monkeypatch):
     assert claim["current"] is True
 
 
-def test_busy_recheck_keeps_saved_claims_current(tmp_path, monkeypatch):
+def test_busy_recheck_keeps_saved_claims_current(
+    tmp_path, monkeypatch, patch_fingerprint
+):
     """A check refused because another Lean run holds the slot says nothing."""
+    patch_fingerprint(lambda *a: {"sha256": FP})
     from glitnir.lean.project_snapshot import SLOT_BUSY
 
     assert SLOT_BUSY == "Another Lean run is in progress; retry when it finishes."
@@ -1105,8 +1139,8 @@ def test_view_renders_once_per_source(
     service = view_service(tmp_path, monkeypatch)
     draw_each_alone(render)
     cell = service.snapshot()["views"][0]["cell"]
-    assert drawn_view(service, cell, 4) == {"svg": "<svg/>"}
-    assert service.view(cell, 4) == {"svg": "<svg/>"}
+    assert drawn_view(service, cell, 4) == {"svg": "<svg/>", "uncertain": True}
+    assert service.view(cell, 4) == {"svg": "<svg/>", "uncertain": True}
     assert len(calls) == 1
     assert calls[0]["using"] == ("a", "b") and calls[0]["line"] == 4
     assert calls[0]["expected_sha256"] == service.snapshot()["sha256"]
@@ -1186,11 +1220,14 @@ def test_a_view_request_never_waits_for_lean(
     assert other == {**waiting, "job": other["job"]} and other["job"] != job
     finish.set()
     settle(service)
-    assert service.view_job(job) == {"svg": "<svg>3</svg>"}
-    assert service.view_job(job) == {"svg": "<svg>3</svg>"}, "as often as asked"
-    assert service.view(cell, 3) == {"svg": "<svg>3</svg>"}
-    assert service.view_job(other["job"]) == {"svg": "<svg>4</svg>"}
-    assert service.view(cell, 4) == {"svg": "<svg>4</svg>"}
+    assert service.view_job(job) == {"svg": "<svg>3</svg>", "uncertain": True}
+    assert service.view_job(job) == {
+        "svg": "<svg>3</svg>",
+        "uncertain": True,
+    }, "as often as asked"
+    assert service.view(cell, 3) == {"svg": "<svg>3</svg>", "uncertain": True}
+    assert service.view_job(other["job"]) == {"svg": "<svg>4</svg>", "uncertain": True}
+    assert service.view(cell, 4) == {"svg": "<svg>4</svg>", "uncertain": True}
     assert calls == [3, 4]
     assert service.view_job("0" * 32) == {
         "error": source_views.UNKNOWN_JOB,
@@ -1219,7 +1256,7 @@ def test_polling_a_job_reads_no_notebook(
         dataclasses.replace(service._views._context, text=forbidden),
     )
     patch_fingerprint(forbidden)
-    assert service.view_job(job) == {"svg": "<svg/>"}
+    assert service.view_job(job) == {"svg": "<svg/>", "uncertain": True}
 
 
 def test_an_unknown_environment_draws_once_and_says_so(
@@ -1254,8 +1291,9 @@ def test_an_unknown_environment_draws_once_and_says_so(
 
 
 def test_a_known_environment_needs_no_label(
-    tmp_path: Path, monkeypatch, draw_each_alone
+    tmp_path: Path, monkeypatch, draw_each_alone, patch_fingerprint
 ) -> None:
+    patch_fingerprint(lambda *a: {"sha256": FP})
     draw_each_alone(lambda path, **o: {"svg": "<svg/>"})
     service = view_service(tmp_path, monkeypatch)
     cell = service.snapshot()["views"][0]["cell"]
@@ -1335,7 +1373,7 @@ def test_stop_cancels_only_that_cards_view(
     settle(service)
     # Not transient: the reader asked for it, so nothing redraws it unasked.
     assert service.view_job(job) == {"error": source_views.VIEW_CANCELLED}
-    assert drawn_view(service, cell, 4) == {"svg": "<svg/>"}
+    assert drawn_view(service, cell, 4) == {"svg": "<svg/>", "uncertain": True}
     assert len(calls) == 2
 
 

@@ -9,17 +9,20 @@ from pathlib import Path
 from typing import Any, Callable
 
 from glitnir.execution import check_remote, from_environment, remote_identity
+from glitnir.lean.checked_inputs import InputManifest, record, save_manifest
 from glitnir.lean.environment import MAX_SOURCE_BYTES
 from glitnir.lean.fingerprint import (
     Fingerprint,
     FingerprintRecord,
-    environment_fingerprint,
-    unknown_git_note,
+    bind_checked_inputs,
+    header_identity,
 )
+from glitnir.lean.fingerprint import preliminary_fingerprint as environment_fingerprint
+from glitnir.lean.fingerprint import unknown_git_note
 from glitnir.lean.project import describe_project, read_regular
 from glitnir.lean.project_checking import check_project, through_line_end
 from glitnir.lean.project_inspection import Inspection, inspect_project, lean_support
-from glitnir.lean.project_snapshot import SnapshotError
+from glitnir.lean.project_snapshot import ProjectSnapshot, SnapshotError
 from glitnir.lean.results import CheckOutcome, with_message
 from glitnir.notebook.check_records import (
     load_records,
@@ -385,6 +388,19 @@ class SourcePreviewService:
                 self.path, text, remote=remote_identity(self.path)
             )
             compiled: list[FingerprintRecord] = []
+            captured: list[InputManifest] = []
+
+            def observed(snapshot: ProjectSnapshot) -> None:
+                # Unsupported freshness metadata must not change proof authority.
+                captured.clear()
+                try:
+                    captured.append(
+                        record(
+                            snapshot, self.path, header_identity(text), cancel=cancel
+                        )
+                    )
+                except (OSError, ValueError, UnicodeError):
+                    pass
 
             def acquired() -> None:
                 # Retaken once the check holds the Lean slot, before it reads
@@ -423,9 +439,14 @@ class SourcePreviewService:
                     progress=progress,
                     through_line=through_line,
                     acquired=acquired,
+                    observed_inputs=observed,
                 )
             if compiled:
                 environment = compiled[0]
+            manifest = captured[-1] if captured else None
+            environment = bind_checked_inputs(
+                environment, manifest, text, compare=False
+            )
             fingerprint = environment["sha256"]
             unknown = unknown_git_note(environment)
             if result.get("status") == "unavailable":
@@ -452,6 +473,8 @@ class SourcePreviewService:
                         records = records_from_check(
                             text, result, fingerprint, previous
                         )
+                        if manifest is not None:
+                            save_manifest(self.path, manifest)
                         save_records(self.path, records)
                     if unknown:
                         result = with_message(

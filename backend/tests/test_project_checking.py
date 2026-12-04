@@ -583,9 +583,9 @@ def test_live_check_through_the_first_of_two_claims(prepared_lean_project):
     assert check["withheld"]["through_line"] == 3
     assert snapshot["project_withheld"]["from_line"] == 4
     first, second = snapshot["project_claims"]
-    assert (first["name"], first["current"]) == ("first", True)
+    assert (first["name"], first["current"]) == ("first", None)
     assert "not_rechecked" not in first
-    assert (second["name"], second["current"]) == ("second", True)
+    assert (second["name"], second["current"]) == ("second", False)
     assert second["not_rechecked"] is True
     # A cut where Lean would read the proof on is never checked shortened:
     # it moves back to the end of the command before.

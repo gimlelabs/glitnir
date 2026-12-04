@@ -512,9 +512,10 @@ def test_evidence_saved_under_unknown_git_state_explains_it(
 
 
 def test_a_check_through_a_claim_shows_later_claims_not_rechecked(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, patch_fingerprint
 ):
     """The preview asks for lines 1..N; later saved results stay, marked."""
+    patch_fingerprint(lambda *a: {"sha256": FP})
     import hashlib
 
     from glitnir.service import preview as source_preview
@@ -603,8 +604,11 @@ def test_a_check_through_the_last_line_is_a_check_of_the_whole_file(
     assert snapshot["preview"]["check"]["through_line"] is None
 
 
-def test_a_claim_cell_takes_in_a_continuation_of_its_command(tmp_path):
+def test_a_claim_cell_takes_in_a_continuation_of_its_command(
+    tmp_path, patch_fingerprint
+):
     """C1: a line continuing a saved claim's command joins its cell."""
+    patch_fingerprint(lambda *a: {"sha256": FP})
     from glitnir.notebook.check_records import records_from_check, save_records
     from glitnir.service.preview import SourcePreviewService
 
@@ -641,8 +645,9 @@ def test_a_claim_cell_takes_in_a_continuation_of_its_command(tmp_path):
     assert "|>.trans sorry" in cell["text"]
 
 
-def test_indented_claims_keep_their_own_cells(tmp_path):
+def test_indented_claims_keep_their_own_cells(tmp_path, patch_fingerprint):
     """N1: claims indented in a namespace are cells of their own, current."""
+    patch_fingerprint(lambda *a: {"sha256": FP})
     from glitnir.notebook.check_records import records_from_check, save_records
     from glitnir.service.preview import SourcePreviewService
 

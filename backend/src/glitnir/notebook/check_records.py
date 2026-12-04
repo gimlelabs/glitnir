@@ -244,6 +244,7 @@ class ClaimView(TypedDict):
     status: str
     axioms: list[Axiom]
     current: bool | None
+    input_verification_message: NotRequired[str]
     type: NotRequired[str]
     type_sha256: NotRequired[str]
     type_shortened: NotRequired[Literal[True]]

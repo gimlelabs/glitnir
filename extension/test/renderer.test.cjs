@@ -4795,6 +4795,24 @@ test('a linked notebook of another Lake project shows saved results as not compa
   } finally { window.close(); }
 });
 
+test('unverified input provenance is named on cards, summaries and proof graphs', async () => {
+  const snapshot = projectNotebook();
+  const saved = snapshot.project_claims[0];
+  saved.current = null;
+  saved.input_verification_message = 'Build-input provenance is unavailable <unsafe>.';
+  const window = await renderSnapshot(snapshot);
+  try {
+    const card = window.document.querySelector(`[data-claim="${saved.name}"]`);
+    assert.match(card.textContent, /Unverified/);
+    assert.match(card.textContent, /Build-input provenance is unavailable <unsafe>/);
+    assert.equal(card.querySelector('unsafe'), null, 'the explanation is escaped');
+    assert.match(window.document.getElementById('subline').textContent, /1 unverified/i);
+    assert.doesNotMatch(card.textContent, /another Lake project/);
+    const graph = window.glitnirWorkbench.claimGraphModel(snapshot);
+    assert.match(graph.byId.get(`local:${saved.name}`).status, /Unverified/);
+  } finally { window.close(); }
+});
+
 test('proof goals reuse a finished observation of the saved file and only cancel what they started', async () => {
   const snapshot = projectNotebook();
   const messages = [];

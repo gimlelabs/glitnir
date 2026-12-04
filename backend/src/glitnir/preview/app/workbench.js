@@ -419,7 +419,7 @@
     const through = UI.data.project_withheld?.through_line;
     const notRechecked = saved.not_rechecked ? `<div class="note-line" data-tone="muted">${icon('branch')}<span>Not rechecked: ${Number.isSafeInteger(through) ? `the last check covered lines 1–${esc(through)} only, so this` : 'this'} is the result of an earlier check.</span></div>` : '';
     const compatibility = walkthroughUnchecked() ? `<div class="note-line walkthrough-compatibility" data-tone="muted">${icon('branch')}<span>${esc(walkthroughMessage())}</span></div>` : '';
-    const note = compatibility + notRechecked + (saved.current === null ? `<div class="note-line" data-tone="muted">${icon('branch')}<span>${NOT_COMPARED}</span></div>`
+    const note = compatibility + notRechecked + (saved.current === null ? `<div class="note-line" data-tone="muted">${icon('branch')}<span>${saved.input_verification_message ? esc('Unverified: ' + saved.input_verification_message) : NOT_COMPARED}</span></div>`
       : saved.current ? '' : `<div class="note-line" data-tone="amber">${icon('branch')}<span>Out of date: ${recorded() ? 'the saved source above this claim changed since it was checked.' : `the saved source above this claim or its environment changed since it was checked.${leanOff() || walkthroughUnchecked() ? '' : ' Check the saved file to update it.'}`}</span></div>`);
     return `<section class="cell project-claim" id="cell-${esc(saved.name)}" data-claim="${esc(saved.name)}">
       <article class="claim card-${presentation.kind}" data-tone="${toneOf(c)}" data-selected="${UI.selected === saved.name}" aria-label="${esc(presentation.label)} ${esc(c.label)}">
@@ -671,14 +671,14 @@
   const NOT_COMPARED = 'Saved result, not compared with this project’s environment: this notebook belongs to another Lake project. Open it in its own preview to check it.';
   // A result current only as recorded says so wherever a current one says nothing.
   const asRecorded = saved => recorded() && saved.current === true;
-  const currencyPillHTML = saved => saved.current === null ? '<span class="pill" data-tone="muted">Not compared</span>' : asRecorded(saved) ? '<span class="pill" data-tone="muted">As recorded</span>' : saved.current ? '' : '<span class="pill" data-tone="amber">Out of date</span>';
+  const currencyPillHTML = saved => saved.current === null ? `<span class="pill" data-tone="muted">${saved.input_verification_message ? 'Unverified' : 'Not compared'}</span>` : asRecorded(saved) ? '<span class="pill" data-tone="muted">As recorded</span>' : saved.current ? '' : '<span class="pill" data-tone="amber">Out of date</span>';
   const currencyNoted = saved => saved.current !== true || recorded();
-  const currencyText = saved => (saved.current === null ? 'not compared' : saved.current ? (recorded() ? 'as recorded' : 'current') : 'out of date') + (saved.not_rechecked ? ' · not rechecked by the last check' : '');
+  const currencyText = saved => (saved.current === null ? (saved.input_verification_message ? 'unverified' : 'not compared') : saved.current ? (recorded() ? 'as recorded' : 'current') : 'out of date') + (saved.not_rechecked ? ' · not rechecked by the last check' : '');
   const toneOf = c => walkthroughUnchecked() ? statusOf(c).tone : (c.project && !c.project.current ? 'amber' : c.project && asRecorded(c.project) ? 'muted' : statusOf(c).tone);
   // Section summaries count a project result's status and, apart, whether it
   // is out of date.
   const summariesOf = (c, staticPage) => [statusOf(c, staticPage), ...(c.project && c.project.current === false ? [{key: 'out-of-date', label: 'Out of date', tone: 'amber'}] : []),
-    ...(c.project && c.project.current === null ? [{key: 'not-compared', label: 'Not compared', tone: 'muted'}] : []),
+    ...(c.project && c.project.current === null ? [{key: c.project.input_verification_message ? 'unverified' : 'not-compared', label: c.project.input_verification_message ? 'Unverified' : 'Not compared', tone: 'muted'}] : []),
     ...(c.project && asRecorded(c.project) ? [{key: 'as-recorded', label: 'As recorded', tone: 'muted'}] : []),
     ...(c.project?.not_rechecked ? [{key: 'not-rechecked', label: 'Not rechecked', tone: 'muted'}] : [])];
   // Colour only: the text is the exact source. Comments are matched first so
