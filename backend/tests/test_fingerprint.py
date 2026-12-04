@@ -1147,7 +1147,7 @@ def _whole_trace_digest(path: Path) -> str:
 
 
 def test_live_fingerprint_is_portable_across_checkouts(
-    prepared_lean_project, project_toolchain, tmp_path
+    prepared_lean_project, project_toolchain, tmp_path, regular_input_toolchain
 ):
     """Captured-byte comparison is portable; Lake build provenance stays unverified.
 

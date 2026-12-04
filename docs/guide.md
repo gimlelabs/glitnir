@@ -57,7 +57,9 @@ Missing or unsupported input provenance shows **Unverified**, with an explanatio
 the previous proof verdict remains historical. Lake projects currently show
 Unverified even when captured bytes match: this does not establish that compiled
 imports reflect every source or embedded data input. Build-time provenance is
-still needed for that. Toolchain-only checks can be Current when their captured
+still needed for that. Toolchain library symlinks (including those in the Linux
+vendor distribution) also remain Unverified; independent proof checks still run.
+Toolchain-only checks can be Current when their captured
 inputs and whole saved source match. First open hashes the captured files; later opens
 in the same backend reuse unchanged file hashes. Input maps use relative names
 and content digests so they can be compared after moving a checkout.

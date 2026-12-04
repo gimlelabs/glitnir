@@ -403,6 +403,54 @@ def project_toolchain(request):
     return toolchain
 
 
+@pytest.fixture(scope="session")
+def regular_toolchain_factory(tmp_path_factory):
+    """Materialize vendor links only for full-match positive controls.
+
+    The installed tree is never changed. Only capture-selected libraries and
+    the real lean/lake binaries are copied; native checks still run those bytes.
+    Separate unsafe-link tests retain the production Unverified behavior.
+    """
+    from glitnir.lean.project_inspection import _toolchain_directory
+
+    copies = {}
+
+    def materialize(original):
+        links = [p for p in (original / "lib").rglob("*") if p.is_symlink()]
+        if original in copies:
+            return copies[original]
+        assert all(p.resolve().is_relative_to(original) for p in links)
+        root = (
+            tmp_path_factory.mktemp("regular-toolchain")
+            / "toolchains"
+            / _toolchain_directory()
+        )
+        (root / "bin").mkdir(parents=True)
+        for name in ("lean", "lake"):
+            shutil.copy2(original / "bin" / name, root / "bin" / name)
+        shutil.copytree(
+            original / "lib",
+            root / "lib",
+            symlinks=False,
+            ignore=lambda _directory, names: [
+                name for name in names if Path(name).suffix in (".a", ".ilean", ".tbd")
+            ],
+        )
+        copies[original] = root
+        return root
+
+    return materialize
+
+
+@pytest.fixture
+def regular_input_toolchain(project_toolchain, regular_toolchain_factory, monkeypatch):
+    """Select a real no-link capture tree for native full-input-match controls."""
+    regular = regular_toolchain_factory(project_toolchain)
+    if regular != project_toolchain:
+        monkeypatch.setenv("ELAN_HOME", str(regular.parent.parent))
+    return regular
+
+
 def build_example_project(root, toolchain, helper=EXAMPLE_HELPER):
     """Write and build the minimal `Example` project at `root`.
 

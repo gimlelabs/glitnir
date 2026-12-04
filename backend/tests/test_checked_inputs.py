@@ -509,3 +509,19 @@ def test_directory_identity_inventory_is_bounded(checked_input_capture, monkeypa
     result = inputs.verify(manifest, roots)
     assert result["status"] == "unverified"
     assert "directory limit" in result["message"]
+
+
+def test_positive_control_materializes_vendor_links_without_changing_originals(
+    project_snapshot_inputs, regular_toolchain_factory
+):
+    _, original, _, _, _ = project_snapshot_inputs
+    (original / "bin/lake").write_bytes(b"inert lake")
+    library = original / "lib/lean/Lean.olean"
+    alias = library.with_name("Alias.olean")
+    alias.symlink_to(library.name)
+    copied = regular_toolchain_factory(original)
+    assert copied != original
+    assert alias.is_symlink()
+    assert not (copied / "lib/lean/Alias.olean").is_symlink()
+    assert (copied / "lib/lean/Alias.olean").read_bytes() == library.read_bytes()
+    assert regular_toolchain_factory(original) == copied

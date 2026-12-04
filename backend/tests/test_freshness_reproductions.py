@@ -6,6 +6,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from glitnir.lean.checked_inputs import record, save_manifest
 from glitnir.lean.fingerprint import (
     bind_checked_inputs,
@@ -17,6 +19,8 @@ from glitnir.lean.project_checking import check_project
 from glitnir.lean.replay_cache import MODULE_SUFFIXES
 from glitnir.notebook.check_records import records_from_check, save_records
 from glitnir.service.preview import SourcePreviewService
+
+pytestmark = pytest.mark.usefixtures("regular_input_toolchain")
 
 
 def _build(root: Path, toolchain: Path, module: str) -> None:

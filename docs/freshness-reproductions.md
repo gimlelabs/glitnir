@@ -142,3 +142,27 @@ pending/Unverified state, cancellation and bounded coalescing. A smaller capture
 inventory needs authoritative access/provenance evidence; inferred trace paths
 or a time-based cache cannot replace actual input validation. Representative
 Mathlib bytes and multiple open notebooks still need qualification.
+
+
+## Linux vendor layout and supported positive controls
+
+The first isolated Linux measurement found a real support boundary:
+`libLLVM-23.so` in Lean's vendor distribution is a symlink. Production correctly
+stays Unverified. The [raw stock-layout result](freshness-linux-vendor-links.json)
+reported 2.741 seconds initially and 0.840/0.847 seconds on repeats at load 1.07,
+but stopped at that link. Those numbers do not qualify complete-input latency.
+
+The full-match CI benchmark and native positive controls now use a disposable
+materialized-toolchain copy: the genuine Lean/Lake binaries and capture-selected
+library bytes are copied, with links materialized and originals left intact.
+No fingerprint rule, proof verdict or runtime rejection is stubbed for these
+controls. Negative link tests still require Unverified. The complete-input
+benchmark artifact must be labelled **materialized-toolchain positive control**;
+it does not establish that a stock linked Linux installation can show Current.
+Supporting recorded, root-confined trusted-toolchain aliases is separate future
+work. Until then, linked installations retain independent check verdicts without
+verified-current currency.
+
+Native provider regressions also explicitly preserve real computed evidence and
+kernel-checked candidate verdict/type while requiring stale/historical currency
+and refusing candidate acceptance when actual input provenance is unavailable.

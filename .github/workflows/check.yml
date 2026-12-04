@@ -232,14 +232,27 @@ jobs:
         run: |
           .venv/bin/python - <<'PY'
           import os
+          import shutil
           import threading
           from pathlib import Path
           from glitnir.lean.checked_inputs import record, save_manifest
           from glitnir.lean.fingerprint import header_identity
-          from glitnir.lean.project_inspection import _toolchain
+          from glitnir.lean.project_inspection import _toolchain, _toolchain_directory
           from glitnir.lean.project_snapshot import capture
+          installed = _toolchain()
           root = Path(os.environ["RUNNER_TEMP"]) / "freshness-benchmark"
           root.mkdir()
+          # Vendor links remain unsupported in production. Materialize the
+          # genuine captured bytes in this disposable full-match control.
+          toolchain = root / "elan" / "toolchains" / _toolchain_directory()
+          (toolchain / "bin").mkdir(parents=True)
+          links = [p for p in (installed / "lib").rglob("*") if p.is_symlink()]
+          assert all(p.resolve().is_relative_to(installed) for p in links)
+          for name in ("lean", "lake"):
+              shutil.copy2(installed / "bin" / name, toolchain / "bin" / name)
+          shutil.copytree(installed / "lib", toolchain / "lib", symlinks=False,
+              ignore=lambda _d, names: [n for n in names if Path(n).suffix in (".a", ".ilean", ".tbd")])
+          os.environ["ELAN_HOME"] = str(root / "elan")
           source = root / "Plain.lean"
           text = "theorem plain : True := True.intro\n"
           source.write_text(text)
@@ -250,7 +263,7 @@ jobs:
           snapshot = capture(destination, source, setup, _toolchain(), None, threading.Event())
           save_manifest(source, record(snapshot, source, header_identity(text)))
           PY
-          .venv/bin/python backend/scripts/measure_freshness.py \
+          ELAN_HOME="$RUNNER_TEMP/freshness-benchmark/elan" .venv/bin/python backend/scripts/measure_freshness.py \
             "$RUNNER_TEMP/freshness-benchmark/Plain.lean" > freshness-timing.json
           cat freshness-timing.json
           .venv/bin/python - <<'PY'

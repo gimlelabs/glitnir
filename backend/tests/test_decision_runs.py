@@ -1035,7 +1035,7 @@ def test_a_running_decision_is_not_served(tmp_path, monkeypatch):
         service.close()
 
 
-def test_live_decision_run_saves_a_checked_candidate(
+def test_live_decision_run_checks_but_cannot_accept_unverified_candidate(
     prepared_lean_project, monkeypatch
 ):
     """A real Lake notebook checks a demo provider's block in the sandbox."""
@@ -1084,10 +1084,12 @@ def test_live_decision_run_saves_a_checked_candidate(
         key = service.run_decision(sha(text), 4)
         settle(service, timeout=300)
         [card] = service.snapshot()["decisions"]
+        with pytest.raises(SnapshotError, match="out of date"):
+            service.decision_candidate(key)
     finally:
         service.close()
-    assert card["run_error"] is None, card
-    assert (card["key"], card["status"]) == (key, "candidate")
+    assert "unverified" in card["run_error"], card
+    assert (card["key"], card["status"]) == (key, "stale")
     assert card["verification"]["status"] == "checked"
     assert card["verification"]["type"] == "Eq (instHAdd.hAdd 2 2) 4"
     assert key in load_records(source)["decisions"]
