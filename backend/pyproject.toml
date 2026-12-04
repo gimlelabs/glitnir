@@ -69,10 +69,13 @@ show_missing = true
 [tool.black]
 line-length = 88
 target-version = ["py312"]
+# The frozen sample provider's source must never change, not even its style.
+extend-exclude = "^/tests/fixtures/sample_provider/"
 
 [tool.isort]
 profile = "black"
 line_length = 88
+extend_skip_glob = ["tests/fixtures/sample_provider/*"]
 
 [tool.mypy]
 python_version = "3.12"

@@ -17,14 +17,6 @@ from pathlib import Path
 import pytest
 from conftest import COMPAT, SAMPLE_PROVIDER, SAMPLE_WHEEL
 
-from glitnir.notebook.check_records import (
-    load_records,
-    saved_decision_failures,
-    saved_decisions,
-    saved_evidence,
-    saved_evidence_failures,
-    saved_views,
-)
 from glitnir.providers import (
     DecisionProvider,
     EvidenceProvider,
@@ -42,7 +34,8 @@ PRINTING = re.compile(r'#eval IO\.print "((?:[^"\\]|\\.)*)"')
 #: The one environment variable the provider reads, and its refusal.
 FAIL_VARIABLE = "GLITNIR_SAMPLE_PROVIDER_FAIL"
 FAILURE = "The sample provider was asked to fail."
-PROVIDER_SET = COMPAT / "records" / "glitnir-0.2.3-provider" / "Compat.lean"
+#: The records file the 0.2.3 service wrote with this provider installed.
+PROVIDER_RECORDS = COMPAT / "records" / "glitnir-0.2.3-provider" / "Compat.glitnir.json"
 
 
 def _printed(command: str, marker: str) -> str:
@@ -123,26 +116,29 @@ def test_frozen_provider_output_passes_validation(monkeypatch):
 
 @pytest.mark.usefixtures("sample_provider_wheel")
 def test_frozen_provider_output_is_what_0_2_3_saved(monkeypatch):
-    """The 0.2.3 service saved exactly this output, from Lean's real printing."""
+    """The 0.2.3 service saved exactly this output, from Lean's real printing.
+
+    The file is read as the JSON 0.2.3 wrote and compared with the provider's
+    raw output, so neither today's record reader nor its validators can make
+    the two agree.
+    """
     monkeypatch.delenv(FAIL_VARIABLE, raising=False)
     view, evidence, decision = _sample()
-    records = load_records(PROVIDER_SET)
-    [drawing] = saved_views(records).values()
-    [saved] = saved_evidence(records).values()
-    [decided] = saved_decisions(records).values()
+    records = json.loads(PROVIDER_RECORDS.read_text(encoding="utf-8"))
+    [drawing] = records["views"].values()
+    [saved] = records["evidence"].values()
+    [decided] = records["decisions"].values()
 
     svg = _printed(view.command("samplebox", "checked_claim", ()), view.marker)
-    assert drawing["drawing"] == checked_drawing(svg)
+    assert drawing["drawing"]["svg"] == svg
     request = evidence.parse("samplecount", "checked_claim", "")
     payload = json.loads(_printed(evidence.command(request), evidence.marker))
-    assert saved["snapshot"] == checked_evidence(evidence.compute(request, payload))
+    assert saved["snapshot"] == evidence.compute(request, payload)
     goal = decision.parse("sample_goal", "sample", "sample True")
-    assert decided["outcome"] == checked_decision(
-        decision.decide(goal, threading.Event())
-    )
+    assert decided["outcome"] == decision.decide(goal, threading.Event())
     failures = [
-        *saved_evidence_failures(records).values(),
-        *saved_decision_failures(records).values(),
+        *records["evidence_failures"].values(),
+        *records["decision_failures"].values(),
     ]
     assert [(f["kind"], f["message"]) for f in failures] == [("refused", FAILURE)] * 2
 

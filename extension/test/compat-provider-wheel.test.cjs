@@ -26,7 +26,7 @@ test('wheel inspection accepts the frozen sample provider wheel', async () => {
   });
 });
 
-test('the archive prepared for uv holds exactly the frozen wheel\'s files', async () => {
+test('the archive prepared for uv from the frozen wheel re-inspects to the same info', async () => {
   const {info, wheel} = await packages.prepareWheel(path.basename(WHEEL), await fs.readFile(WHEEL));
   assert.equal(info.name, 'glitnir-sample-provider');
   const again = await packages.inspectWheel(path.basename(WHEEL), wheel);

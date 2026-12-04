@@ -13,7 +13,10 @@ against a provider that was not written for them.
 edited within 1.x, and neither is its source in `src/`, not even to reformat
 it. `SHA256SUMS` holds the wheel's digest. `tests/test_compat_provider.py`
 checks the wheel against that digest and the checked-in source against the
-wheel's one module. If the core can no longer serve this wheel, that is a
+wheel's one module. This directory is excluded from black, isort and flake8
+on purpose (`backend/pyproject.toml`, `backend/.flake8`), so that a new
+formatter release never asks for a change; its source must not be
+reformatted. If the core can no longer serve this wheel, that is a
 break of the 1.x provider interfaces, not a reason to rebuild it. A provider
 written for a later contract goes in a new directory.
 
