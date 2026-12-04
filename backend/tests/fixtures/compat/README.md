@@ -75,8 +75,9 @@ they are kept in the owner's private migration-evidence archive.
 
 Each set's `SHA256SUMS` (the `sha256sum` format, sorted by path) pins every
 other file of the set byte for byte; `tests/test_compat_fixtures.py` fails on
-a changed, missing or unlisted file. `.gitattributes` marks this directory
-`-text`, so git never converts line endings in it.
+a changed, missing or unlisted file, and the digest of each `SHA256SUMS` is
+pinned in that test too. `.gitattributes` marks `records/` and `derived/`
+`-text`, so git never converts line endings in them.
 
 `derived/` holds files made from a frozen set by a documented edit rather than
 by a build; see `derived/README.md`.
@@ -156,9 +157,10 @@ Every release, starting with the 1.0 release candidate, adds its own set:
    local path, temporary directory, server or user name; inspect every file
    by eye as well.
 4. Check that the generator wrote `SHA256SUMS` beside the set's other files.
-5. Add the set to `SETS` in `tests/test_compat_fixtures.py` and
-   `tests/test_compat_records.py`, and to any other test it should be read
-   by.
+5. Add the set to `COMPAT_SETS` in `tests/conftest.py` (every parametrized
+   compatibility test reads it), the SHA-256 of its `SHA256SUMS` to
+   `SUMS_SHA256` in `tests/test_compat_fixtures.py`, and the set to any other
+   test it should be read by.
 6. Commit the set, its `provenance.json` and `SHA256SUMS`, and the test
    changes together, naming each path explicitly.
 

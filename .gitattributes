@@ -1,3 +1,4 @@
 extension/test/fixtures/*.html linguist-generated=true -diff
-backend/tests/fixtures/compat/** -text
+backend/tests/fixtures/compat/records/** -text
+backend/tests/fixtures/compat/derived/** -text
 backend/tests/fixtures/sample_provider/** -text

@@ -20,6 +20,9 @@ from glitnir.service.preview import SourcePreviewService
 
 #: The frozen compatibility corpus: record sets written by earlier builds.
 COMPAT = Path(__file__).parent / "fixtures" / "compat"
+#: Every frozen record set under `COMPAT / "records"`; a new set is added here
+#: (see the fixtures README), and a test checks the list against the directory.
+COMPAT_SETS = ("dev-build-0.1.9", "glitnir-0.2.3", "glitnir-0.2.3-provider")
 
 #: The frozen sample provider's directory and its one wheel.
 SAMPLE_PROVIDER = Path(__file__).parent / "fixtures" / "sample_provider"

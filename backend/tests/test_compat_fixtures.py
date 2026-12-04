@@ -16,13 +16,24 @@ import zipfile
 from pathlib import Path
 
 import pytest
-from conftest import COMPAT, SAMPLE_PROVIDER
+from conftest import COMPAT, COMPAT_SETS, SAMPLE_PROVIDER
 
 #: The repository root, which `git ls-files` runs from.
 REPOSITORY = Path(__file__).resolve().parents[2]
-#: Every record set; a new set must be added here (see the fixtures README).
-SETS = ("dev-build-0.1.9", "glitnir-0.2.3", "glitnir-0.2.3-provider")
 SUMS = "SHA256SUMS"
+#: The digest of each set's `SHA256SUMS`. Changing a fixture together with its
+#: `SHA256SUMS` still fails here, so the change is visible in the test too.
+SUMS_SHA256 = {
+    "dev-build-0.1.9": (
+        "39ebcb0e2d986bfdd31ff72cbeb55347d233b70cf8cac246f0bda1551909c5f8"
+    ),
+    "glitnir-0.2.3": (
+        "d940541c694035e1365c414233d51a7c699faaebe9de8bb8f85f3c7f7554c704"
+    ),
+    "glitnir-0.2.3-provider": (
+        "d03434f2788bfb5bc64ba59411510949effcbac25be85829c0ed2c21be8d7468"
+    ),
+}
 #: Text that names a machine: a home, a temporary directory, a drive, a local
 #: server or an e-mail host.
 FORBIDDEN = (
@@ -71,20 +82,23 @@ def _encoded(value: object) -> str:
 
 
 def test_every_record_set_is_listed():
-    """`SETS` names exactly the directories under `records/`."""
+    """`COMPAT_SETS` and the pinned digests name exactly the sets in `records/`."""
     found = {path.name for path in (COMPAT / "records").iterdir() if path.is_dir()}
-    assert found == set(SETS)
+    assert found == set(COMPAT_SETS) == set(SUMS_SHA256)
 
 
-@pytest.mark.parametrize("name", SETS)
+@pytest.mark.parametrize("name", COMPAT_SETS)
 def test_record_set_matches_its_sha256sums(name):
     """`SHA256SUMS` lists every file of the set, and every digest matches.
 
     It fails on a file that is not listed, a listed file that is missing, a
-    digest that differs, or a list not sorted as `generate.py` writes it.
+    digest that differs, a list not sorted as `generate.py` writes it, or a
+    `SHA256SUMS` whose own digest is not the one pinned here.
     """
     directory = COMPAT / "records" / name
-    lines = (directory / SUMS).read_text(encoding="utf-8").splitlines()
+    sums = (directory / SUMS).read_bytes()
+    assert hashlib.sha256(sums).hexdigest() == SUMS_SHA256[name]
+    lines = sums.decode("utf-8").splitlines()
     listed = {}
     for line in lines:
         match = re.fullmatch(r"([0-9a-f]{64})  (\S+)", line)
@@ -106,16 +120,16 @@ def test_generator_source_digest_matches_every_committed_notebook():
     """
     text = (COMPAT / "generate.py").read_text(encoding="utf-8")
     [digest] = re.findall(r'^SOURCE_SHA256 = "([0-9a-f]{64})"$', text, re.MULTILINE)
-    for name in SETS:
+    for name in COMPAT_SETS:
         notebook = COMPAT / "records" / name / "Compat.lean"
         assert hashlib.sha256(notebook.read_bytes()).hexdigest() == digest, name
 
 
-@pytest.mark.parametrize("name", SETS)
+@pytest.mark.parametrize("name", COMPAT_SETS)
 def test_record_set_states_its_provenance(name):
     """Each set says where its wheel came from, whether it can be fetched, and when.
 
-    The release status is dated, because a candidate may be published later.
+    The release status is dated, because a status can change after generation.
     """
     provenance = json.loads(
         (COMPAT / "records" / name / "provenance.json").read_text(encoding="utf-8")
@@ -140,13 +154,17 @@ def test_derived_observation_is_its_frozen_source_with_the_documented_edit():
 
 
 def _markers() -> tuple[str, ...]:
-    """The forbidden markers, plus this machine's user name when it is distinctive.
+    """The forbidden markers, plus this machine's home and user name in a path.
 
-    A user name shorter than four characters could be an ordinary word, so it
-    is not searched for.
+    The user name is searched for only where it names a machine: as a path
+    component, with either slash, or an address (`user@`). As a bare word it
+    could be ordinary text (CI's user is `runner`, and frozen notes use that
+    word), so it is never searched for alone.
     """
     user = getpass.getuser()
-    return FORBIDDEN + ((user,) if len(user) >= 4 else ())
+    home = str(Path.home())
+    named = (f"/{user}/", f"\\{user}\\", f"{user}@") if user else ()
+    return FORBIDDEN + named + ((home,) if home not in ("", "/") else ())
 
 
 def _contents(root: Path):

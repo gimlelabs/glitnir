@@ -6,7 +6,7 @@ import shutil
 from pathlib import Path
 
 import pytest
-from conftest import COMPAT
+from conftest import COMPAT, COMPAT_SETS
 
 from glitnir.notebook.check_records import (
     claim_views,
@@ -29,7 +29,6 @@ from glitnir.notebook.directives import (
 from glitnir.preview.snapshot import indexed_cells
 from glitnir.service.static_export import SavedNotebook
 
-SETS = ("dev-build-0.1.9", "glitnir-0.2.3", "glitnir-0.2.3-provider")
 #: The set whose evidence, decision, view and failure sections 0.2.3 wrote.
 PROVIDER_SET = "glitnir-0.2.3-provider"
 PINNED = [
@@ -68,7 +67,7 @@ def _claims(records: dict) -> list[tuple[str, str, bool]]:
     ]
 
 
-@pytest.mark.parametrize("name", SETS)
+@pytest.mark.parametrize("name", COMPAT_SETS)
 def test_frozen_records_load(name):
     """The saved file loads as v2 with the pinned claims, one example, one non-claim."""
     _, records = _loaded(name)
@@ -81,7 +80,7 @@ def test_frozen_records_load(name):
     assert len(records["non_claims"]) == 1
 
 
-@pytest.mark.parametrize("name", SETS)
+@pytest.mark.parametrize("name", COMPAT_SETS)
 def test_frozen_claims_are_current_under_their_own_fingerprint(name):
     """Every claim is current in the environment that wrote it."""
     text, records = _loaded(name)
@@ -91,7 +90,7 @@ def test_frozen_claims_are_current_under_their_own_fingerprint(name):
     assert all(view["current"] is True for view in views)
 
 
-@pytest.mark.parametrize("name", SETS)
+@pytest.mark.parametrize("name", COMPAT_SETS)
 def test_frozen_claims_are_never_current_under_another_environment(name):
     """A different environment fingerprint makes every saved claim out of date."""
     text, records = _loaded(name)
@@ -100,7 +99,7 @@ def test_frozen_claims_are_never_current_under_another_environment(name):
     assert not any(view["current"] for view in views)
 
 
-@pytest.mark.parametrize("name", SETS)
+@pytest.mark.parametrize("name", COMPAT_SETS)
 def test_frozen_claims_show_as_recorded(name):
     """Without comparing the environment, every claim is current as recorded."""
     text, records = _loaded(name)
@@ -109,7 +108,7 @@ def test_frozen_claims_show_as_recorded(name):
     assert _statuses(views) == PINNED
 
 
-@pytest.mark.parametrize("name", SETS)
+@pytest.mark.parametrize("name", COMPAT_SETS)
 def test_an_edit_above_a_claim_makes_it_out_of_date(name):
     """One added line above the claims moves them, so no saved result matches.
 
@@ -122,7 +121,7 @@ def test_an_edit_above_a_claim_makes_it_out_of_date(name):
     assert not any(view["current"] for view in views)
 
 
-@pytest.mark.parametrize("name", SETS)
+@pytest.mark.parametrize("name", COMPAT_SETS)
 def test_frozen_source_with_crlf_still_matches(name):
     """The same source with Windows line endings still matches its saved results.
 
@@ -145,7 +144,7 @@ def _saved_snapshot(name: str, tmp_path: Path) -> dict:
 
 
 @pytest.mark.usefixtures("no_installed_providers")
-@pytest.mark.parametrize("name", SETS)
+@pytest.mark.parametrize("name", COMPAT_SETS)
 def test_static_export_reads_frozen_records(name, tmp_path):
     """A static export of a copy of the set shows the saved claims as recorded."""
     snapshot = _saved_snapshot(name, tmp_path)
@@ -327,5 +326,5 @@ def test_the_corpus_source_is_identical_in_every_set():
         for child in (COMPAT / "records").iterdir()
         if child.is_dir()
     }
-    assert set(SETS) <= set(digests)
+    assert set(COMPAT_SETS) <= set(digests)
     assert len(set(digests.values())) == 1
