@@ -22,10 +22,11 @@ The edit, applied by the controller of the 1.x contract work:
    encoding reproduces the frozen file byte for byte when nothing is changed.
 
 It stands for an observation saved by a later recorder whose payload this
-reader does not know. Such a file reads as `stale` ("The proof recorder
-changed."), with its goals hidden, rather than as damaged.
-`tests/test_known_contract_gaps.py`, `tests/test_compat_observation.py` and
-`tests/test_proof_steps.py` read it.
+reader does not know. The observation command reports such a file as `stale`
+("The proof recorder changed."), with its goals hidden, rather than as damaged
+(`tests/test_known_contract_gaps.py`, `tests/test_compat_observation.py`). The
+editor preview leaves it idle, without a misleading "invalid" message
+(`tests/test_proof_steps.py`).
 
 ## Policy
 

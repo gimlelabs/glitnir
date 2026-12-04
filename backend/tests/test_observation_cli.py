@@ -297,3 +297,31 @@ def test_the_current_recorder_contract_is_not_foreign(tmp_path):
     assert foreign_recorder(source) is False
     observation_path(source).unlink()
     assert foreign_recorder(source) is False
+
+
+@pytest.mark.parametrize("damage", ["extra_producer_key", "missing_created"])
+def test_observation_cli_keeps_a_malformed_current_contract_sidecar_invalid(
+    tmp_path, monkeypatch, capsys, damage
+):
+    """Today's recorder tags never turn an otherwise unloadable sidecar stale."""
+    source = _saved_source(tmp_path)
+    if damage == "extra_producer_key":
+        _rewrite_sidecar(source, {"extra": "glitnir.explanation/v2"})
+    else:
+        path = observation_path(source)
+        envelope = json.loads(path.read_text())
+        del envelope["created"]
+        path.write_text(json.dumps(envelope))
+    _no_comparison(monkeypatch)
+    producer = json.loads(observation_path(source).read_text())["observation"][
+        "producer"
+    ]
+    assert (producer["schema"], producer["payload"]) == (
+        producer_identity()["schema"],
+        producer_identity()["payload"],
+    )
+    assert foreign_recorder(source) is False
+    assert cli.main(["observation", str(source)]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["freshness"] == INVALID
+    assert report["observation"] is None
