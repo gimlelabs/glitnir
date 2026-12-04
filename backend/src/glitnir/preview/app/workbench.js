@@ -116,7 +116,9 @@
   // runs no Lean (the server refuses every such request with the same words).
   // Saved results shown as recorded run nothing and say nothing about it.
   const leanOff = () => UI.data?.preview?.lean?.supported === false && !recorded();
-  const upToDate = () => (linkedPath() && mainChanged ? `${UI.main?.file || 'The notebook'} changed on disk · go back to read the saved edits` : '');
+  const upToDate = () => linkedPath() && mainChanged ? `${UI.main?.file || 'The notebook'} changed on disk · go back to read the saved edits`
+    : UI.data?.preview?.freshness?.status === 'checking' ? 'Checking freshness… · saved results are unverified'
+    : UI.data?.preview?.freshness?.status === 'unavailable' ? UI.data.preview.freshness.message : '';
   let readableSnapshot, heldRendering = false, highlightTimer;
   let highlighted = new Set(), highlightUntil = 0;
 
@@ -234,10 +236,8 @@
       highlightUntil = Date.now() + 2400;
       clearTimeout(highlightTimer);
       highlightTimer = setTimeout(markLiveChanges, 2450);
-      liveMessage(upToDate());
-    } else if (opening) liveMessage(upToDate());
-    else if (heldRendering) liveMessage(upToDate());
-    else if (readableSnapshot) liveMessage(upToDate());
+    }
+    liveMessage(upToDate());
     opening = false;
     heldRendering = false;
     for (const id of ['doc', 'source', 'insp']) { $(id).inert = false; $(id).classList.remove('live-held'); }
@@ -287,7 +287,7 @@
       } finally {
         inFlight = null;
         void workbench.refreshLeanJobs?.();
-        const busy = UI.data && (!$('lean-jobs-drawer').hidden || UI.data.lean_job || UI.data.checking.length || UI.data.preview?.check?.status === 'running' || UI.data.preview?.inspection?.status === 'running' || [...(UI.data.decisions || []), ...(UI.data.evidence || [])].some(e => e.status === 'running'));
+        const busy = UI.data && (!$('lean-jobs-drawer').hidden || UI.data.lean_job || UI.data.checking.length || UI.data.preview?.freshness?.status === 'checking' || UI.data.preview?.check?.status === 'running' || UI.data.preview?.inspection?.status === 'running' || [...(UI.data.decisions || []), ...(UI.data.evidence || [])].some(e => e.status === 'running'));
         scheduleLoad(reloadPending ? 250 : busy ? 1000 : 4000);
       }
     })();

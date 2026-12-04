@@ -928,6 +928,18 @@ def patch_fingerprint(monkeypatch):
 FP = "f" * 64
 
 
+@pytest.fixture
+def freshness_notebook(tmp_path):
+    """A saved proof fixture with a known synthetic environment identity."""
+    from glitnir.notebook.check_records import records_from_check, save_records
+
+    source = tmp_path / "A.lean"
+    text = "namespace A\ntheorem result : True := by\n  trivial\nend A\n"
+    source.write_text(text)
+    save_records(source, records_from_check(text, fake_result(sha(text)), FP))
+    return source
+
+
 def fake_result(sha):
     """A successful project-check result for the notebook whose hash is `sha`."""
     return {

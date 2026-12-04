@@ -51,15 +51,25 @@ async function acceptCandidate(extension, root) {
   try {
     await backend.ready;
     const card = async () => (await backend.request('/api/notebook')).json.decisions[0];
+    const comparedCard = async () => {
+      const deadline = Date.now() + 30000;
+      let found = await card();
+      while (found.status === 'uncompared' && Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 50));
+        found = await card();
+      }
+      return found;
+    };
     const {key, end_line: end} = await card();
     const saved = spawnSync(python, ['-I', '-c', SAVE_CANDIDATE, notebook.fsPath, key, String(end), block], {encoding: 'utf8', timeout: 60000});
     assert.equal(saved.status, 0, saved.stdout + saved.stderr);
-    assert.equal((await card()).status, 'candidate');
+    assert.equal((await card()).status, 'uncompared', 'first read waits for freshness only in the background');
+    assert.equal((await comparedCard()).status, 'candidate');
     const document = await vscode.workspace.openTextDocument(notebook);
     await acceptDecision(vscode, document, url => backend.request(url), key);
     assert.equal(document.isDirty, false, 'accepting saves the notebook');
     assert.equal(readFileSync(notebook.fsPath, 'utf8'), text + block + '\n');
-    assert.equal((await card()).status, 'accepted');
+    assert.equal((await comparedCard()).status, 'accepted');
     await assert.rejects(acceptDecision(vscode, document, url => backend.request(url), key), /already in the notebook/);
   } finally { await backend.close(); }
 }

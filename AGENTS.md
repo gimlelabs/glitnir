@@ -74,6 +74,10 @@ never Current. All Lake preparation remains unverified until build-time input
 attestations exist; a definite captured-byte change is stale. Toolchain-only
 checks can be current within the trusted installed-toolchain boundary and
 whole-source binding. Never infer build-input provenance by hashing a data file after its import was built.
+Live preview reads defer fingerprint I/O to `service.freshness`, with one worker,
+bounded targets, cancellation and single-use sampled results. Pending is never
+Current; result age can only reject currency. Keep CLI/action revalidation
+synchronous and the renderer layer free of workers.
 Simulation is evidence, never proof. The core has one checking mode (project)
 and no runtime dependencies. The optional Forseti provider is maintained and
 distributed from a private repository through the `glitnir.providers` entry

@@ -355,9 +355,9 @@ def test_provider_variants_compare_the_same_map_once_per_snapshot(
     comparisons = []
     original = inputs.verify
 
-    def compare(*args):
+    def compare(*args, **kwargs):
         comparisons.append(1)
-        return original(*args)
+        return original(*args, **kwargs)
 
     monkeypatch.setattr("glitnir.lean.fingerprint.verify_inputs", compare)
     for expected in (1, 2):

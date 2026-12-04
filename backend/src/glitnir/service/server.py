@@ -98,7 +98,10 @@ class _Handler(BaseHTTPRequestHandler):
             if url.path == "/api/notebook":
                 self._json(
                     HTTPStatus.OK,
-                    {**self.notebook.snapshot(), "lean_job": active_lean_job()},
+                    {
+                        **self.notebook.snapshot(background=True),
+                        "lean_job": active_lean_job(),
+                    },
                 )
             elif url.path == "/api/lean/jobs":
                 self._json(HTTPStatus.OK, {"jobs": lean_jobs()})
@@ -218,7 +221,10 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             self._json(
                 HTTPStatus.OK,
-                {**self.notebook.linked(links[0]), "lean_job": active_lean_job()},
+                {
+                    **self.notebook.linked(links[0], background=True),
+                    "lean_job": active_lean_job(),
+                },
             )
         except NotebookLinkError as error:
             self._json(HTTPStatus(error.status), {"error": str(error)})

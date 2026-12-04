@@ -10,8 +10,10 @@ notebook calls it with an empty one.
 import hashlib
 import os
 import stat
+import threading
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Literal, NotRequired, TypedDict
 
@@ -165,6 +167,15 @@ class PreviewInfo(TypedDict):
     lean: LeanSupport
     linked: NotRequired[LinkedInfo]
     recorded: NotRequired[Literal[True]]
+    freshness: NotRequired["FreshnessSummary"]
+
+
+class FreshnessSummary(TypedDict):
+    """Progress of a sampled background comparison; never proof authority."""
+
+    status: Literal["checking", "compared", "unavailable"]
+    message: str
+    compared_at: NotRequired[str]
 
 
 class DirectiveProviders(TypedDict):
@@ -490,25 +501,53 @@ class Fingerprints:
     again without recomputing.
     """
 
-    def __init__(self, path: Path, text: str) -> None:
+    def __init__(
+        self,
+        path: Path,
+        text: str,
+        *,
+        deferred: bool = False,
+        cancel: threading.Event | None = None,
+    ) -> None:
         """Keep the notebook and its saved text; nothing is computed yet."""
         self._path, self._text = path, text
         self._found: dict[tuple[str, ...], FingerprintRecord] = {}
         self._failed: dict[tuple[str, ...], Exception] = {}
+        self._deferred = deferred
+        self._frozen = False
+        self._cancel = cancel
+        self.requested: set[tuple[str, ...]] = set()
+
+    @property
+    def deferred(self) -> bool:
+        """Whether requests collect imports without doing fingerprint work."""
+        return self._deferred
+
+    def freeze(self) -> None:
+        """Forbid new I/O after a worker hands its completed memo to a request."""
+        self._frozen = True
 
     def environment(self, imports: tuple[str, ...] = ()) -> FingerprintRecord:
         """Return the fingerprint taken with `imports`."""
+        self.requested.add(imports)
+        if self._cancel is not None and self._cancel.is_set():
+            raise ValueError("Freshness comparison cancelled.")
+        if self._deferred or (self._frozen and imports not in self._found):
+            raise ValueError("Freshness has not been compared for these imports.")
         if imports in self._failed:
             raise self._failed[imports]
         if imports not in self._found:
             try:
+                compute: Callable[..., FingerprintRecord] = environment_fingerprint
+                if self._cancel is not None:
+                    compute = partial(environment_fingerprint, cancel=self._cancel)
                 if imports:
                     # The dependencies' git states are the notebook's own.
                     base = self.environment()
                     packages = base.get("packages")
                     compared = base.get("input_verification")
                     input_map = base.get("input_map_sha256")
-                    found = environment_fingerprint(
+                    found = compute(
                         self._path,
                         self._text,
                         imports,
@@ -519,8 +558,10 @@ class Fingerprints:
                         ),
                     )
                 else:
-                    found = environment_fingerprint(
-                        self._path, self._text, remote=remote_identity(self._path)
+                    found = compute(
+                        self._path,
+                        self._text,
+                        remote=remote_identity(self._path),
                     )
                 self._found[imports] = found
             except Exception as error:
@@ -643,10 +684,21 @@ def build_snapshot(
             )
             if (
                 compare_environment
-                and environment
+                and (
+                    environment
+                    or isinstance(fingerprint, Fingerprints)
+                    and fingerprint.deferred
+                )
                 and isinstance(fingerprint, Fingerprints)
             ):
-                verification = fingerprint.environment().get("input_verification")
+                verification = (
+                    {
+                        "status": "unverified",
+                        "message": "Checking freshness in the background.",
+                    }
+                    if fingerprint.deferred
+                    else fingerprint.environment().get("input_verification")
+                )
                 if verification and verification["status"] == "unverified":
                     source_views = claim_views(
                         text, records, "", compare_environment=False

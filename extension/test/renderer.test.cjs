@@ -4813,6 +4813,30 @@ test('unverified input provenance is named on cards, summaries and proof graphs'
   } finally { window.close(); }
 });
 
+test('background freshness shows source immediately and settles only after comparison', async () => {
+  const pending = projectNotebook();
+  pending.preview.freshness = {status: 'checking', message: 'Checking freshness in the background.'};
+  pending.project_claims[0].current = null;
+  pending.project_claims[0].input_verification_message = pending.preview.freshness.message;
+  let answer = pending;
+  const window = await renderSnapshot(pending, {onNotebook: () => ({json: answer})});
+  const $ = id => window.document.getElementById(id);
+  try {
+    assert.ok($('doc').textContent.length > 0);
+    assert.equal($('doc').inert, false);
+    assert.match($('live-status').textContent, /Checking freshness/);
+    assert.match($('doc').textContent, /Unverified/);
+    answer = projectNotebook();
+    answer.preview.freshness = {status: 'compared', message: 'Freshness comparison completed.'};
+    await window.glitnirPoll();
+    assert.equal($('live-status').hidden, true);
+    answer = pending;
+    await window.glitnirPoll();
+    assert.match($('live-status').textContent, /Checking freshness/);
+    assert.equal($('doc').inert, false, 'periodic revalidation keeps reading available');
+  } finally { window.close(); }
+});
+
 test('proof goals reuse a finished observation of the saved file and only cancel what they started', async () => {
   const snapshot = projectNotebook();
   const messages = [];

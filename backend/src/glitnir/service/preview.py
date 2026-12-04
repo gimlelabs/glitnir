@@ -43,6 +43,7 @@ from glitnir.preview.linked import (
 from glitnir.preview.snapshot import (
     CheckState,
     Fingerprints,
+    FreshnessSummary,
     InspectionSummary,
     PreviewState,
     Snapshot,
@@ -55,6 +56,7 @@ from glitnir.preview.snapshot import (
 )
 from glitnir.providers import Providers, load_providers
 from glitnir.service.context import CLOSED, PreviewContext
+from glitnir.service.freshness import CHECKING, BackgroundFreshness
 from glitnir.service.proof_steps import ProofSteps
 from glitnir.service.research import ResearchProvider, load_research
 from glitnir.service.runs import Candidate, DirectiveRuns
@@ -142,6 +144,7 @@ class SourcePreviewService:
         except ValueError as error:
             self._research_error = str(error)
         self._cancel = threading.Event()
+        self._freshness = BackgroundFreshness()
         self._inspection_lock = threading.Lock()
         self._state_lock = threading.Lock()
         self._check: CheckState | None = None
@@ -201,6 +204,7 @@ class SourcePreviewService:
                 self._check_cancel.set()
             workers = [self._worker, self._inspection_worker]
         deadline = time.monotonic() + CLOSE_SECONDS
+        self._freshness.close(deadline)
         for worker in workers:
             if worker is not None:
                 worker.join(timeout=max(0.0, deadline - time.monotonic()))
@@ -521,10 +525,10 @@ class SourcePreviewService:
         """Compute each environment fingerprint of `text` at most once."""
         return Fingerprints(self.path, text)
 
-    def snapshot(self) -> Snapshot:
+    def snapshot(self, *, background: bool = False) -> Snapshot:
         """Preserve all source, using prose cells only when parsing is lossless."""
         text = self._text()
-        snapshot = self._snapshot(text, self._fingerprint(text))
+        snapshot = self._snapshot(text, self._fingerprint(text), background=background)
         if self._research_error:
             snapshot["research_error"] = self._research_error
         elif self._research_provider is not None:
@@ -562,7 +566,12 @@ class SourcePreviewService:
             raise ValueError("Research provider could not read investigation") from None
 
     def _snapshot(
-        self, text: str, fingerprint: Fingerprint, *, compare_environment: bool = True
+        self,
+        text: str,
+        fingerprint: Fingerprint,
+        *,
+        compare_environment: bool = True,
+        background: bool = False,
     ) -> Snapshot:
         """Build the snapshot of `text` from this service's current state."""
         with self._state_lock:
@@ -574,7 +583,10 @@ class SourcePreviewService:
                 run_errors=run_errors,
                 saved_failures=saved_failures,
             )
-        return build_snapshot(
+        summary = None
+        if background:
+            fingerprint, summary = self._background_fingerprint(self.path, text)
+        snapshot = build_snapshot(
             self.path,
             text,
             fingerprint,
@@ -582,8 +594,54 @@ class SourcePreviewService:
             self._providers,
             compare_environment=compare_environment,
         )
+        if background and isinstance(fingerprint, Fingerprints):
+            self._background_summary(self.path, text, fingerprint, snapshot, summary)
+        return snapshot
 
-    def linked(self, link: str) -> Snapshot:
+    def _background_fingerprint(
+        self, path: Path, text: str
+    ) -> tuple[Fingerprints, FreshnessSummary | None]:
+        """Take one recent sample, otherwise collect the imports needed by this read."""
+        if self._cancel.is_set():
+            raise NotebookError(CLOSED)
+        ready = self._freshness.take(path, text)
+        if ready is not None:
+            found, summary = ready
+            return found or Fingerprints(path, text, deferred=True), summary
+        return Fingerprints(path, text, deferred=True), None
+
+    def _background_summary(
+        self,
+        path: Path,
+        text: str,
+        fingerprint: Fingerprints,
+        snapshot: Snapshot,
+        summary: FreshnessSummary | None,
+    ) -> None:
+        """Keep pending currency explicit and schedule only requested work."""
+        if not fingerprint.requested:
+            return
+        if fingerprint.deferred:
+            if summary is None:
+                self._freshness.schedule(path, text, fingerprint.requested)
+            summary = summary or {"status": "checking", "message": CHECKING}
+            for claim in snapshot["project_claims"]:
+                if claim["current"] is None:
+                    claim["input_verification_message"] = summary["message"]
+            for card in [*snapshot["evidence"], *snapshot["decisions"]]:
+                failure = card.get("failure")
+                if failure is not None:
+                    failure["status"] = "uncompared"
+                if card["status"] != "running" and (
+                    card.get("snapshot") is not None
+                    or card.get("outcome") is not None
+                    or failure is not None
+                ):
+                    card["status"] = "uncompared"
+        if summary is not None:
+            snapshot["preview"]["freshness"] = summary
+
+    def linked(self, link: str, *, background: bool = False) -> Snapshot:
         """Return a read-only snapshot of another notebook of this project.
 
         The snapshot shows the linked notebook's saved source and its own
@@ -602,9 +660,14 @@ class SourcePreviewService:
         other_fingerprint: Fingerprint = (
             Fingerprints(target, text) if compared else (lambda *_: "")
         )
+        summary = None
+        if compared and background:
+            other_fingerprint, summary = self._background_fingerprint(target, text)
         snapshot = build_snapshot(
             target, text, other_fingerprint, PreviewState(), self._providers
         )
+        if compared and background and isinstance(other_fingerprint, Fingerprints):
+            self._background_summary(target, text, other_fingerprint, snapshot, summary)
         if not compared:
             snapshot = uncompared(snapshot)
         snapshot["preview"]["linked"] = {
