@@ -620,9 +620,12 @@ def test_project_view_http_draws_directives(tmp_path, monkeypatch, draw_each_alo
         settle(service)
         job = json.loads(data)["job"]
         _, polled = _request(httpd, "GET", f"/api/view/job?id={job}")
-        assert json.loads(polled) == {"svg": "<svg/>"}
+        assert json.loads(polled) == {"svg": "<svg/>", "uncertain": True}
         response, data = _request(httpd, "GET", f"/api/view?cell={cell}&line=3")
-        assert response.status == 200 and json.loads(data) == {"svg": "<svg/>"}
+        assert response.status == 200 and json.loads(data) == {
+            "svg": "<svg/>",
+            "uncertain": True,
+        }
         assert _request(httpd, "GET", f"/api/view?cell={cell}&line=99")[0].status == 404
         assert _request(httpd, "GET", "/api/view?cell=x&line=3")[0].status == 400
         assert (

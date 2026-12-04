@@ -605,6 +605,39 @@ def project_snapshot_inputs(tmp_path):
 
 
 @pytest.fixture
+def checked_input_capture(tmp_path, project_snapshot_inputs, monkeypatch):
+    """Record real captures of small inert inputs, without running any Lean code."""
+    import threading
+
+    from glitnir.lean import project_inspection, project_snapshot
+    from glitnir.lean.checked_inputs import record
+    from glitnir.lean.fingerprint import header_identity
+
+    root, toolchain, source, artifact, setup = project_snapshot_inputs
+    (root / "lakefile.toml").write_text('name = "demo"\n')
+    monkeypatch.setattr(project_inspection, "_toolchain", lambda: toolchain)
+    sequence = []
+
+    def capture(cancel=None, lake=True):
+        destination = tmp_path / f"capture-{len(sequence)}"
+        destination.mkdir()
+        sequence.append(destination)
+        snapshot = project_snapshot.capture(
+            destination,
+            source,
+            setup if lake else {**setup, "importArts": {}},
+            toolchain,
+            root if lake else None,
+            threading.Event(),
+        )
+        return record(
+            snapshot, source, header_identity(source.read_text()), cancel=cancel
+        )
+
+    return capture, {"project": root, "toolchain": toolchain}, source, artifact, setup
+
+
+@pytest.fixture
 def prepared_git_project(tmp_path, project_toolchain):
     """Build only test-owned Git dependencies, including a nested transitive one."""
     import json
@@ -735,6 +768,11 @@ def patch_fingerprint(monkeypatch):
             return fake(*args)
 
         patch_service_name(monkeypatch, "environment_fingerprint", call)
+        monkeypatch.setattr(
+            source_preview,
+            "bind_checked_inputs",
+            lambda preliminary, *a, **k: preliminary,
+        )
         monkeypatch.setattr(preview_snapshot, "environment_fingerprint", call)
 
     return patch

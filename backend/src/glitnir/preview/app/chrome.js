@@ -384,14 +384,15 @@
     const project = d.preview?.mode === 'project';
     const statuses = [...new Set(cs.map(c => c.status))];
     const outOfDate = cs.filter(c => c.project && c.project.current === false).length;
-    const uncompared = cs.filter(c => c.project && c.project.current === null).length;
+    const uncompared = cs.filter(c => c.project && c.project.current === null && !c.project.input_verification_message).length;
+    const unverified = cs.filter(c => c.project && c.project.current === null && c.project.input_verification_message).length;
     const notRechecked = cs.filter(c => c.project?.not_rechecked).length;
     const covered = project && requestedCut(d.project_withheld) ? d.project_withheld.through_line : null;
     const bits = walkthroughUnchecked()
       ? []
       : project
       ? [...statuses.map(k => stat(count(k), statusOf({status: k, project: true}).tone, statusOf({status: k, project: true}).label.toLowerCase())), ...(outOfDate ? [stat(outOfDate, 'amber', 'out of date')] : []), ...(uncompared ? [stat(uncompared, '', 'not compared')] : []),
-        ...(notRechecked ? [stat(notRechecked, 'muted', 'not rechecked')] : []), ...(covered ? [`<span class="stat project-covered">last check: lines 1–${esc(covered)}</span>`] : [])]
+        ...(unverified ? [stat(unverified, '', 'unverified')] : []), ...(notRechecked ? [stat(notRechecked, 'muted', 'not rechecked')] : []), ...(covered ? [`<span class="stat project-covered">last check: lines 1–${esc(covered)}</span>`] : [])]
       : [['checked', 'green'], ['refuted', 'red'], ['conditional', 'amber'], ['stale', 'amber'], ['open', ''], ['failed', 'red'], ['unknown', 'amber']]
         .filter(([k]) => count(k)).map(([k, t]) => stat(count(k), t, LABEL[k].toLowerCase()));
     $('subline').innerHTML = (bits.length ? bits.join('') : project && !walkthroughUnchecked() && !d.preview.check && !d.checking.length ? '<span class="stat">No check results</span>' : '') + (d.checking.length ? `<span class="stat checking-badge">Checking ${d.checking.length}</span>` : '');

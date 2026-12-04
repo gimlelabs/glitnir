@@ -93,22 +93,33 @@ The repository has three parts:
   depth limits; failure leaves the proof status intact. The expansion follows
   the saved claim's source/environment freshness. Older records have none;
   check the notebook again to populate it.
-- **Saved results.** A saved result is current while the environment
-  fingerprint it was saved under (`glitnir/lean/fingerprint.py`) still matches.
-  The fingerprint names no location, so saved results are portable across
-  checkouts and machines, macOS and Linux alike, when the sources, dependencies
-  and compiled artifacts are byte-identical; a build Lake would record
-  differently, a path-dependent one included, reads as out of date. Known gaps,
-  unchanged by portability: a transitive module rebuilt without its importer,
-  `include_str` data files, and artifacts swapped without their trace. A trace
-  file that exists but is no Lake trace makes the environment unknown, so
-  nothing reads as current under it. A change to what the fingerprint hashes
-  bumps its `glitnir.environment-fingerprint/vN` tag, which makes every saved
-  result out of date once.
+- **Saved results.** Fingerprint v6 binds the actual input map recorded by the
+  explicit check (`lean/checked_inputs.py`), in `<Notebook>.glitnir-inputs.json`.
+  Readers compare captured artifact/toolchain/source/configuration contents and
+  inventory membership without invoking Lean, Lake or project code. Descriptor
+  traversal refuses symbolic links/nonregular files, enforces resource limits,
+  and rechecks mutations. A bounded process-local LRU reuses a digest only while
+  its inode, device, size, mode, mtime, ctime and link count still match. No stat
+  signature or absolute path enters a portable identity.
+  Missing, foreign, malformed, raced or unsupported provenance is unverified.
+  Lake preparation is always unverified: matching compiled files does not prove
+  their source/build inputs are current. In particular, reading `include_str`
+  data after compilation cannot attest what the artifact embedded. Definite
+  captured-file changes are stale even when build provenance is unsupported.
+  Toolchain-only checks can be current under the trusted installed-toolchain
+  boundary. Older v5 records remain historical and readable; check again to
+  record an input map. Per-claim source-prefix binding and independent kernel
+  replay remain; supported toolchain-only currentness additionally binds the whole
+  saved file. A partial recheck does not grant its new map to carried claims.
 
-The [freshness reproductions](docs/freshness-reproductions.md) exercise those
-known gaps with real Lean builds and saved preview status. They characterize
-current limitations; passing them does not close the 1.0 freshness gate. The
+The [freshness regressions](docs/freshness-reproductions.md) exercise transitive
+artifact changes, unsupported embedded-input provenance and swapped artifacts
+using real Lean checks and preview status. Run `backend/scripts/measure_freshness.py
+PATH/Notebook.lean` in a fresh installed-wheel process to report first-open and
+repeated-open timings, actual hashed bytes, peak RSS and verification status.
+The first process open may benefit from the OS file cache; it is not a cold-disk
+benchmark. Repeat comparisons still walk/stat the inventory.
+The
 [proposed 1.x compatibility contract](docs/1.x-compatibility.md) separates stable
 core promises from experimental integrations and lists the remaining release
 evidence.

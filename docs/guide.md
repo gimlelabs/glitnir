@@ -50,10 +50,17 @@ Later claims keep their earlier results, marked **Not rechecked**. Unsupported
 commands such as `#eval` and `#check` stop checking from that point; the preview
 explains where and why.
 
-Results are saved in `<Notebook>.glitnir.json` beside the source. Keep both files
-in Git. A result becomes out of date when its relevant source or checked
-environment changes. Results can remain current in another checkout or on
-another machine when the compiled artifacts are byte-identical.
+Results are saved in `<Notebook>.glitnir.json`, with the actual checking input
+map in `<Notebook>.glitnir-inputs.json`, beside the source. Keep all three files
+in Git. A definite change to a captured input makes the saved result out of date.
+Missing or unsupported input provenance shows **Unverified**, with an explanation;
+the previous proof verdict remains historical. Lake projects currently show
+Unverified even when captured bytes match: this does not establish that compiled
+imports reflect every source or embedded data input. Build-time provenance is
+still needed for that. Toolchain-only checks can be Current when their captured
+inputs and whole saved source match. First open hashes the captured files; later opens
+in the same backend reuse unchanged file hashes. Input maps use relative names
+and content digests so they can be compared after moving a checkout.
 
 ### Imports and caches
 

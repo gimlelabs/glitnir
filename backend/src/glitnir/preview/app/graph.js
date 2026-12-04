@@ -120,7 +120,7 @@
       const notCompared = saved?.current === null;
       add({id: localId(name), name, label: entry ? claimLabel(entry) : shortName(name), kind: 'local', path: null,
         fullLabel: name, hasSource: sourceTargets.has(name) || sourceRanges.has(name), sourceLine: sourceRange?.claim ? undefined : sourceRange?.start, hasRecord: Boolean(saved) || !project && hasLegacyRecord,
-        freshnessUnknown: notCompared, statusTone: status.tone, tone: notCompared ? 'muted' : stale ? 'amber' : status.key === 'unknown' ? 'muted' : status.tone, status: status.label + (notCompared ? ' · Not compared' : ''), stale,
+        freshnessUnknown: notCompared, statusTone: status.tone, tone: notCompared ? 'muted' : stale ? 'amber' : status.key === 'unknown' ? 'muted' : status.tone, status: status.label + (notCompared ? (saved?.input_verification_message ? ' · Unverified' : ' · Not compared') : ''), stale,
         relationsKnown: project ? Array.isArray(saved?.uses) : hasLegacyRecord && Array.isArray(entry?.uses),
         truncated: project ? saved?.uses_truncated === true : entry?.uses_truncated === true, malformed: false});
     }
@@ -235,7 +235,7 @@
         pages: typeof raw.pages === 'string' ? raw.pages : '', statement: typeof raw.statement === 'string' ? raw.statement : '', idea: typeof raw.idea === 'string' ? raw.idea : '',
         paper: typeof outline.paper === 'string' ? outline.paper : '', paperLocal: outline.paper_local === true, lean: Array.isArray(raw.lean) ? raw.lean.slice(0, 32) : [], rawUses: Array.isArray(raw.uses) ? raw.uses.slice(0, MAX_GRAPH_NODES) : [],
         claimRequested: typeof raw.claim === 'string' ? raw.claim : '', tone: notCompared ? 'muted' : stale ? 'amber' : status.key === 'unknown' ? 'muted' : status.tone,
-        status: status.label + (notCompared ? ' · Not compared' : ''), freshnessUnknown: notCompared, statusTone: status.tone, stale, hasRecord, sourceLine: Number.isSafeInteger(matchedClaim?.start) ? matchedClaim.start : null,
+        status: status.label + (notCompared ? (saved?.input_verification_message ? ' · Unverified' : ' · Not compared') : ''), freshnessUnknown: notCompared, statusTone: status.tone, stale, hasRecord, sourceLine: Number.isSafeInteger(matchedClaim?.start) ? matchedClaim.start : null,
         relationsKnown: true, truncated: false, malformed: !Array.isArray(raw.uses), path: null};
       nodes.push(node); byId.set(node.id, node);
     }

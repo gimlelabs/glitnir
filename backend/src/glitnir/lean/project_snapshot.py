@@ -456,6 +456,8 @@ class ProjectSnapshot:
     digests: dict[str, str] = dataclasses.field(default_factory=dict)
     stores: dict[str, Path] = dataclasses.field(default_factory=dict)
     environment_identity: str = ""
+    originals: dict[str, Path] = dataclasses.field(default_factory=dict)
+    input_roots: dict[str, Path] = dataclasses.field(default_factory=dict)
 
     def stored(self, relative: str, digest: str) -> Path | None:
         """Return the stored file the entry ``relative`` with ``digest`` links to."""
@@ -550,9 +552,16 @@ def _capture(
     artifacts = frozen / "artifacts"
     artifacts.mkdir()
     records: dict[str, str] = {}
+    originals: dict[str, Path] = {}
     total = 0
 
-    def copy(original: Path, target: Path, *, kept: str = "stored") -> None:
+    def copy(
+        original: Path,
+        target: Path,
+        *,
+        kept: str = "stored",
+        selected: Path | None = None,
+    ) -> None:
         """Link ``target`` to the stored bytes of ``original``.
 
         ``kept`` is ``"private"`` to copy them instead, or ``"hashed"`` to
@@ -598,6 +607,7 @@ def _capture(
             target.symlink_to(store.path(namespace, digest))
         total += size
         records[relative] = digest
+        originals[relative] = selected if selected is not None else original
 
     for name, expected in (configuration or {}).items():
         relative = Path(name)
@@ -612,6 +622,7 @@ def _capture(
                 read_regular(original)
             except FileNotFoundError:
                 records[str(target.relative_to(frozen))] = "absent"
+                originals[str(target.relative_to(frozen))] = original
             else:
                 raise SnapshotError(
                     "Prepared package inputs changed; retry inspection."
@@ -639,7 +650,11 @@ def _capture(
         resolved = original.resolve()
         if not resolved.is_relative_to(toolchain):
             raise SnapshotError("A toolchain library points outside its installation.")
-        copy(resolved, copied_toolchain / original.relative_to(toolchain))
+        copy(
+            resolved,
+            copied_toolchain / original.relative_to(toolchain),
+            selected=original,
+        )
     rewritten = json.loads(json.dumps(setup))
     for module, paths in setup["importArts"].items():
         if (
@@ -659,7 +674,7 @@ def _capture(
                     raise SnapshotError("Relative artifact without a project.")
                 original = project / original
             target = Path(str(base) + suffix)
-            copy(original.resolve(), target)
+            copy(original.resolve(), target, selected=original)
             return str(target)
 
         rewritten["importArts"][module] = map_artifacts(paths, captured)
@@ -673,7 +688,7 @@ def _capture(
                     raise SnapshotError("Relative plugin without a project.")
                 original = project / original
             target = frozen / "native" / field / str(index) / original.name
-            copy(original.resolve(), target)
+            copy(original.resolve(), target, selected=original)
             rewritten[field].append(
                 {**item, "path": str(target)} if isinstance(item, dict) else str(target)
             )
@@ -735,6 +750,11 @@ def _capture(
         dict(records),
         {section: store.namespace(name) for section, name in namespaces.items()},
         environment_identity=environment_identity,
+        originals=originals,
+        input_roots={
+            "toolchain": toolchain,
+            **({"project": project} if project is not None else {}),
+        },
     )
 
 

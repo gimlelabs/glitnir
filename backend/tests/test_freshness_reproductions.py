@@ -1,9 +1,4 @@
-"""Characterize known v5 freshness gaps with real Lean builds and saved results.
-
-Passing these tests confirms the limitations, not their resolution. A future
-freshness fix should replace the affected assertions with stale-result guards.
-No saved status in these tests supplies an independent proof verdict.
-"""
+"""Changed transitive builds, embedded inputs and artifacts invalidate saved results."""
 
 import hashlib
 import os
@@ -11,7 +6,13 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from glitnir.lean.fingerprint import environment_fingerprint
+from glitnir.lean.checked_inputs import record, save_manifest
+from glitnir.lean.fingerprint import (
+    bind_checked_inputs,
+    environment_fingerprint,
+    header_identity,
+    preliminary_fingerprint,
+)
 from glitnir.lean.project_checking import check_project
 from glitnir.lean.replay_cache import MODULE_SUFFIXES
 from glitnir.notebook.check_records import records_from_check, save_records
@@ -39,25 +40,40 @@ def _sha(path: Path) -> str:
 def _fingerprint(root: Path) -> str:
     """Read the notebook's fast identity from its current on-disk inputs."""
     source = root / "src/Example.lean"
-    return environment_fingerprint(source, source.read_text())["sha256"]
+    return environment_fingerprint(source, source.read_text())["stable_sha256"]
 
 
 def _save_checked_result(root: Path) -> str:
     """Save a real independent check and confirm that a fresh preview uses it."""
     source = root / "src/Example.lean"
     text = source.read_text()
-    result = check_project(source, expected_sha256=_sha(source))
+    captured = []
+    preliminary = preliminary_fingerprint(source, text)
+    result = check_project(
+        source,
+        expected_sha256=_sha(source),
+        observed_inputs=lambda snapshot: captured.append(
+            record(snapshot, source, header_identity(text))
+        ),
+    )
     assert result["status"] == "checked_snapshot", result
     assert [(t["name"], t["status"]) for t in result["theorems"]] == [
         ("result", "checked")
     ]
-    fingerprint = _fingerprint(root)
+    [manifest] = captured
+    bound = bind_checked_inputs(preliminary, manifest, text, compare=False)
+    fingerprint = bound["sha256"]
+    save_manifest(source, manifest)
+    assert _fingerprint(root) == bound["stable_sha256"]
     save_records(source, records_from_check(text, result, fingerprint))
-    assert _saved_is_current(root)
-    return fingerprint
+    assert _saved_is_current(root) is None
+    verification = environment_fingerprint(source, text)["input_verification"]
+    assert verification["inputs_match"] is True
+    assert verification["status"] == "unverified"
+    return bound["stable_sha256"]
 
 
-def _saved_is_current(root: Path) -> bool:
+def _saved_is_current(root: Path) -> bool | None:
     """Reopen the service so a previous preview cannot mask changed inputs."""
     service = SourcePreviewService(root / "src/Example.lean")
     try:
@@ -98,10 +114,10 @@ def _new_check_refuses_old_claim(
         ), result
 
 
-def test_live_transitive_rebuild_without_importer_keeps_saved_status_current(
+def test_live_transitive_rebuild_without_importer_invalidates_saved_status(
     freshness_project: Path, project_toolchain: Path
 ) -> None:
-    """A rebuilt transitive artifact/trace is invisible until the importer rebuilds."""
+    """A rebuilt leaf invalidates a saved check before its importer rebuilds."""
     root = freshness_project
     before = _save_checked_result(root)
     build = root / ".lake/build/lib/lean/Example"
@@ -115,20 +131,24 @@ def test_live_transitive_rebuild_without_importer_keeps_saved_status_current(
     assert _sha(build / "Leaf.olean") != leaf_before
     assert (build / "Leaf.trace").read_bytes() != leaf_trace_before
     assert (build / "Helper.trace").read_bytes() == direct_trace_before
-    assert _fingerprint(root) == before
-    assert _saved_is_current(root)  # Known gap: this is not a new proof check.
+    # Isolate the transitive-build mutation from the embedded-input mutation:
+    # hashing payload.txt alone must not make this regression pass.
+    (root / "src/Example/payload.txt").write_text("before")
+    assert _fingerprint(root) != before
+    assert _saved_is_current(root) is False
     _new_check_refuses_old_claim(root, may_reject_prepared_build=True)
 
+    (root / "src/Example/payload.txt").write_text("after")
     _build(root, project_toolchain, "Example.Helper")
     assert (build / "Helper.trace").read_bytes() != direct_trace_before
     assert _fingerprint(root) != before
-    assert not _saved_is_current(root)
+    assert _saved_is_current(root) is False
 
 
-def test_live_include_str_input_change_keeps_saved_status_current_until_build(
+def test_live_include_str_input_change_invalidates_saved_status_before_build(
     freshness_project: Path, project_toolchain: Path
 ) -> None:
-    """An embedded text edit is not observed while the compiled imports stay old."""
+    """An embedded text edit invalidates a result while imports are still old."""
     root = freshness_project
     before = _save_checked_result(root)
     build = root / ".lake/build/lib/lean/Example"
@@ -142,19 +162,20 @@ def test_live_include_str_input_change_keeps_saved_status_current_until_build(
     assert _sha(build / "Leaf.olean") == compiled_before
     assert (build / "Helper.trace").read_bytes() == direct_trace_before
     assert _fingerprint(root) == before
-    assert _saved_is_current(root)  # Known gap: the dependency needs rebuilding.
+    assert _saved_is_current(root) is None
+    assert _save_checked_result(root) == before
 
     (build / "Leaf.olean").unlink()
     _build(root, project_toolchain, "Example.Helper")
     assert _fingerprint(root) != before
-    assert not _saved_is_current(root)
+    assert _saved_is_current(root) is False
     _new_check_refuses_old_claim(root)
 
 
-def test_live_artifact_replacement_without_trace_keeps_saved_status_current(
+def test_live_artifact_replacement_without_trace_invalidates_saved_status(
     freshness_project: Path, project_toolchain: Path, tmp_path: Path
 ) -> None:
-    """Compiled imports can change without changing the trace trusted by v5."""
+    """Replacing actual import files invalidates a result despite an old trace."""
     root = freshness_project
     before = _save_checked_result(root)
     build = root / ".lake/build/lib/lean/Example"
@@ -185,10 +206,45 @@ def test_live_artifact_replacement_without_trace_keeps_saved_status_current(
     assert _sha(build / "Helper.olean") != artifact_before
     assert (root / "src/Example/Helper.lean").read_bytes() == source_before
     assert (build / "Helper.trace").read_bytes() == trace_before
-    assert _fingerprint(root) == before
-    assert _saved_is_current(root)  # Known gap: the recorded trace stayed unchanged.
+    assert _fingerprint(root) != before
+    assert _saved_is_current(root) is False
+
     _new_check_refuses_old_claim(root, may_reject_prepared_build=True)
 
     shutil.copyfile(alternate_build / "Helper.trace", build / "Helper.trace")
     assert _fingerprint(root) != before
-    assert not _saved_is_current(root)
+    assert _saved_is_current(root) is False
+
+
+def test_live_toolchain_only_input_map_can_be_current(
+    tmp_path: Path, project_toolchain: Path
+) -> None:
+    """The trusted toolchain boundary has no unrecorded Lake build inputs."""
+    source = tmp_path / "Plain.lean"
+    source.write_text("theorem plain : True := True.intro\n")
+    text = source.read_text()
+    captured = []
+    result = check_project(
+        source,
+        expected_sha256=_sha(source),
+        observed_inputs=lambda snapshot: captured.append(
+            record(snapshot, source, header_identity(text))
+        ),
+    )
+    assert result["status"] == "checked_snapshot", result
+    assert [(t["name"], t["status"]) for t in result["theorems"]] == [
+        ("plain", "checked")
+    ]
+    [manifest] = captured
+    assert not manifest["unsupported"], manifest["unsupported"]
+    saved = bind_checked_inputs(
+        preliminary_fingerprint(source, text), manifest, text, compare=False
+    )
+    save_manifest(source, manifest)
+    save_records(source, records_from_check(text, result, saved["sha256"]))
+    service = SourcePreviewService(source)
+    try:
+        [claim] = service.snapshot()["project_claims"]
+        assert claim["current"] is True
+    finally:
+        service.close()

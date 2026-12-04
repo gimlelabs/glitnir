@@ -1,0 +1,404 @@
+"""Actual capture contents, safe comparisons and explicit unknown provenance."""
+
+import copy
+import hashlib
+import json
+import os
+import shutil
+import threading
+
+import pytest
+
+from glitnir.lean import checked_inputs as inputs
+from glitnir.lean.fingerprint import (
+    bind_checked_inputs,
+    environment_fingerprint,
+    preliminary_fingerprint,
+)
+from glitnir.notebook.check_records import records_from_check, save_records
+from glitnir.preview.snapshot import Fingerprints
+from glitnir.service.preview import SourcePreviewService
+
+
+def test_unchanged_repeated_and_relocated_capture(checked_input_capture, tmp_path):
+    """A touch is harmless; a moved checkout verifies the same portable map."""
+    capture, roots, source, artifact, _ = checked_input_capture
+    manifest = capture()
+    assert inputs.valid_manifest(manifest)
+    first = inputs.verify(manifest, roots)
+    assert first["inputs_match"] is True, first
+    assert first["hashed_bytes"] > 0
+    os.utime(artifact)
+    assert inputs.verify(manifest, roots)["inputs_match"] is True
+    assert inputs.verify(manifest, roots)["hashed_bytes"] == 0
+    moved = tmp_path / "moved"
+    shutil.copytree(roots["project"], moved)
+    assert inputs.verify(manifest, {**roots, "project": moved})["inputs_match"] is True
+    assert str(tmp_path) not in json.dumps(manifest)
+    inputs.save_manifest(source, manifest)
+    assert inputs.load_manifest(source) == manifest
+
+
+@pytest.mark.parametrize("logical", ["artifact", "toolchain", "dependency"])
+def test_changed_actual_bytes_with_restored_mtime(checked_input_capture, logical):
+    """Dirty dependencies and arbitrary import locations bind actual bytes."""
+    capture, roots, _, artifact, _ = checked_input_capture
+    dependency = roots["project"] / ".lake/packages/dep/Dep.lean"
+    dependency.parent.mkdir(parents=True)
+    dependency.write_text("def n := 1\n")
+    path = {
+        "artifact": artifact,
+        "toolchain": roots["toolchain"] / "lib/lean/Lean.olean",
+        "dependency": dependency,
+    }[logical]
+    manifest = capture()
+    assert inputs.verify(manifest, roots)["inputs_match"] is True
+    original = path.read_bytes()
+    info = path.stat()
+    for replacement in (b"a" * len(original), b"b" * len(original)):
+        path.write_bytes(replacement)
+        os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns))
+        assert inputs.verify(manifest, roots)["status"] == "changed"
+    path.write_bytes(original)
+    assert inputs.verify(manifest, roots)["inputs_match"] is True
+
+
+@pytest.mark.parametrize(
+    "addition", ["Dependency.olean.private", "New.lean", "lake-manifest.json"]
+)
+def test_optional_companions_and_inventory_additions(checked_input_capture, addition):
+    capture, roots, _, _, _ = checked_input_capture
+    manifest = capture()
+    assert inputs.verify(manifest, roots)["inputs_match"] is True
+    added = roots["project"] / addition
+    added.write_text("added")
+    assert inputs.verify(manifest, roots)["status"] == "changed"
+    added.unlink()
+    assert inputs.verify(manifest, roots)["inputs_match"] is True
+
+
+def test_build_input_provenance_never_rebaselines_old_artifacts(checked_input_capture):
+    """Current payload bytes are not evidence of the bytes an old import embedded."""
+    capture, roots, _, _, _ = checked_input_capture
+    leaf = roots["project"] / "Leaf.lean"
+    leaf.write_text('def text : String := include_str "payload.txt"\n')
+    payload = leaf.with_name("payload.txt")
+    payload.write_text("before")
+    manifest = capture()
+    first = inputs.verify(manifest, roots)
+    assert first["inputs_match"] is True and first["status"] == "unverified"
+    payload.write_text("after")
+    # Neither a reopen nor a new check can claim the existing artifact was
+    # built from this new payload without a build-time input attestation.
+    for found in (manifest, capture()):
+        result = inputs.verify(found, roots)
+        assert result["inputs_match"] is True and result["status"] == "unverified"
+
+
+@pytest.mark.parametrize("kind", ["leaf", "ancestor", "fifo"])
+def test_links_and_nonregular_inputs_are_unverified(checked_input_capture, kind):
+    capture, roots, _, artifact, _ = checked_input_capture
+    manifest = capture()
+    assert inputs.verify(manifest, roots)["inputs_match"] is True
+    if kind == "ancestor":
+        moved = roots["project"].with_name("elsewhere")
+        roots["project"].rename(moved)
+        roots["project"].symlink_to(moved, target_is_directory=True)
+    else:
+        original = artifact.read_bytes()
+        artifact.unlink()
+        if kind == "fifo":
+            os.mkfifo(artifact)
+        else:
+            target = artifact.with_name("other")
+            target.write_bytes(original)
+            artifact.symlink_to(target)
+    assert inputs.verify(manifest, roots)["status"] == "unverified"
+
+
+def test_capture_preserves_selected_alias_instead_of_resolved_target(
+    checked_input_capture,
+):
+    capture, roots, _, artifact, _ = checked_input_capture
+    target = artifact.with_name("target.olean")
+    artifact.rename(target)
+    artifact.symlink_to(target)
+    manifest = capture()
+    assert any(item["path"] == artifact.name for item in manifest["files"])
+    assert inputs.verify(manifest, roots)["status"] == "unverified"
+
+
+@pytest.mark.parametrize("mutation", ["remove", "replace", "write", "add"])
+def test_mutation_during_comparison_never_matches(
+    checked_input_capture, monkeypatch, mutation
+):
+    capture, roots, _, artifact, _ = checked_input_capture
+    manifest = capture()
+    digest = inputs._digest
+    changed = False
+
+    def mutate(path, deadline, remaining):
+        nonlocal changed
+        result = digest(path, deadline, remaining)
+        if path == artifact and not changed:
+            changed = True
+            if mutation == "remove":
+                path.unlink()
+            elif mutation == "replace":
+                replacement = path.with_name("replacement")
+                replacement.write_bytes(path.read_bytes())
+                replacement.replace(path)
+            elif mutation == "write":
+                path.write_bytes(b"new contents")
+            else:
+                (roots["project"] / "New.lean").write_text("def n := 1")
+        return result
+
+    monkeypatch.setattr(inputs, "_digest", mutate)
+    assert inputs.verify(manifest, roots)["status"] == "unverified"
+
+
+def test_bounds_missing_and_foreign_maps(checked_input_capture, monkeypatch):
+    capture, roots, source, _, _ = checked_input_capture
+    manifest = capture()
+    assert inputs.verify(None, roots)["status"] == "unverified"
+    foreign = copy.deepcopy(manifest)
+    foreign["format"] = "future/v2"
+    assert inputs.verify(foreign, roots)["status"] == "unverified"
+    inputs.manifest_path(source).write_text(json.dumps(foreign))
+    with pytest.raises(ValueError, match="unsupported format"):
+        inputs.save_manifest(source, manifest)
+    assert json.loads(inputs.manifest_path(source).read_text()) == foreign
+    monkeypatch.setattr(inputs, "MAX_BYTES", 1)
+    assert inputs.verify(manifest, roots)["status"] == "unverified"
+
+
+def test_expected_hashes_are_not_rebased_after_check(checked_input_capture):
+    capture, roots, source, artifact, _ = checked_input_capture
+    manifest = capture()
+    before = preliminary_fingerprint(source, source.read_text())
+    saved = bind_checked_inputs(before, manifest, source.read_text(), compare=False)
+    assert saved["unknown"] and saved["input_verification"]["inputs_match"] is True
+    artifact.write_bytes(b"changed while check ran")
+    reopened = bind_checked_inputs(before, manifest, source.read_text(), source=source)
+    assert reopened["input_verification"]["status"] == "changed"
+    assert reopened["sha256"] != saved["sha256"]
+    assert hashlib.sha256(b"dependency version one").hexdigest() in json.dumps(manifest)
+
+
+def test_missing_provider_or_remote_provenance_never_matches(checked_input_capture):
+    capture, _, source, _, _ = checked_input_capture
+    manifest = capture()
+    text = source.read_text()
+    preliminary = preliminary_fingerprint(source, text)
+    for extra, remote in (((), False), (("Unknown.Provider",), False), ((), True)):
+        found = bind_checked_inputs(
+            {
+                **preliminary,
+                **({"execution": {"provider": "remote"}} if remote else {}),
+            },
+            None if not extra and not remote else manifest,
+            text,
+            extra,
+            source=source,
+        )
+        assert (
+            found["unknown"] and found["input_verification"]["status"] == "unverified"
+        )
+
+
+def test_preview_distinguishes_changed_from_unverified(checked_input_capture):
+    """Unknown provenance preserves the saved proof, but never a current badge."""
+    capture, _, source, artifact, _ = checked_input_capture
+    manifest = capture()
+    text = source.read_text()
+    fingerprint = bind_checked_inputs(
+        preliminary_fingerprint(source, text), manifest, text, compare=False
+    )["sha256"]
+    result = {
+        "status": "checked_snapshot",
+        "source_sha256": hashlib.sha256(text.encode()).hexdigest(),
+        "environment_sha256": "e",
+        "withheld": None,
+        "theorems": [
+            {
+                "name": "t",
+                "status": "checked",
+                "axioms": [],
+                "start_line": 1,
+                "end_line": 1,
+                "proposition_sha256": "p",
+            }
+        ],
+    }
+    inputs.save_manifest(source, manifest)
+    save_records(source, records_from_check(text, result, fingerprint))
+    service = SourcePreviewService(source)
+    try:
+        [claim] = service.snapshot()["project_claims"]
+        assert claim["current"] is None
+        assert "Lake build-input" in claim["input_verification_message"]
+        artifact.write_bytes(b"changed")
+        [claim] = service.snapshot()["project_claims"]
+        assert claim["current"] is False
+        inputs.manifest_path(source).unlink()
+        [claim] = service.snapshot()["project_claims"]
+        assert claim["current"] is None
+        assert claim["status"] == "checked"
+        assert "not been recorded" in claim["input_verification_message"]
+        source.write_text("-- changed prefix\n" + text)
+        [claim] = service.snapshot()["project_claims"]
+        assert claim["current"] is False
+    finally:
+        service.close()
+
+
+def test_recording_cancels_during_companion_pass(checked_input_capture, monkeypatch):
+    capture, _, _, artifact, _ = checked_input_capture
+    cancel = threading.Event()
+    original = inputs._open_regular
+
+    def cancelled(path):
+        if path.name.startswith(artifact.name):
+            cancel.set()
+        return original(path)
+
+    monkeypatch.setattr(inputs, "_open_regular", cancelled)
+    with pytest.raises(ValueError, match="cancelled"):
+        capture(cancel=cancel)
+
+
+def test_publication_is_pinned_to_the_original_parent(
+    checked_input_capture, monkeypatch
+):
+    capture, roots, source, _, _ = checked_input_capture
+    manifest = capture()
+    parent = roots["project"]
+    moved = parent.with_name("moved")
+    outside = parent.with_name("outside")
+    outside.mkdir()
+    original = os.replace
+
+    def substitute(*args, **kwargs):
+        parent.rename(moved)
+        parent.symlink_to(outside, target_is_directory=True)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(inputs.os, "replace", substitute)
+    with pytest.raises(OSError):
+        inputs.save_manifest(source, manifest)
+    assert not (outside / inputs.manifest_path(source).name).exists()
+    assert (moved / inputs.manifest_path(source).name).is_file()
+    assert inputs.load_manifest(source) is None
+
+
+def test_carried_claim_does_not_inherit_the_latest_map(checked_input_capture):
+    capture, _, source, artifact, _ = checked_input_capture
+    text = "theorem a : True := True.intro\ntheorem b : True := True.intro\n"
+    source.write_text(text)
+    source_sha = hashlib.sha256(text.encode()).hexdigest()
+
+    def result(names):
+        return {
+            "status": "checked_snapshot",
+            "source_sha256": source_sha,
+            "environment_sha256": "e",
+            "withheld": None,
+            "theorems": [
+                {
+                    "name": name,
+                    "status": "checked",
+                    "axioms": [],
+                    "start_line": index + 1,
+                    "end_line": index + 1,
+                    "proposition_sha256": name,
+                }
+                for index, name in enumerate(names)
+            ],
+        }
+
+    manifest = capture()
+    fingerprint = bind_checked_inputs(
+        preliminary_fingerprint(source, text), manifest, text, compare=False
+    )["sha256"]
+    full = records_from_check(text, result(["a", "b"]), fingerprint)
+    artifact.write_bytes(b"new compiled bytes")
+    manifest = capture()
+    fingerprint = bind_checked_inputs(
+        preliminary_fingerprint(source, text), manifest, text, compare=False
+    )["sha256"]
+    partial_result = result(["a"])
+    partial_result["withheld"] = {
+        "from_line": 2,
+        "message": "Checked through line 1 on request",
+        "through_line": 1,
+    }
+    partial = records_from_check(text, partial_result, fingerprint, full)
+    inputs.save_manifest(source, manifest)
+    save_records(source, partial)
+    service = SourcePreviewService(source)
+    try:
+        a, b = service.snapshot()["project_claims"]
+        assert a["current"] is None
+        assert b["not_rechecked"] and b["current"] is False
+        assert "input_verification_message" not in b
+    finally:
+        service.close()
+
+
+def test_provider_variants_compare_the_same_map_once_per_snapshot(
+    checked_input_capture, monkeypatch
+):
+    capture, _, source, _, _ = checked_input_capture
+    manifest = capture()
+    inputs.save_manifest(source, manifest)
+    comparisons = []
+    original = inputs.verify
+
+    def compare(*args):
+        comparisons.append(1)
+        return original(*args)
+
+    monkeypatch.setattr("glitnir.lean.fingerprint.verify_inputs", compare)
+    for expected in (1, 2):
+        fingerprints = Fingerprints(source, source.read_text())
+        fingerprints.environment()
+        fingerprints.environment(("Dependency",))
+        fingerprints.environment(("Dependency", "Dependency"))
+        assert len(comparisons) == expected
+
+
+def test_supported_currentness_binds_the_whole_loose_source(checked_input_capture):
+    capture, roots, source, _, _ = checked_input_capture
+    (roots["project"] / "lakefile.toml").unlink()
+    manifest = capture(lake=False)
+    text = source.read_text()
+    saved = bind_checked_inputs(
+        preliminary_fingerprint(source, text), manifest, text, compare=False
+    )
+    assert not saved["unknown"]
+    inputs.save_manifest(source, manifest)
+    unchanged = environment_fingerprint(source, text)
+    assert unchanged["sha256"] == saved["sha256"]
+    source.write_text(text + "-- later data an elaborator could read\n")
+    changed = environment_fingerprint(source, source.read_text())
+    assert changed["input_verification"]["inputs_match"] is True
+    assert changed["sha256"] != saved["sha256"]
+
+
+def test_v6_toolchain_only_identity_is_pinned(
+    checked_input_capture, pinned_checker_identity
+):
+    """The new persisted identity requires an intentional version bump to change."""
+    capture, roots, source, _, _ = checked_input_capture
+    (roots["project"] / "lakefile.toml").unlink()
+    manifest = capture(lake=False)
+    text = source.read_text()
+    found = bind_checked_inputs(
+        preliminary_fingerprint(source, text), manifest, text, compare=False
+    )
+    assert not found["unknown"]
+    assert (
+        found["stable_sha256"]
+        == "002f35d667e74798a4482ce3bebe053b17c92f9694ed2729900c23c90e3dfcde"
+    )

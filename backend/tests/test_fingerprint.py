@@ -1,4 +1,4 @@
-"""The fast environment fingerprint changes exactly when checking inputs change."""
+"""Preliminary trace/source identity, its frozen pins, and actual-map portability."""
 
 import ast
 import hashlib
@@ -13,11 +13,11 @@ from conftest import settle
 
 from glitnir.lean.fingerprint import (
     direct_imports,
-    environment_fingerprint,
     git_state,
     header_imports,
-    trace_digest,
 )
+from glitnir.lean.fingerprint import preliminary_fingerprint as environment_fingerprint
+from glitnir.lean.fingerprint import trace_digest
 from glitnir.lean.project_inspection import TOOLCHAIN
 
 
@@ -1149,11 +1149,12 @@ def _whole_trace_digest(path: Path) -> str:
 def test_live_fingerprint_is_portable_across_checkouts(
     prepared_lean_project, project_toolchain, tmp_path
 ):
-    """Results checked in one checkout are current in a rebuild at another path.
+    """Captured-byte comparison is portable; Lake build provenance stays unverified.
 
     Lake writes each module's absolute source path into its trace, so version 3
     of the fingerprint, which hashed whole traces, never matched there.
     """
+    from glitnir.lean.fingerprint import environment_fingerprint as verified_fingerprint
     from glitnir.notebook.check_records import load_records, records_path
     from glitnir.service.preview import SourcePreviewService
 
@@ -1169,7 +1170,7 @@ def test_live_fingerprint_is_portable_across_checkouts(
         [claim] = service.snapshot()["project_claims"]
     finally:
         service.close()
-    assert (claim["name"], claim["current"]) == ("result", True)
+    assert (claim["name"], claim["current"]) == ("result", None)
     assert load_records(source) is not None
 
     # A fresh build of the same sources at another, longer path, not a copy.
@@ -1186,7 +1187,7 @@ def test_live_fingerprint_is_portable_across_checkouts(
     assert _whole_trace_digest(traces[0]) != _whole_trace_digest(traces[1])
     assert trace_digest(traces[0]) == trace_digest(traces[1])
 
-    def current() -> bool:
+    def current() -> bool | None:
         service = SourcePreviewService(moved)
         try:
             [claim] = service.snapshot()["project_claims"]
@@ -1194,7 +1195,13 @@ def test_live_fingerprint_is_portable_across_checkouts(
             service.close()
         return claim["current"]
 
-    assert current() is True
+    assert current() is None
+    comparison = verified_fingerprint(moved, moved.read_text())
+    assert comparison["input_verification"]["inputs_match"] is True
+    assert (
+        comparison["stable_sha256"]
+        == verified_fingerprint(source, text)["stable_sha256"]
+    )
     helper = second / "src/Example/Helper.lean"
     original = helper.read_text()
     helper.write_text("def helper : Nat := 0 + 1\n")
@@ -1203,7 +1210,13 @@ def test_live_fingerprint_is_portable_across_checkouts(
     assert current() is False
     helper.write_text(original)
     _lake_build(second, project_toolchain)
-    assert current() is True
+    assert current() is None
+    comparison = verified_fingerprint(moved, moved.read_text())
+    assert comparison["input_verification"]["inputs_match"] is True
+    assert (
+        comparison["stable_sha256"]
+        == verified_fingerprint(source, text)["stable_sha256"]
+    )
     lakefile = second / "lakefile.toml"
     lakefile.write_text(
         lakefile.read_text().replace("autoImplicit = false", "autoImplicit = true")

@@ -62,12 +62,17 @@ programs are edited for that version directly, with no compatibility layers,
 and must elaborate on it with no output. Lake's `importArts` are read only
 through `glitnir/lean/artifacts.py`.
 The environment fingerprint (`fingerprint.py`) decides when a saved result is
-current. It holds no location, so saved results are portable across checkouts
-and machines when the compiled artifacts are byte-identical: an imported module
-counts only by its Lake trace's `schemaVersion`, `depHash` and `outputs`
-(`trace_digest`), never by `inputs` captions, `log` or `synthetic`. Never add a
-value that names a path, and bump the `glitnir.environment-fingerprint/vN` tag
-whenever what it hashes changes.
+current. Its v6 identity binds the explicit check's actual captured input map
+(`checked_inputs.py`), with bounded descriptor-based content comparisons on open.
+Keep absolute locations and stat signatures out of persisted identities; logical
+roots and relative paths are portable. The preliminary trace identity still uses
+only `schemaVersion`, `depHash` and `outputs` (`trace_digest`), never `inputs`
+captions, `log` or `synthetic`. Bump `glitnir.environment-fingerprint/vN` whenever
+what it hashes changes. Unsupported/missing input provenance is Unverified,
+never Current. All Lake preparation remains unverified until build-time input
+attestations exist; a definite captured-byte change is stale. Toolchain-only
+checks can be current within the trusted installed-toolchain boundary and
+whole-source binding. Never infer build-input provenance by hashing a data file after its import was built.
 Simulation is evidence, never proof. The core has one checking mode (project)
 and no runtime dependencies. The optional Forseti provider is maintained and
 distributed from a private repository through the `glitnir.providers` entry

@@ -103,8 +103,9 @@ def test_a_sibling_is_served_with_its_own_saved_results(server, project) -> None
     assert (claim["name"], claim["status"], claim["current"]) == (
         "Notes.settled",
         "checked",
-        True,
+        None,
     )
+    assert "not been recorded" in claim["input_verification_message"]
     assert "prose" in [cell["kind"] for cell in snapshot["cells"]]
     # Reading it records nothing for either notebook.
     assert records_path(project / "ThreeState.lean").read_bytes() == before
