@@ -97,6 +97,10 @@ NOT_ACCEPTABLE = {
     "unknown": "This decision found no block to accept.",
     "rejected": "The checker rejected this decision's block.",
     "stale": "This decision is out of date; run it again.",
+    "unmatched": (
+        "Glitnir cannot compare this project's current inputs with the recorded "
+        "ones; check the saved file, then run the decision again."
+    ),
     "accepted": "This decision's block is already in the notebook.",
     "candidate": "This decision's block was not checked.",
 }
@@ -791,12 +795,10 @@ class DirectiveRuns:
         # An unverified environment is no reason to refuse: the block was
         # kernel-checked for these recorded inputs, and the project check
         # judges it once accepted.
-        status = decision_status(
-            entry,
-            text,
-            end_line,
-            provider_environment(self._context.fingerprint(text))[0],
-        )
+        digest, uncertain = provider_environment(self._context.fingerprint(text))
+        status = decision_status(entry, text, end_line, digest)
+        if status == "stale" and uncertain and not digest:
+            raise SnapshotError(NOT_ACCEPTABLE["unmatched"])
         verification = entry["verification"]
         if (
             status != "candidate"

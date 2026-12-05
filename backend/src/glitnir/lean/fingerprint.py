@@ -28,11 +28,12 @@ from glitnir.lean import (
     provider_lean,
 )
 from glitnir.lean.checked_inputs import (
+    READS_FILES,
     InputManifest,
     InputVerification,
 )
 from glitnir.lean.checked_inputs import identity as input_identity
-from glitnir.lean.checked_inputs import load_manifest, unsupported_reason
+from glitnir.lean.checked_inputs import load_manifest, reads_files, unsupported_reason
 from glitnir.lean.checked_inputs import verify as verify_inputs
 from glitnir.lean.lexing import code_tokens, scan
 from glitnir.lean.project import describe_project, read_regular
@@ -1054,6 +1055,16 @@ def bind_checked_inputs(
                 )
     except (OSError, ValueError) as error:
         verification["message"] = str(error)
+    if (
+        manifest is not None
+        and "project" not in manifest["inventory"]
+        and verification["status"] == "matched"
+        and reads_files(text)
+    ):
+        # Maps recorded before this guard, or committed by anyone, still
+        # cannot make a notebook that reads files current.
+        verification["status"] = "unverified"
+        verification["message"] = READS_FILES
     content = input_identity(manifest) if manifest is not None else "unrecorded"
     known = not preliminary["unknown"] and verification["status"] == "matched"
     portable = {
@@ -1093,23 +1104,35 @@ def provider_digest(record: FingerprintRecord) -> tuple[str | None, bool]:
 
     Evidence, decisions and drawings are not proof: the project check judges
     any accepted block. A known environment is its digest. One whose recorded
-    inputs match their current bytes but whose provenance is unverified (every
-    Lake project), or that has no input map yet, is its stable identity, marked
-    unverified: what a provider made there is not out of date, and running it
-    again would not change that. When a comparison found a change or could
-    not finish, nothing matches (None).
+    inputs match their current bytes, every other state being known, and whose
+    only doubt is unverified build-input provenance (every Lake project) is its
+    stable identity, marked unverified: what a provider made there is not out
+    of date, and running it again would not change that. Anything else matches
+    nothing (None): no input map yet, a git state, source or build trace that
+    could not be read, a recorded input that changed, or a comparison that did
+    not finish. A check of the saved file records what is needed.
     """
     if not record.get("unknown"):
         return str(record["sha256"]), False
     verification = record.get("input_verification")
-    if verification is None:
-        return None, True
-    if verification.get("inputs_match") is True or (
-        record.get("input_map_sha256") == "unrecorded"
-        and verification["status"] == "unverified"
+    if (
+        verification is None
+        or verification.get("inputs_match") is not True
+        or record.get("input_map_sha256") in (None, "unrecorded")
+        or preliminary_unknown(record)
     ):
-        return str(record["stable_sha256"]), True
-    return None, True
+        return None, True
+    return str(record["stable_sha256"]), True
+
+
+def preliminary_unknown(record: FingerprintRecord) -> bool:
+    """Whether a git state, project source or build trace could not be read."""
+    sources = record.get("sources")
+    return (
+        any("reason" in package for package in record.get("packages", []))
+        or bool(sources and sources["unknown"])
+        or bool(record.get("unreadable_traces"))
+    )
 
 
 def environment_fingerprint(

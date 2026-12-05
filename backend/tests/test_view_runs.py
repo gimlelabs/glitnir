@@ -574,3 +574,45 @@ def test_every_lean_request_is_refused_up_front_on_another_version(
     service._runs._run_lock.release()
     assert service._runs._running is None and service._runs._run_errors == {}
     service.close()
+
+
+def test_lake_drawings_for_matching_inputs_are_saved_and_marked_unverified(
+    tmp_path, monkeypatch
+):
+    """A saved drawing is found again under matching recorded inputs, labelled."""
+    from conftest import STABLE, unverified_environment
+
+    from glitnir.service import preview as source_preview
+
+    runs = _HeldRuns()
+    runs.release.set()
+    alone = THREE_VIEWS.split("def b")[0]
+    first = _run_service(tmp_path, monkeypatch, runs, alone)
+    comparison = ["match"]
+    for module in (source_preview, source_runs, preview_snapshot):
+        monkeypatch.setattr(
+            module,
+            "environment_fingerprint",
+            lambda *a, **k: unverified_environment(comparison[0]),
+        )
+    try:
+        drawing = drawn_view(first, view_cell(first, 2), 2)
+    finally:
+        first.close()
+    assert drawing == {"svg": "<svg>2</svg>", "uncertain": True}
+    [saved] = saved_drawings(first.path).values()
+    assert saved["fingerprint"] == STABLE
+    reopened = SourcePreviewService(first.path)
+    try:
+        # Found in the records, without a run, and still labelled.
+        assert _ask(reopened, 2) == {"svg": "<svg>2</svg>", "uncertain": True}
+    finally:
+        reopened.close()
+    assert runs.lines() == [[2]]
+    comparison[0] = "timeout"
+    other = SourcePreviewService(first.path)
+    try:
+        assert drawn_view(other, view_cell(other, 2), 2)["uncertain"] is True
+    finally:
+        other.close()
+    assert runs.lines() == [[2], [2]], "an unfinished comparison never matches"

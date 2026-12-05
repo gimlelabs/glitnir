@@ -220,10 +220,14 @@ class ViewDrawing:
         provider = providers.views[entry["kind"]]
         imports = provider_imports(provider)
         environment = fingerprint.environment(imports)
-        stable = str(environment.get("stable_sha256", environment["sha256"]))
         # Saved and compared under `provider_digest`: unverified provenance
         # with matching recorded inputs still finds its saved drawing.
         digest, uncertain = provider_digest(environment)
+        # A drawing kept in memory is reused for the same state; a comparison
+        # that did not match never shares a key with one that did.
+        stable = str(environment.get("stable_sha256", environment["sha256"]))
+        if uncertain and digest is None:
+            stable += ":unmatched"
         sha256 = snapshot["sha256"]
         key = (sha256, stable, line)
         with self._context.state_lock:
@@ -265,7 +269,7 @@ class ViewDrawing:
         if not isinstance(asked, _ViewJob):
             with self._context.state_lock:
                 self._keep_drawing(key, asked)
-            return asked
+            return _labelled(asked, uncertain)
         with self._context.state_lock:
             answer = self._answer_during_run(key)
         if answer is not None:

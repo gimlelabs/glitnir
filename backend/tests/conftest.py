@@ -974,12 +974,16 @@ FP = "f" * 64
 STABLE = "5" * 64
 
 
-def unverified_environment(comparison: str = "match", stable: str = STABLE) -> dict:
+def unverified_environment(
+    comparison: str = "match", stable: str = STABLE, unreadable: bool = False
+) -> dict:
     """A Lake fingerprint as the core takes it: unknown, with a random digest.
 
     `comparison` is "match" (recorded inputs match their bytes), "changed"
     (one changed), "unrecorded" (no input map yet) or "timeout" (the
-    comparison did not finish).
+    comparison did not finish). The stable identity is `stable` throughout,
+    so only the comparison tells them apart. `unreadable` adds a dependency
+    whose git state could not be read.
     """
     import secrets
 
@@ -991,9 +995,13 @@ def unverified_environment(comparison: str = "match", stable: str = STABLE) -> d
     }[comparison]
     return {
         "sha256": secrets.token_hex(32),
-        "stable_sha256": stable if comparison != "changed" else "6" * 64,
+        "stable_sha256": stable,
         "unknown": True,
-        "packages": [],
+        "packages": (
+            [{"name": "mathlib", "rev": "r", "reason": "git timed out"}]
+            if unreadable
+            else []
+        ),
         "input_verification": {
             "status": verification[0],
             "message": "Lake build-input provenance is unverified.",

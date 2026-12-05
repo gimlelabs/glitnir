@@ -399,6 +399,8 @@ def test_publication_is_pinned_to_the_original_parent(
         return original(*args, **kwargs)
 
     monkeypatch.setattr(inputs.os, "replace", substitute)
+    # The parent is resolved once, so the swap now reads as a changed
+    # directory (ValueError) rather than a refused link (OSError).
     with pytest.raises((OSError, ValueError)):
         inputs.save_manifest(source, manifest)
     assert not (outside / inputs.manifest_path(source).name).exists()
@@ -642,25 +644,57 @@ def test_positive_control_materializes_vendor_links_without_changing_originals(
 
 
 @pytest.mark.parametrize(
-    ("comparison", "expected"),
+    ("comparison", "unreadable", "matches"),
     [
-        ("match", ("stable", True)),
-        ("unrecorded", ("stable", True)),
-        ("changed", (None, True)),
-        ("timeout", (None, True)),
+        ("match", False, True),
+        ("match", True, False),
+        ("unrecorded", False, False),
+        ("changed", False, False),
+        ("timeout", False, False),
     ],
 )
-def test_provider_results_match_only_unchanged_recorded_inputs(comparison, expected):
-    """Unverified provenance is comparable; a change or no answer never is."""
+def test_provider_results_match_only_unchanged_recorded_inputs(
+    comparison, unreadable, matches
+):
+    """Only matching recorded inputs, every other state known, are comparable."""
     from conftest import STABLE, unverified_environment
 
     from glitnir.lean.fingerprint import provider_digest
 
-    record = unverified_environment(comparison)
-    digest, uncertain = provider_digest(record)
-    assert (STABLE if digest == STABLE else digest, uncertain) == (
-        STABLE if expected[0] == "stable" else None,
-        expected[1],
-    )
+    record = unverified_environment(comparison, unreadable=unreadable)
+    assert provider_digest(record) == (STABLE if matches else None, True)
     known = {**record, "unknown": False}
     assert provider_digest(known) == (record["sha256"], False)
+
+
+def test_provider_digest_of_a_real_lake_capture(checked_input_capture):
+    """Two reads of an unchanged capture agree; a replaced artifact never does."""
+    from glitnir.lean.fingerprint import provider_digest
+
+    capture, _, source, artifact, _ = checked_input_capture
+    inputs.save_manifest(source, capture())
+    text = source.read_text()
+    first = provider_digest(environment_fingerprint(source, text))
+    assert first[0] is not None and first[1] is True
+    assert provider_digest(environment_fingerprint(source, text)) == first
+    artifact.write_bytes(b"replaced artifact")
+    assert provider_digest(environment_fingerprint(source, text)) == (None, True)
+
+
+def test_a_map_without_the_guard_cannot_make_a_file_reader_current(
+    checked_input_capture,
+):
+    """Maps written before the guard, or committed, are judged against the text."""
+    capture, roots, source, _, _ = checked_input_capture
+    (roots["project"] / "lakefile.toml").unlink()  # a loose notebook
+    plain = source.read_text()
+    manifest = capture(lake=False)
+    assert manifest["unsupported"] == []
+    inputs.save_manifest(source, manifest)
+    reading = 'def w := include_str "/usr/share/dict/words"\n' + plain
+    for text, status in ((plain, "matched"), (reading, "unverified")):
+        verification = bind_checked_inputs(
+            preliminary_fingerprint(source, text), manifest, text, source=source
+        )["input_verification"]
+        assert verification["status"] == status, verification
+    assert verification["message"] == inputs.READS_FILES

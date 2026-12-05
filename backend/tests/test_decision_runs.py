@@ -1135,6 +1135,9 @@ def test_live_decision_run_checks_and_accepts_an_unverified_candidate(
     )
     service = source_preview.SourcePreviewService(source)
     try:
+        # A check records the inputs a provider result is compared with.
+        service.check(sha(text))
+        settle(service, timeout=300)
         key = service.run_decision(sha(text), 4)
         settle(service, timeout=300)
         [card] = service.snapshot()["decisions"]
@@ -1179,9 +1182,8 @@ def test_decision_saved_under_unknown_git_state_explains_it(
     assert key in _saved(tmp_path / "A.lean")
 
 
-@pytest.mark.parametrize("comparison", ["match", "unrecorded"])
 def test_an_unverified_lake_candidate_can_still_be_accepted(
-    tmp_path, monkeypatch, patch_fingerprint, comparison
+    tmp_path, monkeypatch, patch_fingerprint
 ):
     """Unverified provenance is not out of date: the candidate stays acceptable.
 
@@ -1190,7 +1192,7 @@ def test_an_unverified_lake_candidate_can_still_be_accepted(
     and the project check judges it once inserted.
     """
     service, _ = _service(tmp_path, monkeypatch)
-    patch_fingerprint(lambda *a: unverified_environment(comparison))
+    patch_fingerprint(lambda *a: unverified_environment())
     try:
         key = _run(service)
         card = _card(service)
@@ -1212,18 +1214,29 @@ def test_an_unverified_lake_candidate_can_still_be_accepted(
         reopened.close()
 
 
-@pytest.mark.parametrize("comparison", ["changed", "timeout"])
-def test_a_changed_or_uncompared_lake_candidate_is_refused(
-    tmp_path, monkeypatch, patch_fingerprint, comparison
+@pytest.mark.parametrize(
+    ("comparison", "unreadable"),
+    [("changed", False), ("timeout", False), ("unrecorded", False), ("match", True)],
+)
+def test_an_uncomparable_lake_candidate_is_refused_with_check_advice(
+    tmp_path, monkeypatch, patch_fingerprint, comparison, unreadable
 ):
-    """Changed recorded inputs, or a comparison that never finished, never match."""
+    """A change, an unfinished comparison, no map or an unreadable state never match.
+
+    A run alone could not change that, so the refusal says to check the saved
+    file first.
+    """
     service, _ = _service(tmp_path, monkeypatch)
     patch_fingerprint(lambda *a: unverified_environment("match"))
     try:
         key = _run(service)
-        patch_fingerprint(lambda *a: unverified_environment(comparison))
-        assert _card(service)["status"] == "stale"
-        assert _refusal(service, key) == NOT_ACCEPTABLE["stale"]
+        patch_fingerprint(
+            lambda *a: unverified_environment(comparison, unreadable=unreadable)
+        )
+        card = _card(service)
+        assert (card["status"], card.get("unmatched")) == ("stale", True)
+        assert "uncertain" not in card
+        assert _refusal(service, key) == NOT_ACCEPTABLE["unmatched"]
     finally:
         service.close()
 

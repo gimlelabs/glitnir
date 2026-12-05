@@ -124,12 +124,16 @@ def _publish_inputs(notebook: Path, manifest: InputManifest | None) -> str | Non
         discard_manifest(notebook)
     except OSError:
         return (
-            f"{name} could not be replaced, so saved freshness may read as out "
-            "of date; move it aside and check again."
+            f"Results were saved, but the old {name} could not be replaced, so "
+            "they may read as out of date although nothing changed; move it "
+            "aside (rename it) and check again."
         )
     if manifest is None:
         return None  # nothing was captured: unverified, as the note says
-    return f"{name} could not be written, so saved freshness is unverified."
+    return (
+        f"Results were saved, but {name} could not be written, so they read as "
+        "Unverified until a later check writes it."
+    )
 
 
 def _kept_reason(notebook: Path, sidecar: Path) -> str:

@@ -207,8 +207,9 @@ def test_live_frozen_provider_runs_through_the_core(
     run through the service's entry points, as the editor's routes call them,
     and save what 0.2.3 saved: the evidence snapshot, the decision outcome
     (whose block the kernel check accepts) and the drawing's SVG. A Lake
-    project's build-input provenance is unverified, so each is marked
-    unverified, never out of date, and the candidate can still be accepted.
+    project's build-input provenance is unverified, so once a check has
+    recorded its inputs each is marked unverified, never out of date, and the
+    candidate can still be accepted.
     """
     monkeypatch.delenv(FAIL_VARIABLE, raising=False)
     monkeypatch.delenv("GLITNIR_EXECUTION_BACKEND", raising=False)
@@ -224,6 +225,9 @@ def test_live_frozen_provider_runs_through_the_core(
 
     service = SourcePreviewService(source)
     try:
+        # A check records the inputs a provider result is compared with.
+        service.check(sha256)
+        settle(service, timeout=RUN_SECONDS)
         assert service.run_evidence(sha256, evidence["line"]) == evidence["key"]
         settle(service, timeout=RUN_SECONDS)
         assert service.run_decision(sha256, decision["line"]) == decision["key"]

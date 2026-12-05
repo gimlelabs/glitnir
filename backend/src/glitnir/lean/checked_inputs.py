@@ -5,6 +5,7 @@ stay local; the manifest contains only logical roots, relative names and content
 digests. Missing or unsupported provenance is unverified, not a match.
 """
 
+import errno
 import hashlib
 import json
 import os
@@ -50,13 +51,21 @@ READS_FILES = (
 )
 UNSUPPORTED = "Checking-input provenance is unsupported."
 _REASONS = frozenset((LAKE_PROVENANCE, UNSAFE_PATH, UNRECORDED_COMPANION, READS_FILES))
-#: Lean forms that read a file while elaborating. Outside a Lake project a
-#: check can reach only toolchain and system files this way, which no map
-#: records; a notebook mentioning any of them is never current. A
-#: metaprogram that reads a file by other means is outside what is tracked.
+#: Lean forms that read files, directories, the environment or other modules
+#: while elaborating. Outside a Lake project a check can reach only toolchain
+#: and system files this way, which no map records; a notebook mentioning any
+#: of them is never current. What a metaprogram reaches by other means is
+#: outside what is tracked (the contract's trusted installed-system boundary).
 _FILE_READING = re.compile(
-    r"\b(?:include_str|include_bytes|IO\.FS|readFile|readBinFile|Handle\.mk)\b"
+    r"\b(?:include_str|include_bytes|IO\.FS|FS\.|IO\.Process|Process\."
+    r"|System\.FilePath|FilePath\.|readFile|readBinFile|readDir|pathExists"
+    r"|Handle\.mk|getEnv|importModules|readModuleData|withImportModules)"
 )
+
+
+def reads_files(text: str) -> bool:
+    """Whether a checked source names a form that reads unrecorded inputs."""
+    return _FILE_READING.search(text) is not None
 
 
 class InputFile(TypedDict):
@@ -181,7 +190,10 @@ def _open_directory(path: Path) -> int:
     ``/tmp``, a linked checkout, a container mount) is found; each component
     of that resolution is then opened without following links, pinning it.
     """
-    absolute = path.resolve(strict=True)
+    try:
+        absolute = path.resolve(strict=True)
+    except RuntimeError as error:  # a link loop, on Python before 3.13
+        raise OSError(errno.ELOOP, "A directory link loops") from error
     directory = os.open(absolute.anchor, os.O_RDONLY | os.O_DIRECTORY)
     try:
         for component in absolute.parts[1:]:
@@ -516,7 +528,10 @@ def verify(
     try:
         # Each root is resolved once (a linked checkout or /tmp); below it,
         # every component is opened without following links.
-        roots = {label: root.resolve(strict=True) for label, root in roots.items()}
+        try:
+            roots = {label: root.resolve(strict=True) for label, root in roots.items()}
+        except (OSError, RuntimeError) as error:
+            raise ValueError("a recorded input root could not be found") from error
         with closing(_ReadPaths(deadline, cancel)) as paths:
             inventories = {
                 label: _inventory(roots[label], label, deadline, paths)
@@ -692,7 +707,7 @@ def record(
 
     if "project" in snapshot.input_roots:
         unsupported.append(LAKE_PROVENANCE)
-    elif _FILE_READING.search(text):
+    elif reads_files(text):
         unsupported.append(READS_FILES)
     for name, original in snapshot.originals.items():
         guard()

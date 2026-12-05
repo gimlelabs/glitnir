@@ -137,7 +137,7 @@ def test_unwritable_map_never_blocks_the_results(loose_notebook, monkeypatch):
     message = _check(source)["message"]
     assert load_records(source) is not None
     assert not inputs.manifest_path(source).exists()
-    assert "could not be written" in message
+    assert "Results were saved, but A.glitnir-inputs.json could not" in message
     assert "disk full" not in message and str(source.parent) not in message
     claim = _claim(source)
     assert claim["status"] == "checked" and claim["current"] is None

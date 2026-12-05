@@ -115,6 +115,7 @@ class EvidenceCard(TypedDict):
     snapshot: Evidence | None
     failure: ShownFailure | None
     uncertain: NotRequired[Literal[True]]
+    unmatched: NotRequired[Literal[True]]
 
 
 class DecisionCard(TypedDict):
@@ -137,6 +138,7 @@ class DecisionCard(TypedDict):
     verification: Verdict | None
     failure: ShownFailure | None
     uncertain: NotRequired[Literal[True]]
+    unmatched: NotRequired[Literal[True]]
 
 
 _Card = TypeVar("_Card", EvidenceCard, DecisionCard)
@@ -323,8 +325,7 @@ def with_saved_evidence(
             provider = providers.evidence.get(card["verb"]) if providers else None
             imports = provider_imports(provider) if provider is not None else ()
             environment, uncertain = provider_environment(fingerprint, imports)
-        if uncertain:
-            card["uncertain"] = True
+        _mark_currency(card, environment, uncertain)
         entry = saved.get(card["key"])
         if entry is not None:
             card["status"] = evidence_status(
@@ -353,6 +354,22 @@ def with_saved_evidence(
                 current=card["status"] == "current",
             )
     return cards
+
+
+def _mark_currency(
+    card: EvidenceCard | DecisionCard, environment: str, uncertain: bool
+) -> None:
+    """Mark a card compared with an unverified environment.
+
+    `uncertain` with a digest: recorded inputs match, provenance is
+    unverified, and running again would not change that. Without one
+    (`unmatched`): nothing could be compared, and only a check of the saved
+    file records what a comparison needs.
+    """
+    if uncertain and environment:
+        card["uncertain"] = True
+    elif uncertain:
+        card["unmatched"] = True
 
 
 def _shown_failure(
@@ -407,8 +424,7 @@ def with_saved_decisions(
         provider_environment(fingerprint) if compare_environment else ("", False)
     )
     for card in found:
-        if uncertain:
-            card["uncertain"] = True
+        _mark_currency(card, environment, uncertain)
         entry = saved.get(card["key"])
         if entry is not None:
             card["status"] = decision_status(
