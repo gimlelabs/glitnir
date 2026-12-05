@@ -59,8 +59,10 @@ explains where and why.
 Results are saved in `<Notebook>.glitnir.json`, with the actual checking input
 map in `<Notebook>.glitnir-inputs.json`, beside the source. Keep the notebook and
 its results file in Git. The input map is a regenerable cache that the next check
-rewrites; commit it only if readers should see Current without checking again (it
-can be large: about 32 MB for a notebook importing all of Mathlib). A definite
+rewrites. Committing it lets readers see **Out of date** when a recorded input
+changes and, for a notebook outside any Lake project checked on the same
+platform, **Current**; without it, results read as **Unverified** until they
+check the file themselves. It can be large (tens of MB with all of Mathlib). A definite
 change to a captured input makes the saved result out of date.
 Missing or unsupported input provenance shows **Unverified**, with an explanation;
 the previous proof verdict remains historical. Lake projects currently show
@@ -71,9 +73,13 @@ vendor distribution) also remain Unverified; independent proof checks still run.
 Toolchain-only checks can be Current when their captured
 inputs and whole saved source match, unless the notebook reads files while it is
 checked (`include_str`, `IO.FS` and the like): those files are not recorded, so it
-stays Unverified. Evidence, decisions and drawings in a project whose freshness is
-Unverified are marked **Unverified**, not out of date; running them again will not
-change that, and a decision candidate can still be accepted. First open hashes the captured files; later opens
+stays Unverified. Once a check has recorded a Lake project's inputs, and they
+still match, evidence and drawings there read **Unverified**, not out of date:
+running them again will not change that. A decision candidate keeps its
+**Candidate** label with the same note and can still be accepted; the next check
+judges the inserted block. Before any check, or when an input changed or could
+not be compared, they read **Not compared**: check the saved file, then run them
+again. First open hashes the captured files; later opens
 in the same backend reuse unchanged file hashes. Input maps use relative names
 and content digests so they can be compared after moving a checkout.
 

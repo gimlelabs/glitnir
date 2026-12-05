@@ -1,7 +1,7 @@
 # Saved-result freshness verification
 
-Status: implemented on the freshness branch for review, separately from reader
-compatibility work. This does not declare 1.0 ready or change release artifacts.
+Status: implemented on `main` (fingerprint v6). This does not declare 1.0 ready
+or change release artifacts.
 
 Fingerprint v6 binds the explicit check's actual captured input map, stored in
 `<Notebook>.glitnir-inputs.json`. Reading a saved result compares actual captured
@@ -163,9 +163,10 @@ Supporting recorded, root-confined trusted-toolchain aliases is separate future
 work. Until then, linked installations retain independent check verdicts without
 verified-current currency.
 
-Native provider regressions also explicitly preserve real computed evidence and
-kernel-checked candidate verdict/type while requiring stale/historical currency
-and refusing candidate acceptance when actual input provenance is unavailable.
+Native provider regressions preserve real computed evidence and the
+kernel-checked candidate verdict and type. Before a check records the inputs they
+are not compared; once recorded inputs match but provenance is unverified, they
+are marked Unverified and the candidate stays acceptable.
 
 
 ## Isolated-runner complete-input timing

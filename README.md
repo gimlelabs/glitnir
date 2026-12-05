@@ -54,7 +54,10 @@ buttons in the preview.
   with `python -m glitnir.notebook observation FILE.lean`.
 - **Evidence and decisions:** `-- @evidence` directives show simulations as cards
   that run on click; `-- @decide` directives ask a provider for a Lean block,
-  which Glitnir kernel-checks before **Accept** inserts it into the notebook.
+  which Glitnir kernel-checks before **Accept** inserts it into the notebook. In a
+  Lake project these cards read **Unverified** after a check, because Glitnir
+  cannot confirm that compiled imports match their sources; proof verdicts are
+  unaffected.
 - **History and export:** recent Git commits of the notebook with their diffs,
   and **Export HTML** for an offline snapshot with its exact Lean source. Links
   to other notebooks work when their HTML exports are beside it.
