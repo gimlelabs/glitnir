@@ -888,3 +888,15 @@ def test_live_trace_reports_source_position_before_finishing(tmp_path):
     assert result["status"] == "ready", result
     assert any("source line 1 of 3" in message for message in messages)
     assert any("source line 3 of 3" in message for message in messages)
+
+
+def test_reopen_comparison_allows_mathlib_scale_projects() -> None:
+    """Reopening saved proof steps may take minutes on a full-Mathlib notebook.
+
+    The 2026-12-05 Mathlib qualification measured 72 s on a quiet Apple M2
+    and over 120 s under load, so the limit is 300 s, about four times the
+    quiet measurement. The elaboration timeout still caps it.
+    """
+    from glitnir.lean.proof_trace import MAX_FRESHNESS_MS
+
+    assert MAX_FRESHNESS_MS == 300_000

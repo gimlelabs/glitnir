@@ -40,7 +40,7 @@ from glitnir.lean.scratch import scratch_directory
 PROGRAM = Path(__file__).with_name("ProofTrace.lean")
 MAX_NODES = 4096
 MAX_TRACE_TEXT_BYTES = 8 * 1024**2
-MAX_FRESHNESS_MS = 120_000
+MAX_FRESHNESS_MS = 300_000  # 2026-12-05 Mathlib: 72 s quiet, over 120 s loaded
 OBSERVATION_SCHEMA = "glitnir.proof-observation/v1"
 EXPLANATION_PAYLOAD = "glitnir.explanation/v1"
 
