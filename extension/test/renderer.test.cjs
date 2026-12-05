@@ -531,7 +531,7 @@ test('evidence for matching inputs with unverified provenance reads Unverified, 
   try {
     const card = window.document.querySelector('#doc .evidence');
     assert.equal(card.querySelector('.box-head .pill').textContent, 'Unverified');
-    assert.match(card.textContent, /Unverified: Glitnir cannot confirm that this notebook.s checking inputs are current \(in a Lake project, that compiled imports match their sources\)\. Running this again will not change that; proof verdicts are unaffected\./);
+    assert.match(card.textContent, /Unverified: Glitnir cannot confirm that this notebook.s recorded inputs are current \(in a Lake project, that compiled imports match their sources\)\. Running this again will not change that; proof verdicts are unaffected\./);
     assert.doesNotMatch(card.textContent, /Out of date/);
     assert.equal(card.querySelector('.evidence-charts .pane').classList.contains('dim'), false, 'unverified evidence is not dimmed as stale');
   } finally { window.close(); }
@@ -884,7 +884,7 @@ test('an unverified candidate keeps Accept and says the project check judges it'
     const card = window.document.querySelector('#doc .decision');
     assert.equal(card.querySelector('.box-head .pill').textContent, 'Candidate');
     assert.deepEqual(decisionButtons(card), ['Accept', 'Run again', 'Discard']);
-    assert.match(card.textContent, /Unverified: Glitnir cannot confirm that this notebook.s checking inputs are current/);
+    assert.match(card.textContent, /Unverified: Glitnir cannot confirm that this notebook.s recorded inputs are current/);
     assert.match(card.textContent, /recorded as checked when it was run, not checked on this machine now, and its assumptions are as recorded; accepting inserts the block, and the next project check judges it/);
   } finally { window.close(); }
 });

@@ -68,8 +68,10 @@ Missing or unsupported input provenance shows **Unverified**, with an explanatio
 the previous proof verdict remains historical. Lake projects currently show
 Unverified even when captured bytes match: this does not establish that compiled
 imports reflect every source or embedded data input. Build-time provenance is
-still needed for that. Toolchain library symlinks (including those in the Linux
-vendor distribution) also remain Unverified; independent proof checks still run.
+still needed for that. Links inside the installed toolchain (such as the Linux
+vendor distribution's library links) are compared by the bytes they point to; a
+link that leaves the toolchain, or any link among the project's inputs, stays
+Unverified. Independent proof checks still run.
 Toolchain-only checks can be Current when their captured
 inputs and whole saved source match, unless the notebook reads files while it is
 checked (`include_str`, `IO.FS` and the like): those files are not recorded, so it

@@ -251,9 +251,9 @@ def test_mutation_during_comparison_never_matches(
     digest = inputs._digest
     changed = False
 
-    def mutate(path, deadline, remaining, paths):
+    def mutate(path, deadline, remaining, paths, toolchain=None):
         nonlocal changed
-        result = digest(path, deadline, remaining, paths)
+        result = digest(path, deadline, remaining, paths, toolchain)
         if path == artifact and not changed:
             changed = True
             if mutation == "remove":
@@ -698,3 +698,29 @@ def test_a_map_without_the_guard_cannot_make_a_file_reader_current(
         )["input_verification"]
         assert verification["status"] == status, verification
     assert verification["message"] == inputs.READS_FILES
+
+
+def test_toolchain_links_inside_the_toolchain_compare_their_target(
+    checked_input_capture,
+):
+    """Stock Linux toolchains link libraries within themselves; that is trusted.
+
+    A link that stays inside the installed toolchain is compared by its
+    target's bytes. One that leaves it, or any link in the project, is not.
+    """
+    capture, roots, _, artifact, _ = checked_input_capture
+    library = roots["toolchain"] / "lib/lean"
+    alias = library / "Alias.olean"
+    alias.symlink_to("Lean.olean")
+    manifest = capture()
+    assert inputs.verify(manifest, roots)["inputs_match"] is True
+    (library / "Lean.olean").write_bytes(b"another trusted library")
+    assert inputs.verify(manifest, roots)["status"] == "changed"
+    (library / "Lean.olean").write_bytes(b"trusted library")
+    outside = roots["toolchain"].parent / "outside.olean"
+    outside.write_bytes(b"trusted library")
+    alias.unlink()
+    alias.symlink_to(outside)
+    escaped = inputs.verify(manifest, roots)
+    assert (escaped["status"], escaped["inputs_match"]) == ("unverified", None)
+    assert str(outside.parent) not in escaped["message"]

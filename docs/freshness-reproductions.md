@@ -147,8 +147,9 @@ Mathlib bytes and multiple open notebooks still need qualification.
 ## Linux vendor layout and supported positive controls
 
 The first isolated Linux measurement found a real support boundary:
-`libLLVM-23.so` in Lean's vendor distribution is a symlink. Production correctly
-stays Unverified. The [raw stock-layout result](freshness-linux-vendor-links.json)
+`libLLVM-23.so` in Lean's vendor distribution is a symlink. Production then
+stayed Unverified; links inside the toolchain are now compared by their target
+(below). The [raw stock-layout result](freshness-linux-vendor-links.json)
 reported 2.741 seconds initially and 0.840/0.847 seconds on repeats at load 1.07,
 but stopped at that link. Those numbers do not qualify complete-input latency.
 
@@ -158,10 +159,10 @@ library bytes are copied, with links materialized and originals left intact.
 No fingerprint rule, proof verdict or runtime rejection is stubbed for these
 controls. Negative link tests still require Unverified. The complete-input
 benchmark artifact must be labelled **materialized-toolchain positive control**;
-it does not establish that a stock linked Linux installation can show Current.
-Supporting recorded, root-confined trusted-toolchain aliases is separate future
-work. Until then, linked installations retain independent check verdicts without
-verified-current currency.
+it does not by itself qualify a stock linked Linux installation. Comparison now
+follows a link inside the installed toolchain once and compares the bytes it
+points to; a link that leaves the toolchain, and any link among project inputs,
+stays Unverified (`test_toolchain_links_inside_the_toolchain_compare_their_target`).
 
 Native provider regressions preserve real computed evidence and the
 kernel-checked candidate verdict and type. Before a check records the inputs they

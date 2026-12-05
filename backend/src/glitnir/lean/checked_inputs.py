@@ -460,13 +460,40 @@ class _ReadPaths:
             os.close(fd)
 
 
+def _toolchain_alias(path: Path, toolchain: Path) -> Path:
+    """Resolve a link inside the installed toolchain, which must stay inside it.
+
+    Stock toolchains (the Linux vendor distribution) link libraries within
+    themselves. The toolchain is a trusted install, so such a link is compared
+    by its target's bytes; a link that leaves it is refused.
+    """
+    target = path.resolve(strict=True)
+    if not target.is_relative_to(toolchain):
+        raise ValueError("a toolchain link leaves the toolchain")
+    return target
+
+
 def _digest(
-    path: Path, deadline: float, remaining: int, paths: _ReadPaths
-) -> tuple[str, tuple[int, ...], int]:
-    """Hash through descriptors, refusing links, replacement and mid-read writes."""
+    path: Path,
+    deadline: float,
+    remaining: int,
+    paths: _ReadPaths,
+    toolchain: Path | None = None,
+) -> tuple[str, tuple[int, ...], int, Path]:
+    """Hash through descriptors, refusing links, replacement and mid-read writes.
+
+    With `toolchain`, a link inside it is followed once (`_toolchain_alias`).
+    Returns the digest, the signature and bytes read of the file actually
+    read, and its path.
+    """
     if paths.cancelled or time.monotonic() >= deadline:
         raise ValueError("Input comparison exceeded its time limit")
-    fd = paths.open(path)
+    try:
+        fd = paths.open(path)
+    except OSError as error:
+        if error.errno not in (errno.ELOOP, errno.ENOTDIR) or toolchain is None:
+            raise
+        return _digest(_toolchain_alias(path, toolchain), deadline, remaining, paths)
     with os.fdopen(fd, "rb") as stream:
         before = os.fstat(stream.fileno())
         signature = _signature(before)
@@ -503,7 +530,7 @@ def _digest(
             _CACHE.move_to_end(key)
             while len(_CACHE) > MAX_CACHE:
                 _CACHE.popitem(last=False)
-        return digest, signature, read
+        return digest, signature, read, path
 
 
 def verify(
@@ -555,8 +582,12 @@ def verify(
                     raise ValueError("A recorded input root is unavailable")
                 path = root / item["path"]
                 try:
-                    digest, signature, read = _digest(
-                        path, deadline, MAX_BYTES - total, paths
+                    digest, signature, read, path = _digest(
+                        path,
+                        deadline,
+                        MAX_BYTES - total,
+                        paths,
+                        root if item["root"] == "toolchain" else None,
                     )
                     total += signature[3]
                     result["hashed_bytes"] += read

@@ -242,8 +242,8 @@ jobs:
           installed = _toolchain()
           root = Path(os.environ["RUNNER_TEMP"]) / "freshness-benchmark"
           root.mkdir()
-          # Vendor links remain unsupported in production. Materialize the
-          # genuine captured bytes in this disposable full-match control.
+          # Production compares links inside the toolchain by their target; this
+          # disposable full-match control materializes them to time plain files.
           toolchain = root / "elan" / "toolchains" / _toolchain_directory()
           (toolchain / "bin").mkdir(parents=True)
           links = [p for p in (installed / "lib").rglob("*") if p.is_symlink()]
@@ -261,7 +261,7 @@ jobs:
           setup = {"name": "GlitnirStandalone", "isModule": False,
                    "importArts": {}, "plugins": [], "dynlibs": [], "options": {}}
           snapshot = capture(destination, source, setup, _toolchain(), None, threading.Event())
-          save_manifest(source, record(snapshot, source, header_identity(text)))
+          save_manifest(source, record(snapshot, source, header_identity(text), text=text))
           PY
           ELAN_HOME="$RUNNER_TEMP/freshness-benchmark/elan" .venv/bin/python backend/scripts/measure_freshness.py \
             "$RUNNER_TEMP/freshness-benchmark/Plain.lean" > freshness-timing.json

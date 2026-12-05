@@ -48,8 +48,9 @@ The synchronous `snapshot()`/`linked()` default remains available for CLI and
 direct consumers. HTTP passes `background=True`. Check, view and directive
 actions retain their existing behavior; candidate acceptance still performs
 synchronous source/environment validation. No source, record or input map is
-written by background verification. Unsupported provenance, Lake build inputs
-and stock Linux vendor links remain Unverified.
+written by background verification. Unsupported provenance and Lake build
+inputs remain Unverified; links inside the installed toolchain are compared by
+their target.
 
 ## Validation and measured response cost
 

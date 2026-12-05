@@ -309,7 +309,7 @@
   // A provider's result for recorded inputs that still match, where Glitnir
   // cannot establish the build inputs' provenance (any Lake project): not out
   // of date, but not verified current either.
-  const UNVERIFIED_NOTE = 'Unverified: Glitnir cannot confirm that this notebook’s checking inputs are current (in a Lake project, that compiled imports match their sources). Running this again will not change that; proof verdicts are unaffected.';
+  const UNVERIFIED_NOTE = 'Unverified: Glitnir cannot confirm that this notebook’s recorded inputs are current (in a Lake project, that compiled imports match their sources). Running this again will not change that; proof verdicts are unaffected.';
   const unverifiedCard = entry => Boolean(entry.uncertain) && !recorded() && !['stale', 'running', 'never', 'accepted'].includes(entry.status);
   // Nothing recorded could be compared: no check has recorded the inputs, a
   // dependency's state could not be read, or a recorded input changed. Only a
