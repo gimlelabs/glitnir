@@ -838,6 +838,26 @@ def project_snapshot_inputs(tmp_path):
 
 
 @pytest.fixture
+def snapshot_paths(tmp_path):
+    """One short-lived pinned-directory reader and regular sibling inputs."""
+    import threading
+    import time
+
+    from glitnir.lean.project_snapshot import _CapturePaths
+
+    parent = tmp_path.resolve() / "inputs"
+    parent.mkdir()
+    for name in ("first", "second"):
+        (parent / name).write_bytes(name.encode())
+    cancel = threading.Event()
+    paths = _CapturePaths(time.monotonic() + 60, cancel)
+    try:
+        yield paths, parent, cancel
+    finally:
+        paths.close()
+
+
+@pytest.fixture
 def checked_input_capture(tmp_path, project_snapshot_inputs, monkeypatch):
     """Record real captures of small inert inputs, without running any Lean code."""
     import threading

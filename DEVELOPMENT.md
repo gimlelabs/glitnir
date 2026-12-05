@@ -136,6 +136,15 @@ The repository has three parts:
   and independent replay checks still apply; Lake build provenance remains
   unverified even when captured bytes match.
 
+  Snapshot capture also reuses input-parent descriptors within one capture:
+  at most 32 retained handles, with a separate bounded directory-identity map.
+  Every component is opened without following links; eviction/reopening checks
+  the remembered identity. Before returning a snapshot, capture rechecks live
+  bindings from children to ancestors, so a moved or replaced parent cannot
+  hide behind an open handle. All handles close on success, error or Stop.
+  File contents are still read and hashed for every capture; this caches only
+  directory handles and does not change the snapshot identity or proof checks.
+
 The [freshness regressions](docs/freshness-reproductions.md) exercise transitive
 artifact changes, unsupported embedded-input provenance and swapped artifacts
 using real Lean checks and preview status. Run `backend/scripts/measure_freshness.py

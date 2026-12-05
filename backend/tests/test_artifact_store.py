@@ -326,11 +326,11 @@ def test_a_large_input_is_read_again_and_must_hash_the_same(tmp_path, monkeypatc
         opened = project_snapshot._open_input
         calls = []
 
-        def rewriting(path, max_bytes):
+        def rewriting(path, max_bytes, paths=None):
             calls.append(path)
             if len(calls) == 2:
                 path.write_bytes(b"other version of it")
-            return opened(path, max_bytes)
+            return opened(path, max_bytes, paths)
 
         monkeypatch.setattr(project_snapshot, "_open_input", rewriting)
         with pytest.raises(StoreError, match="changed"):
