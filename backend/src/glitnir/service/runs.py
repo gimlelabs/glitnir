@@ -11,7 +11,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, TypedDict, cast
+from typing import Any, TypedDict
 
 from glitnir.execution import remote_identity
 from glitnir.lean.awake import awake
@@ -109,16 +109,11 @@ NOT_ACCEPTABLE = {
 def _saved_note(environment: FingerprintRecord) -> str | None:
     """Say why a saved result is not current, or None.
 
-    A result saved for unverified but matching inputs is shown as unverified
-    on its card, so unverified provenance alone is no error of the run; a
-    git state, source or build trace that could not be read still is.
+    A run in an unverified environment succeeded: its card says Unverified or
+    Not compared, and what to do, so that is no error of the run.
     """
-    digest, uncertain = provider_digest(environment)
-    if digest is not None and uncertain:
-        without = dict(environment)
-        without.pop("input_verification", None)
-        if unknown_git_note(cast(FingerprintRecord, without)) is None:
-            return None
+    if provider_digest(environment)[1]:
+        return None
     return unknown_git_note(environment)
 
 

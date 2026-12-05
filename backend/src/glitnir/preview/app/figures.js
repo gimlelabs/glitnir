@@ -309,12 +309,12 @@
   // A provider's result for recorded inputs that still match, where Glitnir
   // cannot establish the build inputs' provenance (any Lake project): not out
   // of date, but not verified current either.
-  const UNVERIFIED_NOTE = 'Unverified: Glitnir cannot confirm that this project’s compiled imports match their sources. Running this again will not change that; proof verdicts are unaffected.';
+  const UNVERIFIED_NOTE = 'Unverified: Glitnir cannot confirm that this notebook’s checking inputs are current (in a Lake project, that compiled imports match their sources). Running this again will not change that; proof verdicts are unaffected.';
   const unverifiedCard = entry => Boolean(entry.uncertain) && !recorded() && !['stale', 'running', 'never', 'accepted'].includes(entry.status);
   // Nothing recorded could be compared: no check has recorded the inputs, a
   // dependency's state could not be read, or a recorded input changed. Only a
   // check of the saved file helps; a run alone would read the same.
-  const UNMATCHED_NOTE = 'Not compared: Glitnir cannot match this project’s current inputs to the recorded ones (none recorded yet, a dependency could not be read, or an input changed). Check the saved file, then run this again.';
+  const UNMATCHED_NOTE = 'Not compared: Glitnir cannot match this notebook’s current inputs to the recorded ones (none recorded yet, a dependency could not be read, or an input changed). Check the saved file, then run this again.';
   const unmatchedCard = entry => Boolean(entry.unmatched) && !recorded() && entry.status === 'stale';
   const EVIDENCE_STATUS = {never: ['muted', 'Never run'], running: ['blue', 'Running'], current: ['green', 'Current'], stale: ['amber', 'Out of date'], uncompared: ['muted', 'Not compared'], failed: ['red', 'Failed']};
   const projectEvidence = cell => (UI.data.evidence || []).filter(e => e.cell === cell.index).sort((a, b) => a.line - b.line);
@@ -415,7 +415,7 @@
     // A saved failure alone that is out of date says so in its own note.
     if (unmatchedCard(entry) && (outcome || failure)) body = note('amber', UNMATCHED_NOTE) + body;
     else if (entry.status === 'stale' && outcome) body = note('amber', recorded() ? 'Out of date: the saved source through this directive changed since this run.' : `Out of date: the source through this directive or its environment changed since this run.${leanOff() ? '' : ' Run it again to update it.'}`) + body;
-    if (unverifiedCard(entry) && (outcome || failure)) body = note('amber', UNVERIFIED_NOTE + (entry.status === 'candidate' ? ' This proposal was checked when it was run, not on this machine now; accepting inserts the block, and the next project check judges it.' : '')) + body;
+    if (unverifiedCard(entry) && (outcome || failure)) body = note('amber', UNVERIFIED_NOTE + (entry.status === 'candidate' ? ' This proposal is recorded as checked when it was run, not checked on this machine now, and its assumptions are as recorded; accepting inserts the block, and the next project check judges it.' : '')) + body;
     if (entry.missing_imports?.length) body = note('amber', `Add ${entry.missing_imports.map(m => `<code>import ${esc(m)}</code>`).join(', ')} to the file's header before accepting.`) + body;
     if (entry.run_error) body = note('red', `The last run failed: ${esc(entry.run_error)}`) + body;
     if (entry.unavailable) body = note('amber', esc(entry.unavailable) + kept) + body;

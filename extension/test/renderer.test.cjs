@@ -531,7 +531,7 @@ test('evidence for matching inputs with unverified provenance reads Unverified, 
   try {
     const card = window.document.querySelector('#doc .evidence');
     assert.equal(card.querySelector('.box-head .pill').textContent, 'Unverified');
-    assert.match(card.textContent, /Unverified: Glitnir cannot confirm that this project.s compiled imports match their sources\. Running this again will not change that; proof verdicts are unaffected\./);
+    assert.match(card.textContent, /Unverified: Glitnir cannot confirm that this notebook.s checking inputs are current \(in a Lake project, that compiled imports match their sources\)\. Running this again will not change that; proof verdicts are unaffected\./);
     assert.doesNotMatch(card.textContent, /Out of date/);
     assert.equal(card.querySelector('.evidence-charts .pane').classList.contains('dim'), false, 'unverified evidence is not dimmed as stale');
   } finally { window.close(); }
@@ -866,7 +866,7 @@ test('provider results that cannot be compared say to check the saved file, not 
   try {
     const card = evidence.document.querySelector('#doc .evidence');
     assert.equal(card.querySelector('.box-head .pill').textContent, 'Not compared');
-    assert.match(card.textContent, /Not compared: Glitnir cannot match this project.s current inputs to the recorded ones.*Check the saved file, then run this again\./);
+    assert.match(card.textContent, /Not compared: Glitnir cannot match this notebook.s current inputs to the recorded ones.*Check the saved file, then run this again\./);
     assert.doesNotMatch(card.textContent, /Run it again to update it/);
   } finally { evidence.close(); }
   const decision = await renderSnapshot(decisionSnapshot(DECISION_TEXT, [servedDecision({status: 'stale', outcome: decisionOutcome(), verification: checkedVerification(), unmatched: true})]));
@@ -884,8 +884,8 @@ test('an unverified candidate keeps Accept and says the project check judges it'
     const card = window.document.querySelector('#doc .decision');
     assert.equal(card.querySelector('.box-head .pill').textContent, 'Candidate');
     assert.deepEqual(decisionButtons(card), ['Accept', 'Run again', 'Discard']);
-    assert.match(card.textContent, /Unverified: Glitnir cannot confirm that this project.s compiled imports match/);
-    assert.match(card.textContent, /checked when it was run, not on this machine now; accepting inserts the block, and the next project check judges it/);
+    assert.match(card.textContent, /Unverified: Glitnir cannot confirm that this notebook.s checking inputs are current/);
+    assert.match(card.textContent, /recorded as checked when it was run, not checked on this machine now, and its assumptions are as recorded; accepting inserts the block, and the next project check judges it/);
   } finally { window.close(); }
 });
 

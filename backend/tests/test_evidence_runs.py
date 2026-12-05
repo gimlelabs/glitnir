@@ -540,6 +540,25 @@ def test_lake_evidence_for_matching_inputs_reads_unverified_not_stale(
         reopened.close()
 
 
+@pytest.mark.parametrize("comparison", ["unrecorded", "timeout"])
+def test_a_lake_run_before_any_check_succeeds_and_says_to_check(
+    tmp_path, monkeypatch, patch_fingerprint, comparison
+):
+    """A run that saved is no failure, even when nothing can be compared yet."""
+    service, _ = evidence_service(tmp_path, monkeypatch)
+    patch_fingerprint(lambda *a: unverified_environment(comparison))
+    try:
+        run_evidence(service)
+        card = evidence_card(service)
+    finally:
+        service.close()
+    assert (card["status"], card["run_error"], card.get("unmatched")) == (
+        "stale",
+        None,
+        True,
+    )
+
+
 def test_a_failed_lake_evidence_run_is_saved_when_its_inputs_match(
     tmp_path, monkeypatch, patch_fingerprint
 ):

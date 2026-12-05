@@ -55,8 +55,9 @@ buttons in the preview.
 - **Evidence and decisions:** `-- @evidence` directives show simulations as cards
   that run on click; `-- @decide` directives ask a provider for a Lean block,
   which Glitnir kernel-checks before **Accept** inserts it into the notebook. In a
-  Lake project these cards read **Unverified** after a check, because Glitnir
-  cannot confirm that compiled imports match their sources; proof verdicts are
+  Lake project these cards carry an **Unverified** note after a check (evidence
+  shows it as its label; a candidate keeps **Candidate**), because Glitnir cannot
+  confirm that compiled imports match their sources; proof verdicts are
   unaffected.
 - **History and export:** recent Git commits of the notebook with their diffs,
   and **Export HTML** for an offline snapshot with its exact Lean source. Links

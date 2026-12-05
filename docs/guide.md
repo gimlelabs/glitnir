@@ -74,12 +74,13 @@ Toolchain-only checks can be Current when their captured
 inputs and whole saved source match, unless the notebook reads files while it is
 checked (`include_str`, `IO.FS` and the like): those files are not recorded, so it
 stays Unverified. Once a check has recorded a Lake project's inputs, and they
-still match, evidence and drawings there read **Unverified**, not out of date:
+still match, evidence there reads **Unverified** and drawings carry an Unverified
+note, not out of date:
 running them again will not change that. A decision candidate keeps its
 **Candidate** label with the same note and can still be accepted; the next check
 judges the inserted block. Before any check, or when an input changed or could
-not be compared, they read **Not compared**: check the saved file, then run them
-again. First open hashes the captured files; later opens
+not be compared, evidence and decisions read **Not compared** and drawings carry
+the Unverified note: check the saved file, then run them again. First open hashes the captured files; later opens
 in the same backend reuse unchanged file hashes. Input maps use relative names
 and content digests so they can be compared after moving a checkout.
 
