@@ -817,7 +817,11 @@ def checked_input_capture(tmp_path, project_snapshot_inputs, monkeypatch):
             threading.Event(),
         )
         return record(
-            snapshot, source, header_identity(source.read_text()), cancel=cancel
+            snapshot,
+            source,
+            header_identity(source.read_text()),
+            text=source.read_text(),
+            cancel=cancel,
         )
 
     return capture, {"project": root, "toolchain": toolchain}, source, artifact, setup
@@ -966,6 +970,47 @@ def patch_fingerprint(monkeypatch):
 
 # Environment fingerprints are SHA-256 digests; any other string matches nothing.
 FP = "f" * 64
+# The stable identity of a Lake environment whose provenance is unverified.
+STABLE = "5" * 64
+
+
+def unverified_environment(
+    comparison: str = "match", stable: str = STABLE, unreadable: bool = False
+) -> dict:
+    """A Lake fingerprint as the core takes it: unknown, with a random digest.
+
+    `comparison` is "match" (recorded inputs match their bytes), "changed"
+    (one changed), "unrecorded" (no input map yet) or "timeout" (the
+    comparison did not finish). The stable identity is `stable` throughout,
+    so only the comparison tells them apart. `unreadable` adds a dependency
+    whose git state could not be read.
+    """
+    import secrets
+
+    verification = {
+        "match": ("unverified", True),
+        "changed": ("changed", False),
+        "unrecorded": ("unverified", None),
+        "timeout": ("unverified", None),
+    }[comparison]
+    return {
+        "sha256": secrets.token_hex(32),
+        "stable_sha256": stable,
+        "unknown": True,
+        "packages": (
+            [{"name": "mathlib", "rev": "r", "reason": "git timed out"}]
+            if unreadable
+            else []
+        ),
+        "input_verification": {
+            "status": verification[0],
+            "message": "Lake build-input provenance is unverified.",
+            "files": 1,
+            "hashed_bytes": 0,
+            "inputs_match": verification[1],
+        },
+        "input_map_sha256": "unrecorded" if comparison == "unrecorded" else "a" * 64,
+    }
 
 
 @pytest.fixture

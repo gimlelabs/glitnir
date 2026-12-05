@@ -700,6 +700,11 @@ def build_snapshot(
                     else fingerprint.environment().get("input_verification")
                 )
                 if verification and verification["status"] == "unverified":
+                    # Examples are shown only to say they claim nothing, so
+                    # an unverified environment hides none whose source holds.
+                    project_non_claims = non_claim_views(
+                        text, records, "", compare_environment=False
+                    )
                     source_views = claim_views(
                         text, records, "", compare_environment=False
                     )

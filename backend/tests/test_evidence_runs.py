@@ -9,6 +9,7 @@ import pytest
 from conftest import (
     EVIDENCE_TEXT,
     FP,
+    STABLE,
     asking_lean_every_time,
     check_and_wait,
     drawn_view,
@@ -22,6 +23,7 @@ from conftest import (
     run_evidence,
     saved_failures,
     settle,
+    unverified_environment,
     view_service,
 )
 
@@ -509,6 +511,74 @@ def test_evidence_saved_under_unknown_git_state_explains_it(
         service.close()
     assert card["run_error"] == _UNKNOWN_NOTE
     assert key in (load_records(tmp_path / "A.lean") or {}).get("evidence", {})
+
+
+def test_lake_evidence_for_matching_inputs_reads_unverified_not_stale(
+    tmp_path, monkeypatch, patch_fingerprint
+):
+    """Rerunning cannot clear unverified provenance, so it never says to."""
+    service, calls = evidence_service(tmp_path, monkeypatch)
+    patch_fingerprint(lambda *a: unverified_environment())
+    try:
+        run_evidence(service)
+        card = evidence_card(service)
+        lean_runs = sum(1 for call in calls if call[0] == "lean")
+    finally:
+        service.close()
+    assert (card["status"], card["run_error"], card.get("uncertain")) == (
+        "current",
+        None,
+        True,
+    )
+    assert lean_runs == 1
+    reopened = SourcePreviewService(tmp_path / "A.lean")
+    try:
+        assert evidence_card(reopened)["status"] == "current"
+        patch_fingerprint(lambda *a: unverified_environment("changed"))
+        assert evidence_card(reopened)["status"] == "stale"
+    finally:
+        reopened.close()
+
+
+@pytest.mark.parametrize("comparison", ["unrecorded", "timeout"])
+def test_a_lake_run_before_any_check_succeeds_and_says_to_check(
+    tmp_path, monkeypatch, patch_fingerprint, comparison
+):
+    """A run that saved is no failure, even when nothing can be compared yet."""
+    service, _ = evidence_service(tmp_path, monkeypatch)
+    patch_fingerprint(lambda *a: unverified_environment(comparison))
+    try:
+        run_evidence(service)
+        card = evidence_card(service)
+    finally:
+        service.close()
+    assert (card["status"], card["run_error"], card.get("unmatched")) == (
+        "stale",
+        None,
+        True,
+    )
+
+
+def test_a_failed_lake_evidence_run_is_saved_when_its_inputs_match(
+    tmp_path, monkeypatch, patch_fingerprint
+):
+    """A refusal is saved under the stable identity, not dropped as unknown."""
+    from glitnir.providers import EvidenceProvider
+
+    def refuse(request, payload):
+        raise ValueError("The model has no steady state.")
+
+    provider = recording_evidence_provider([])
+    provider = EvidenceProvider(**{**provider.__dict__, "compute": refuse})
+    service, _ = evidence_service(tmp_path, monkeypatch, provider=provider)
+    patch_fingerprint(lambda *a: unverified_environment())
+    try:
+        run_evidence(service)
+        [failure] = saved_failures(service).values()
+    finally:
+        service.close()
+    assert failure["fingerprint"] == STABLE
+    assert failure["message"] == "The model has no steady state."
 
 
 def test_a_check_through_a_claim_shows_later_claims_not_rechecked(

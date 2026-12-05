@@ -6,7 +6,15 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from conftest import evidence_provider, patch_service_name, raises, settle, sha
+from conftest import (
+    STABLE,
+    evidence_provider,
+    patch_service_name,
+    raises,
+    settle,
+    sha,
+    unverified_environment,
+)
 
 from glitnir.lean import project_checking
 from glitnir.lean.observer import TIMED_OUT
@@ -1081,7 +1089,7 @@ def test_a_running_decision_is_not_served(tmp_path, monkeypatch):
         service.close()
 
 
-def test_live_decision_run_checks_but_cannot_accept_unverified_candidate(
+def test_live_decision_run_checks_and_accepts_an_unverified_candidate(
     prepared_lean_project, monkeypatch
 ):
     """A real Lake notebook checks a demo provider's block in the sandbox."""
@@ -1127,15 +1135,22 @@ def test_live_decision_run_checks_but_cannot_accept_unverified_candidate(
     )
     service = source_preview.SourcePreviewService(source)
     try:
+        # A check records the inputs a provider result is compared with.
+        service.check(sha(text))
+        settle(service, timeout=300)
         key = service.run_decision(sha(text), 4)
         settle(service, timeout=300)
         [card] = service.snapshot()["decisions"]
-        with pytest.raises(SnapshotError, match="out of date"):
-            service.decision_candidate(key)
+        served = service.decision_candidate(key)
     finally:
         service.close()
-    assert "unverified" in card["run_error"], card
-    assert (card["key"], card["status"]) == (key, "stale")
+    assert card["run_error"] is None, card
+    assert (card["key"], card["status"], card.get("uncertain")) == (
+        key,
+        "candidate",
+        True,
+    )
+    assert served["block"] == "theorem four : 2 + 2 = 4 := by decide"
     assert card["verification"]["status"] == "checked"
     assert card["verification"]["type"] == "Eq (instHAdd.hAdd 2 2) 4"
     assert key in load_records(source)["decisions"]
@@ -1165,6 +1180,65 @@ def test_decision_saved_under_unknown_git_state_explains_it(
         service.close()
     assert card["run_error"] == _UNKNOWN_NOTE
     assert key in _saved(tmp_path / "A.lean")
+
+
+def test_an_unverified_lake_candidate_can_still_be_accepted(
+    tmp_path, monkeypatch, patch_fingerprint
+):
+    """Unverified provenance is not out of date: the candidate stays acceptable.
+
+    Every Lake project's provenance is unverified; refusing there would turn
+    decisions off. The block was kernel-checked for these recorded inputs,
+    and the project check judges it once inserted.
+    """
+    service, _ = _service(tmp_path, monkeypatch)
+    patch_fingerprint(lambda *a: unverified_environment())
+    try:
+        key = _run(service)
+        card = _card(service)
+        served = service.decision_candidate(key)
+    finally:
+        service.close()
+    assert (card["status"], card["run_error"], card.get("uncertain")) == (
+        "candidate",
+        None,
+        True,
+    )
+    assert served["block"] == BLOCK
+    assert _saved(tmp_path / "A.lean")[key]["fingerprint"] == STABLE
+    reopened = SourcePreviewService(tmp_path / "A.lean")
+    try:
+        assert _card(reopened)["status"] == "candidate"
+        assert reopened.decision_candidate(key) == served
+    finally:
+        reopened.close()
+
+
+@pytest.mark.parametrize(
+    ("comparison", "unreadable"),
+    [("changed", False), ("timeout", False), ("unrecorded", False), ("match", True)],
+)
+def test_an_uncomparable_lake_candidate_is_refused_with_check_advice(
+    tmp_path, monkeypatch, patch_fingerprint, comparison, unreadable
+):
+    """A change, an unfinished comparison, no map or an unreadable state never match.
+
+    A run alone could not change that, so the refusal says to check the saved
+    file first.
+    """
+    service, _ = _service(tmp_path, monkeypatch)
+    patch_fingerprint(lambda *a: unverified_environment("match"))
+    try:
+        key = _run(service)
+        patch_fingerprint(
+            lambda *a: unverified_environment(comparison, unreadable=unreadable)
+        )
+        card = _card(service)
+        assert (card["status"], card.get("unmatched")) == ("stale", True)
+        assert "uncertain" not in card
+        assert _refusal(service, key) == NOT_ACCEPTABLE["unmatched"]
+    finally:
+        service.close()
 
 
 def test_a_decision_run_is_kept_awake_while_deciding_and_checking(

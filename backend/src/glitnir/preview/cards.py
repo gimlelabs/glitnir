@@ -12,7 +12,7 @@ preview and the saved records ever see.
 
 from typing import Any, Literal, NotRequired, TypedDict, TypeVar
 
-from glitnir.lean.fingerprint import Fingerprint
+from glitnir.lean.fingerprint import Fingerprint, provider_digest
 from glitnir.lean.project_views import view_provider_sha256
 from glitnir.lean.results import Verdict
 from glitnir.notebook.check_records import (
@@ -114,6 +114,8 @@ class EvidenceCard(TypedDict):
     run_error: str | None
     snapshot: Evidence | None
     failure: ShownFailure | None
+    uncertain: NotRequired[Literal[True]]
+    unmatched: NotRequired[Literal[True]]
 
 
 class DecisionCard(TypedDict):
@@ -135,6 +137,8 @@ class DecisionCard(TypedDict):
     outcome: Decision | None
     verification: Verdict | None
     failure: ShownFailure | None
+    uncertain: NotRequired[Literal[True]]
+    unmatched: NotRequired[Literal[True]]
 
 
 _Card = TypeVar("_Card", EvidenceCard, DecisionCard)
@@ -265,6 +269,25 @@ def environment_digest(fingerprint: Fingerprint, imports: tuple[str, ...] = ()) 
         return ""  # every saved result then reads as stale
 
 
+def provider_environment(
+    fingerprint: Fingerprint, imports: tuple[str, ...] = ()
+) -> tuple[str, bool]:
+    """Return the digest saved provider results match, and if it is unverified.
+
+    As `fingerprint.provider_digest` says: in a project whose build-input
+    provenance is unverified, a result made for the same recorded inputs is
+    not out of date, only unverified. '' matches nothing.
+    """
+    environment = getattr(fingerprint, "environment", None)
+    try:
+        if environment is None:  # a bare digest function
+            return environment_digest(fingerprint, imports), False
+        digest, uncertain = provider_digest(environment(imports))
+        return digest or "", uncertain
+    except Exception:  # noqa: BLE001 - saved results must not break preview
+        return "", False
+
+
 def provider_imports(provider: Any) -> tuple[str, ...]:
     """Return the modules a provider loads besides the notebook's, or ()."""
     try:  # provider code must never break the preview
@@ -297,11 +320,12 @@ def with_saved_evidence(
     if not found:
         return cards  # nothing saved, no fingerprint
     for card in found:
-        environment = ""
+        environment, uncertain = "", False
         if compare_environment:
             provider = providers.evidence.get(card["verb"]) if providers else None
             imports = provider_imports(provider) if provider is not None else ()
-            environment = environment_digest(fingerprint, imports)
+            environment, uncertain = provider_environment(fingerprint, imports)
+        _mark_currency(card, environment, uncertain)
         entry = saved.get(card["key"])
         if entry is not None:
             card["status"] = evidence_status(
@@ -330,6 +354,22 @@ def with_saved_evidence(
                 current=card["status"] == "current",
             )
     return cards
+
+
+def _mark_currency(
+    card: EvidenceCard | DecisionCard, environment: str, uncertain: bool
+) -> None:
+    """Mark a card compared with an unverified environment.
+
+    `uncertain` with a digest: recorded inputs match, provenance is
+    unverified, and running again would not change that. Without one
+    (`unmatched`): nothing could be compared, and only a check of the saved
+    file records what a comparison needs.
+    """
+    if uncertain and environment:
+        card["uncertain"] = True
+    elif uncertain:
+        card["unmatched"] = True
 
 
 def _shown_failure(
@@ -380,8 +420,11 @@ def with_saved_decisions(
     found = [card for card in cards if card["key"] in saved or card["key"] in failures]
     if not found:
         return cards  # nothing saved, no fingerprint
-    environment = environment_digest(fingerprint) if compare_environment else ""
+    environment, uncertain = (
+        provider_environment(fingerprint) if compare_environment else ("", False)
+    )
     for card in found:
+        _mark_currency(card, environment, uncertain)
         entry = saved.get(card["key"])
         if entry is not None:
             card["status"] = decision_status(

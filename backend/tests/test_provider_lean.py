@@ -552,8 +552,13 @@ def test_live_evidence_run_preserves_data_with_unverified_inputs(
         [card] = service.snapshot()["evidence"]
     finally:
         service.close()
-    assert "unverified" in card["run_error"], card
-    assert (card["key"], card["status"]) == (key, "stale")
+    # No check has recorded the inputs: saved, not compared, and no failure.
+    assert card["run_error"] is None, card
+    assert (card["key"], card["status"], card.get("unmatched")) == (
+        key,
+        "stale",
+        True,
+    )
     assert card["snapshot"]["series"] == {
         "times": [0.0, 1.0],
         "values": [[0.0], [1.0]],
