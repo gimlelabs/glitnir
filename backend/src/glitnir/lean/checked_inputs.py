@@ -8,6 +8,7 @@ digests. Missing or unsupported provenance is unverified, not a match.
 import hashlib
 import json
 import os
+import re
 import secrets
 import stat
 import threading
@@ -36,6 +37,26 @@ MAX_OPEN_DIRECTORIES = 32
 MAX_TRACKED_DIRECTORIES = MAX_FILES
 _CACHE: OrderedDict[str, tuple[tuple[int, ...], str]] = OrderedDict()
 _LOCK = threading.Lock()
+
+# Why a map cannot establish currentness. A map names reasons only from this
+# closed set; any other word in a map file is shown as `UNSUPPORTED`.
+LAKE_PROVENANCE = (
+    "Lake build-input provenance is unverified; captured bytes are compared."
+)
+UNSAFE_PATH = "A captured input path could not be recorded safely."
+UNRECORDED_COMPANION = "An unrecorded import companion exists; recheck it."
+READS_FILES = (
+    "This notebook reads files while it is checked, which Glitnir does not record."
+)
+UNSUPPORTED = "Checking-input provenance is unsupported."
+_REASONS = frozenset((LAKE_PROVENANCE, UNSAFE_PATH, UNRECORDED_COMPANION, READS_FILES))
+#: Lean forms that read a file while elaborating. Outside a Lake project a
+#: check can reach only toolchain and system files this way, which no map
+#: records; a notebook mentioning any of them is never current. A
+#: metaprogram that reads a file by other means is outside what is tracked.
+_FILE_READING = re.compile(
+    r"\b(?:include_str|include_bytes|IO\.FS|readFile|readBinFile|Handle\.mk)\b"
+)
 
 
 class InputFile(TypedDict):
@@ -72,6 +93,14 @@ class InputVerification(TypedDict):
 def manifest_path(source: Path) -> Path:
     """Name the companion input map; normal check CLI calls never write it."""
     return source.with_suffix(".glitnir-inputs.json")
+
+
+def unsupported_reason(manifest: InputManifest) -> str | None:
+    """Return the first reason the map gives, from the closed set, or None."""
+    if not manifest["unsupported"]:
+        return None
+    first = manifest["unsupported"][0]
+    return first if first in _REASONS else UNSUPPORTED
 
 
 def _relative(value: Any) -> bool:
@@ -567,9 +596,9 @@ def verify(
         result["message"] = (
             "Lake build-input provenance is unverified; captured bytes match."
         )
-    elif manifest["unsupported"]:
+    elif (reason := unsupported_reason(manifest)) is not None:
         result["status"] = "unverified"
-        result["message"] = manifest["unsupported"][0]
+        result["message"] = reason
     return result
 
 
@@ -645,9 +674,14 @@ def record(
     source: Path,
     header: str,
     *,
+    text: str,
     cancel: threading.Event | None = None,
 ) -> InputManifest:
-    """Build a portable map from the actual capture, refusing unknown provenance."""
+    """Build a portable map from the actual capture, refusing unknown provenance.
+
+    `text` is the checked source: one that reads files while it elaborates
+    has inputs no capture records.
+    """
     files: dict[str, InputFile] = {}
     unsupported: list[str] = []
     deadline = time.monotonic() + VERIFY_SECONDS
@@ -657,9 +691,9 @@ def record(
             raise ValueError("Input provenance recording was cancelled or timed out")
 
     if "project" in snapshot.input_roots:
-        unsupported.append(
-            "Lake build-input provenance is unverified; captured bytes are compared."
-        )
+        unsupported.append(LAKE_PROVENANCE)
+    elif _FILE_READING.search(text):
+        unsupported.append(READS_FILES)
     for name, original in snapshot.originals.items():
         guard()
         # The checked source is bound by each saved claim's exact prefix.
@@ -671,7 +705,7 @@ def record(
                 files[name] = item
 
         except (OSError, ValueError, UnicodeError):
-            unsupported.append("A captured input path could not be recorded safely.")
+            unsupported.append(UNSAFE_PATH)
     # Companions may be absent from setup-file yet appear later. Observe their
     # absence too; additions must invalidate rather than extend a known map.
     for name, original in snapshot.originals.items():
@@ -690,18 +724,12 @@ def record(
                                 key, companion, "absent", snapshot.input_roots
                             )
                         except ValueError:
-                            unsupported.append(
-                                "A captured input path could not be recorded safely."
-                            )
+                            unsupported.append(UNSAFE_PATH)
                     except (OSError, ValueError):
-                        unsupported.append(
-                            "A captured input path could not be recorded safely."
-                        )
+                        unsupported.append(UNSAFE_PATH)
                     else:
                         os.close(fd)
-                        unsupported.append(
-                            "An unrecorded import companion exists; recheck it."
-                        )
+                        unsupported.append(UNRECORDED_COMPANION)
     inventory = {}
     for label, root in snapshot.input_roots.items():
         paths = []

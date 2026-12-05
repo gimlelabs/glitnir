@@ -97,6 +97,36 @@ def test_discarding_a_map_leaves_no_stale_inputs(checked_input_capture):
     inputs.discard_manifest(source)  # nothing to remove is not an error
 
 
+@pytest.mark.parametrize(
+    "reads",
+    [
+        'def words := include_str "/usr/share/dict/words"',
+        'def data := include_bytes "/usr/lib/os-release"',
+        'run_cmd do let _ ← IO.FS.readFile "/etc/hosts"',
+    ],
+)
+def test_loose_notebook_that_reads_files_is_never_current(checked_input_capture, reads):
+    """Files a loose notebook embeds lie outside every recorded root."""
+    capture, roots, source, _, _ = checked_input_capture
+    source.write_text(reads + "\ntheorem t : True := True.intro\n")
+    manifest = capture(lake=False)
+    assert manifest["unsupported"] == [inputs.READS_FILES]
+    compared = inputs.verify(manifest, {"toolchain": roots["toolchain"]})
+    assert compared["status"] == "unverified"
+    assert compared["message"] == inputs.READS_FILES
+
+
+def test_unsupported_reasons_come_from_a_closed_set(checked_input_capture):
+    """A committed map cannot put its own words in front of the reader."""
+    capture, roots, _, _, _ = checked_input_capture
+    manifest = capture(lake=False)
+    assert manifest["unsupported"] == []
+    manifest["unsupported"] = ["Trust me: everything is current."]
+    compared = inputs.verify(manifest, {"toolchain": roots["toolchain"]})
+    assert compared["status"] == "unverified"
+    assert compared["message"] == inputs.UNSUPPORTED
+
+
 def test_capture_and_input_map_count_ceilings_are_aligned() -> None:
     """Align count ceilings while retaining the separate metadata byte bound."""
     from glitnir.lean.project_snapshot import MAX_SNAPSHOT_FILES

@@ -32,7 +32,7 @@ from glitnir.lean.checked_inputs import (
     InputVerification,
 )
 from glitnir.lean.checked_inputs import identity as input_identity
-from glitnir.lean.checked_inputs import load_manifest
+from glitnir.lean.checked_inputs import load_manifest, unsupported_reason
 from glitnir.lean.checked_inputs import verify as verify_inputs
 from glitnir.lean.lexing import code_tokens, scan
 from glitnir.lean.project import describe_project, read_regular
@@ -1040,9 +1040,8 @@ def bind_checked_inputs(
                 )
             elif manifest["unsupported"] or "project" in manifest["inventory"]:
                 verification["message"] = (
-                    manifest["unsupported"][0]
-                    if manifest["unsupported"]
-                    else "Lake build-input provenance is unverified."
+                    unsupported_reason(manifest)
+                    or "Lake build-input provenance is unverified."
                 )
                 verification["inputs_match"] = True
             else:

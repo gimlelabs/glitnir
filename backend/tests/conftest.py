@@ -817,7 +817,11 @@ def checked_input_capture(tmp_path, project_snapshot_inputs, monkeypatch):
             threading.Event(),
         )
         return record(
-            snapshot, source, header_identity(source.read_text()), cancel=cancel
+            snapshot,
+            source,
+            header_identity(source.read_text()),
+            text=source.read_text(),
+            cancel=cancel,
         )
 
     return capture, {"project": root, "toolchain": toolchain}, source, artifact, setup

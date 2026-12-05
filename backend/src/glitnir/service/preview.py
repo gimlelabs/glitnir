@@ -433,7 +433,11 @@ class SourcePreviewService:
                 try:
                     captured.append(
                         record(
-                            snapshot, self.path, header_identity(text), cancel=cancel
+                            snapshot,
+                            self.path,
+                            header_identity(text),
+                            text=text,
+                            cancel=cancel,
                         )
                     )
                 except (OSError, ValueError, UnicodeError):
