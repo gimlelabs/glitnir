@@ -40,6 +40,7 @@ from glitnir.notebook.check_records import (
 from glitnir.notebook.document import (
     NotebookError,
 )
+from glitnir.notebook.records_lock import records_transaction
 from glitnir.preview import assets
 from glitnir.preview.linked import (
     project_root,
@@ -505,12 +506,20 @@ class SourcePreviewService:
                 == sha256
             ):
                 try:
-                    with self._records_lock:
+                    with (
+                        self._records_lock,
+                        records_transaction(
+                            self.path, cancel=self._cancel, stop=cancel
+                        ),
+                    ):
                         # This one read decides: what it finds is carried
                         # over, and a file it cannot read (it may hold what
-                        # a later version saved) is never replaced. The lock
-                        # orders this service's writers only; another
-                        # process may still write before the save below.
+                        # a later version saved) is never replaced. The file
+                        # transaction also orders other backend processes.
+                        if hashlib.sha256(self._text().encode()).hexdigest() != sha256:
+                            raise ValueError(
+                                "The saved source changed before saving results"
+                            )
                         previous = load_records(self.path)
                         sidecar = records_path(self.path)
                         if previous is None and os.path.lexists(sidecar):

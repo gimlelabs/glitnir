@@ -128,8 +128,9 @@ it reads but cannot validate may come from a newer Glitnir, and advises moving
 the file aside, never removing it. A check's result is still shown, saying why
 it was not saved. A check decides from the one read of the records it makes
 just before it writes: what that read finds is carried over, and a file it
-cannot read is kept. The preview service orders its own writers with a lock;
-nothing orders writers in other processes.
+cannot read is kept. Preview services serialize cooperating same-user writers
+with `records_lock.records_transaction`, around the complete read/modify/write.
+The per-service thread lock remains; snapshot readers do not take either lock.
 """
 
 import copy
@@ -382,6 +383,8 @@ def save_records(notebook: Path, records: Records) -> None:
     """Write records atomically and durably next to the notebook.
 
     Every writer of the records file saves through here.
+    A caller merging a previous read must also hold `records_transaction`
+    around that read and this save; atomic replacement alone loses updates.
 
     Raises:
         ValueError: `load_records` would not read ``records`` back: another

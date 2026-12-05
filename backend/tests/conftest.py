@@ -4,8 +4,10 @@ import contextlib
 import hashlib
 import importlib
 import os
+import selectors
 import shutil
 import stat
+import subprocess
 import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -19,6 +21,51 @@ from glitnir.providers import EvidenceProvider, EvidenceRequest, Providers
 from glitnir.service import preview as source_preview
 from glitnir.service import runs as source_runs
 from glitnir.service.preview import SourcePreviewService
+
+
+@pytest.fixture
+def held_records_transaction():
+    """Hold a records transaction in a real child process until released."""
+    script = """import hashlib,sys
+from pathlib import Path
+from glitnir.notebook.records_lock import records_transaction
+from glitnir.notebook.check_records import load_records,records_from_check,save_records
+path=Path(sys.argv[1])
+with records_transaction(path):
+    print('ready',flush=True)
+    sys.stdin.readline()
+    if sys.argv[2]=='write':
+        text=path.read_text()
+        result={'source_sha256':hashlib.sha256(text.encode()).hexdigest(),
+                'environment_sha256':'','withheld':None,'theorems':[]}
+        records=load_records(path) or records_from_check(text,result,'f'*64)
+        records['writer_notes']={**records.get('writer_notes',{}),'child':True}
+        save_records(path,records)
+"""
+
+    @contextlib.contextmanager
+    def held(notebook, *, write=False):
+        process = subprocess.Popen(
+            [sys.executable, "-c", script, str(notebook), "write" if write else "hold"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            with selectors.DefaultSelector() as selector:
+                selector.register(process.stdout, selectors.EVENT_READ)
+                assert selector.select(10), "records-lock child did not start"
+            assert process.stdout.readline().strip() == "ready", process.stderr.read()
+            yield process
+        finally:
+            try:
+                process.communicate("\n", timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.communicate(timeout=5)
+
+    return held
 
 
 @pytest.fixture

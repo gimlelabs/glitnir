@@ -1,5 +1,6 @@
 """Running, stopping and discarding decisions; only an explicit run decides."""
 
+import fcntl
 import json
 import threading
 from pathlib import Path
@@ -146,6 +147,41 @@ def _card(service) -> dict:
 
 def _saved(path: Path) -> dict:
     return (load_records(path) or {}).get("decisions", {})
+
+
+@pytest.mark.parametrize("failure", [False, True])
+def test_stop_remains_effective_while_waiting_to_save(
+    tmp_path, monkeypatch, held_records_transaction, failure
+):
+    """Both success and failure writers stay stoppable during contention."""
+    provider = (
+        _decision_provider(decide=raises(ValueError("No decision is available.")))
+        if failure
+        else None
+    )
+    service, _ = _service(tmp_path, monkeypatch, provider)
+    blocked = threading.Event()
+    flock = fcntl.flock
+
+    def contended(*args):
+        try:
+            return flock(*args)
+        except BlockingIOError:
+            blocked.set()
+            raise
+
+    monkeypatch.setattr(fcntl, "flock", contended)
+    try:
+        with held_records_transaction(service.path):
+            service.run_decision(sha(TEXT), LINE)
+            assert blocked.wait(5), "decision did not reach the contended save"
+            service.stop_decision()  # Must not say there is nothing to stop.
+            settle(service)
+            assert _card(service)["run_error"] == DECISION_CANCELLED
+            assert not _saved(service.path)
+            assert not saved_decision_failures(load_records(service.path))
+    finally:
+        service.close()
 
 
 def _saved_failures(path: Path) -> dict:

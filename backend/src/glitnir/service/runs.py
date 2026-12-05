@@ -1,5 +1,6 @@
 """A preview's evidence and decision runs, one provider run at a time."""
 
+import errno
 import json
 import logging
 import re
@@ -54,6 +55,7 @@ from glitnir.notebook.directives import (
     decision_directives,
     evidence_directives,
 )
+from glitnir.notebook.records_lock import records_transaction
 from glitnir.preview.cards import (
     decision_cards,
     decision_request,
@@ -588,23 +590,30 @@ class DirectiveRuns:
         }
         with self._context.records_lock:
             try:
-                unchanged = _sha256(self._context.text()) == job.sha256
-            except (OSError, ValueError):
-                unchanged = False
-            if not unchanged:
-                return CHANGED_DURING_RUN, None
-            try:
-                records = with_evidence(
-                    load_records(self._context.path),
-                    job.key,
-                    entry,
-                    keep=job.keep,
-                    notebook=self._context.path,
-                )
-                save_records(self._context.path, records)
+                with records_transaction(
+                    self._context.path, cancel=self._context.cancel, stop=job.cancel
+                ):
+                    if job.cancel.is_set():
+                        return "Evidence run cancelled.", None
+                    try:
+                        unchanged = _sha256(self._context.text()) == job.sha256
+                    except (OSError, ValueError):
+                        unchanged = False
+                    if not unchanged:
+                        return CHANGED_DURING_RUN, None
+                    records = with_evidence(
+                        load_records(self._context.path),
+                        job.key,
+                        entry,
+                        keep=job.keep,
+                        notebook=self._context.path,
+                    )
+                    save_records(self._context.path, records)
             except ValueError as failure:
                 return str(failure), None
             except OSError as failure:
+                if failure.errno == errno.ECANCELED and job.cancel.is_set():
+                    return "Evidence run cancelled.", None
                 return f"Evidence could not be saved: {failure}.", None
         return _saved_note(environment), None
 
@@ -675,24 +684,29 @@ class DirectiveRuns:
             "message": failure_message(message),
         }
         with self._context.records_lock:
-            if cancel is not None:
-                with self._context.state_lock:
-                    if cancel.is_set():
-                        return _not_saved(run, kind, "the run was stopped")
-                    self._decision_cancel = None
             try:
-                if _sha256(self._context.text()) != job.sha256:
-                    return _not_saved(
-                        run, kind, "the saved source changed during the run"
+                with records_transaction(
+                    self._context.path,
+                    cancel=self._context.cancel,
+                    stop=job.cancel if isinstance(job, _EvidenceJob) else cancel,
+                ):
+                    if cancel is not None:
+                        with self._context.state_lock:
+                            if cancel.is_set():
+                                return _not_saved(run, kind, "the run was stopped")
+                            self._decision_cancel = None
+                    if _sha256(self._context.text()) != job.sha256:
+                        return _not_saved(
+                            run, kind, "the saved source changed during the run"
+                        )
+                    records = write(
+                        load_records(self._context.path),
+                        job.key,
+                        entry,
+                        keep=job.keep,
+                        notebook=self._context.path,
                     )
-                records = write(
-                    load_records(self._context.path),
-                    job.key,
-                    entry,
-                    keep=job.keep,
-                    notebook=self._context.path,
-                )
-                save_records(self._context.path, records)
+                    save_records(self._context.path, records)
             except Exception as error:  # noqa: BLE001 - the run's error is shown
                 _LOG.warning(
                     "A failed %s run (%s) was not saved: %s",
@@ -748,14 +762,23 @@ class DirectiveRuns:
                 ):
                     raise SnapshotError(DECISION_RUNNING)
             try:
-                records = without_decision(
-                    load_records(self._context.path),
-                    directive["key"],
-                    self._context.path,
-                )
-                save_records(self._context.path, records)
+                with records_transaction(
+                    self._context.path, cancel=self._context.cancel
+                ):
+                    if _sha256(self._context.text()) != sha256:
+                        raise SnapshotError(CHANGED_DURING_RUN)
+                    records = without_decision(
+                        load_records(self._context.path),
+                        directive["key"],
+                        self._context.path,
+                    )
+                    save_records(self._context.path, records)
             except ValueError as failure:
                 raise SnapshotError(str(failure)) from failure
+            except OSError as failure:
+                raise SnapshotError(
+                    f"The decision could not be discarded: {failure}."
+                ) from failure
         with self._context.state_lock:
             self._run_errors.pop(directive["key"], None)
         return str(directive["key"])
@@ -979,27 +1002,32 @@ class DirectiveRuns:
             # it: past here Stop finds nothing to stop rather than a run that
             # would save anyway. The lock order (records, then state) is the
             # one discarding uses too.
-            with self._context.state_lock:
-                if cancel.is_set():
-                    return DECISION_CANCELLED, None
-                self._decision_cancel = None
             try:
-                unchanged = _sha256(self._context.text()) == job.sha256
-            except (OSError, ValueError):
-                unchanged = False
-            if not unchanged:
-                return CHANGED_DURING_RUN, None
-            try:
-                records = with_decision(
-                    load_records(self._context.path),
-                    job.key,
-                    entry,
-                    keep=job.keep,
-                    notebook=self._context.path,
-                )
-                save_records(self._context.path, records)
+                with records_transaction(
+                    self._context.path, cancel=self._context.cancel, stop=cancel
+                ):
+                    with self._context.state_lock:
+                        if cancel.is_set():
+                            return DECISION_CANCELLED, None
+                        self._decision_cancel = None
+                    try:
+                        unchanged = _sha256(self._context.text()) == job.sha256
+                    except (OSError, ValueError):
+                        unchanged = False
+                    if not unchanged:
+                        return CHANGED_DURING_RUN, None
+                    records = with_decision(
+                        load_records(self._context.path),
+                        job.key,
+                        entry,
+                        keep=job.keep,
+                        notebook=self._context.path,
+                    )
+                    save_records(self._context.path, records)
             except ValueError as failure:
                 return str(failure), None
             except OSError as failure:
+                if failure.errno == errno.ECANCELED and cancel.is_set():
+                    return DECISION_CANCELLED, None
                 return f"The decision could not be saved: {failure}.", None
         return _saved_note(environment), None

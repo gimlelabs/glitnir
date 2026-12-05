@@ -213,7 +213,12 @@ def test_a_full_check_never_replaces_a_directory_at_the_records_path(
     check = _checked(path, monkeypatch)
     assert sidecar.is_dir()
     assert list(sidecar.iterdir()) == []
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["A.glitnir.json", "A.lean"]
+    # The stable writer lock remains; the refused records path is untouched.
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        ".A.glitnir.json.lock",
+        "A.glitnir.json",
+        "A.lean",
+    ]
     assert check["status"] == "checked_snapshot"
     assert check["message"] == (
         "ok Results could not be saved: A.glitnir.json exists but cannot be read; "
@@ -236,6 +241,7 @@ def test_a_full_check_never_replaces_a_symlink_at_the_records_path(
     assert sidecar.is_symlink()
     assert target.read_bytes() == before
     assert sorted(p.name for p in tmp_path.iterdir()) == [
+        ".A.glitnir.json.lock",
         "A.glitnir.json",
         "A.lean",
         "elsewhere.json",
