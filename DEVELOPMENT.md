@@ -116,6 +116,18 @@ The repository has three parts:
   replay remain; supported toolchain-only currentness additionally binds the whole
   saved file. A partial recheck does not grant its new map to carried claims.
 
+  Cooperating backend writers serialize each notebook's records read/modify/write
+  through `notebook.records_lock.records_transaction`. The hidden
+  `.<Notebook>.glitnir.json.lock` file stays beside the records: never remove it
+  while writers may be active. A fresh descriptor per transaction uses `flock`
+  on supported local filesystems. Acquisition waits at most five seconds and
+  honors Stop/close; Lean and provider execution never hold it. Source and
+  cancellation are rechecked after acquisition. Lock entry and save failures
+  follow each writer's existing error handling. Readers remain lock-free;
+  input maps and records are still separate atomic replacements, so readers
+  must fail closed on mixed generations. This coordinates cooperating same-user
+  writers; it does not prevent a user replacing the lock during a transaction.
+
   Capture and input-map readers share a ceiling of 150,000 file records. A
   measured full-Mathlib notebook with additional packages requires about 115,000
   records after including the trusted toolchain and source inventories. Input

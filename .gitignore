@@ -1,6 +1,7 @@
 node_modules/
 dist/
 *.vsix
+.*.glitnir.json.lock
 .vscode-test/
 
 .venv/

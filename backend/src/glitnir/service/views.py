@@ -23,6 +23,7 @@ from glitnir.notebook.check_records import (
     with_view,
 )
 from glitnir.notebook.directives import ViewDirective, starts_command, view_keys
+from glitnir.notebook.records_lock import records_transaction
 from glitnir.preview.cards import provider_imports, view_provider_hash
 from glitnir.providers import ViewProvider
 from glitnir.providers.outcomes import Drawing, checked_drawing
@@ -587,16 +588,21 @@ class ViewDrawing:
         }
         with self._context.records_lock:
             try:
-                if _sha256(self._context.text()) != job.key[0]:
-                    return  # changed during the drawing
-                records = with_view(
-                    load_records(self._context.path),
-                    record.key,
-                    entry,
-                    keep=record.keep,
-                    notebook=self._context.path,
-                )
-                save_records(self._context.path, records)
+                with records_transaction(
+                    self._context.path, cancel=self._context.cancel, stop=job.cancel
+                ):
+                    if job.cancel.is_set():
+                        return
+                    if _sha256(self._context.text()) != job.key[0]:
+                        return  # changed during the drawing
+                    records = with_view(
+                        load_records(self._context.path),
+                        record.key,
+                        entry,
+                        keep=record.keep,
+                        notebook=self._context.path,
+                    )
+                    save_records(self._context.path, records)
             except Exception:  # noqa: BLE001 - saving never fails the drawing
                 return  # shown and kept in memory all the same
 
