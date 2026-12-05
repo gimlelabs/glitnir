@@ -20,7 +20,8 @@ import stat
 import tempfile
 import threading
 import time
-from contextlib import contextmanager, suppress
+from collections import OrderedDict
+from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO, Callable, Iterator
@@ -43,6 +44,9 @@ MAX_SNAPSHOT_FILES = 150_000
 # Source trees can contain many unselected documentation files. Traversal has
 # its own bound; only selected inputs count against MAX_SNAPSHOT_FILES.
 MAX_TRAVERSAL_ENTRIES = 500_000
+# Parent handles are private to one capture; identities survive LRU eviction.
+MAX_CAPTURE_OPEN_DIRECTORIES = 32
+MAX_CAPTURE_DIRECTORIES = MAX_TRAVERSAL_ENTRIES
 MAX_FILE_BYTES = 1024**3
 #: Inputs up to this size are hashed and, when new, stored from one read.
 BUFFERED_BYTES = 64 * 1024**2
@@ -54,6 +58,107 @@ _MODULE = re.compile(r"[A-Za-z_][A-Za-z_0-9']*(?:\.[A-Za-z_][A-Za-z_0-9']*)*\Z")
 
 class SnapshotError(ValueError):
     """The checker could not capture a bounded environment."""
+
+
+class _CapturePaths:
+    """Pin bounded input parents for one capture and verify their live bindings.
+
+    Every component is opened without following links. Eviction retains its
+    identity, and a final child-before-parent pass detects replacements hidden
+    by still-open handles. Files are always opened and hashed afresh.
+    """
+
+    def __init__(self, deadline: float, cancel: threading.Event) -> None:
+        """Own at most the directory-handle limit until ``close``."""
+        self._deadline = deadline
+        self._cancel = cancel
+        self._fds: OrderedDict[Path, int] = OrderedDict()
+        self._identities: dict[Path, tuple[int, int, int]] = {}
+
+    def _check(self) -> None:
+        if self._cancel.is_set():
+            raise SnapshotError("Project check cancelled while preparing inputs.")
+        if time.monotonic() >= self._deadline:
+            raise SnapshotError("Preparing the project snapshot timed out.")
+
+    @staticmethod
+    def _identity(info: os.stat_result) -> tuple[int, int, int]:
+        return info.st_dev, info.st_ino, info.st_mode
+
+    def directory(self, path: Path) -> int:
+        """Open a no-follow parent once; reject replacements after eviction."""
+        self._check()
+        path = path.absolute()
+        if path in self._fds:
+            self._fds.move_to_end(path)
+            return self._fds[path]
+        missing = []
+        ancestor = path
+        while ancestor not in self._fds:
+            self._check()
+            missing.append(ancestor)
+            if ancestor.parent == ancestor:
+                break
+            ancestor = ancestor.parent
+        parent = self._fds.get(ancestor)
+        if parent is not None:
+            self._fds.move_to_end(ancestor)
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        for selected in reversed(missing):
+            self._check()
+            name = selected.anchor if parent is None else selected.name
+            fd = os.open(name, flags, dir_fd=parent)
+            try:
+                identity = self._identity(os.fstat(fd))
+                current = os.stat(name, dir_fd=parent, follow_symlinks=False)
+                if identity != self._identity(
+                    current
+                ) or identity != self._identities.get(selected, identity):
+                    raise SnapshotError("An input directory changed during capture.")
+                if (
+                    selected not in self._identities
+                    and len(self._identities) >= MAX_CAPTURE_DIRECTORIES
+                ):
+                    raise SnapshotError(
+                        "Snapshot capture exceeded its directory limit."
+                    )
+                self._identities[selected] = identity
+                self._fds[selected] = fd
+            except BaseException:
+                os.close(fd)
+                raise
+            while len(self._fds) > MAX_CAPTURE_OPEN_DIRECTORIES:
+                _, expired = self._fds.popitem(last=False)
+                os.close(expired)
+            parent = fd
+        return self._fds[path]
+
+    def open(self, path: Path) -> int:
+        """Open a fresh leaf through its pinned parent without following links."""
+        return os.open(
+            path.name,
+            os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW,
+            dir_fd=self.directory(path.parent),
+        )
+
+    def verify(self) -> None:
+        """Revalidate child bindings before their ancestors before publication."""
+        for path, identity in reversed(list(self._identities.items())):
+            self._check()
+            parent = None if path.parent == path else self.directory(path.parent)
+            current = os.stat(
+                path.anchor if parent is None else path.name,
+                dir_fd=parent,
+                follow_symlinks=False,
+            )
+            if identity != self._identity(current):
+                raise SnapshotError("An input directory changed during capture.")
+
+    def close(self) -> None:
+        """Release all owned handles after success, cancellation or failure."""
+        while self._fds:
+            _, fd = self._fds.popitem()
+            os.close(fd)
 
 
 #: What a caller waiting for a busy slot reports.
@@ -299,9 +404,11 @@ def _open_regular(path: Path) -> int:
 
 
 @contextmanager
-def _open_input(source: Path, max_bytes: int) -> Iterator[tuple[BinaryIO, int]]:
+def _open_input(
+    source: Path, max_bytes: int, paths: _CapturePaths | None = None
+) -> Iterator[tuple[BinaryIO, int]]:
     """Open a bounded regular input without following links; yield it and its mode."""
-    fd = _open_regular(source)
+    fd = _open_regular(source) if paths is None else paths.open(source)
     with os.fdopen(fd, "rb") as incoming:
         info = os.fstat(incoming.fileno())
         if not stat.S_ISREG(info.st_mode):
@@ -340,9 +447,10 @@ def copy_file(
     max_bytes: int,
     cancel: threading.Event | None = None,
     deadline: float | None = None,
+    paths: _CapturePaths | None = None,
 ) -> str:
     """Copy a bounded regular descriptor into a new inode and hash copied bytes."""
-    with _open_input(source, max_bytes) as (incoming, mode):
+    with _open_input(source, max_bytes, paths) as (incoming, mode):
         target.parent.mkdir(parents=True, exist_ok=True)
         digest = hashlib.sha256()
         with target.open("xb") as output:
@@ -359,9 +467,10 @@ def _hash_file(
     max_bytes: int,
     cancel: threading.Event | None = None,
     deadline: float | None = None,
+    paths: _CapturePaths | None = None,
 ) -> tuple[str, int]:
     """Return the SHA-256 and size of a bounded regular file's bytes."""
-    with _open_input(source, max_bytes) as (incoming, _mode):
+    with _open_input(source, max_bytes, paths) as (incoming, _mode):
         digest = hashlib.sha256()
         size = 0
         for block in _blocks(incoming, max_bytes, cancel, deadline):
@@ -378,6 +487,7 @@ def _store_file(
     max_bytes: int,
     cancel: threading.Event | None = None,
     deadline: float | None = None,
+    paths: _CapturePaths | None = None,
 ) -> tuple[str, int]:
     """Hash a bounded regular file and keep exactly those bytes in the store.
 
@@ -385,7 +495,7 @@ def _store_file(
         The SHA-256 of the bytes read and their number. The stored file with
         that name holds exactly those bytes.
     """
-    with _open_input(source, max_bytes) as (incoming, _mode):
+    with _open_input(source, max_bytes, paths) as (incoming, _mode):
         digest = hashlib.sha256()
         kept: list[bytes] | None = []
         size = 0
@@ -403,7 +513,7 @@ def _store_file(
         else:
             # A large input is read again rather than held in memory; the
             # store publishes those bytes only if they hash to the same name.
-            with _open_input(source, max_bytes) as (incoming, _mode):
+            with _open_input(source, max_bytes, paths) as (incoming, _mode):
                 store.add(
                     namespace, name, _blocks(incoming, max_bytes, cancel, deadline)
                 )
@@ -539,6 +649,38 @@ def _capture(
     deadline = started + check_seconds()
     if request_deadline is not None:
         deadline = min(deadline, request_deadline)
+    with closing(_CapturePaths(deadline, cancel)) as paths:
+        snapshot = _capture_inputs(
+            destination,
+            source,
+            setup,
+            toolchain,
+            project,
+            cancel,
+            configuration,
+            text,
+            store,
+            deadline,
+            paths,
+        )
+        paths.verify()
+        return snapshot
+
+
+def _capture_inputs(
+    destination: Path,
+    source: Path,
+    setup: dict[str, Any],
+    toolchain: Path,
+    project: Path | None,
+    cancel: threading.Event,
+    configuration: dict[str, str | None] | None,
+    text: str | None,
+    store: ArtifactStore,
+    deadline: float,
+    paths: _CapturePaths,
+) -> ProjectSnapshot:
+    """Capture bytes with parents held until the final binding revalidation."""
     frozen = destination / "inputs"
     frozen.mkdir()
     namespaces = {
@@ -588,12 +730,21 @@ def _capture(
         relative = str(target.relative_to(frozen))
         if kept == "private":
             digest = copy_file(
-                original, target, max_bytes=limit, cancel=cancel, deadline=deadline
+                original,
+                target,
+                max_bytes=limit,
+                cancel=cancel,
+                deadline=deadline,
+                paths=paths,
             )
             size = target.stat().st_size
         elif kept == "hashed":
             digest, size = _hash_file(
-                original, max_bytes=limit, cancel=cancel, deadline=deadline
+                original,
+                max_bytes=limit,
+                cancel=cancel,
+                deadline=deadline,
+                paths=paths,
             )
         else:
             namespace = namespaces[relative.split("/", 1)[0]]
@@ -604,6 +755,7 @@ def _capture(
                 max_bytes=limit,
                 cancel=cancel,
                 deadline=deadline,
+                paths=paths,
             )
             target.parent.mkdir(parents=True, exist_ok=True)
             target.symlink_to(store.path(namespace, digest))
@@ -658,7 +810,7 @@ def _capture(
             selected=original,
         )
     rewritten = json.loads(json.dumps(setup))
-    for module, paths in setup["importArts"].items():
+    for module, artifact_paths in setup["importArts"].items():
         if (
             (toolchain / "lib/lean" / module_path(module))
             .with_suffix(".olean")
@@ -679,7 +831,7 @@ def _capture(
             copy(original.resolve(), target, selected=original)
             return str(target)
 
-        rewritten["importArts"][module] = map_artifacts(paths, captured)
+        rewritten["importArts"][module] = map_artifacts(artifact_paths, captured)
     for field in ("plugins", "dynlibs"):
         rewritten[field] = []
         for index, item in enumerate(setup[field]):
