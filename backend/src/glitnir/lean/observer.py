@@ -18,6 +18,8 @@ from glitnir.lean.project_snapshot import SnapshotError
 from glitnir.lean.sandbox import confine
 
 OUTPUT_BYTES = 16 * 1024**2
+#: Two individually bounded reports, plus their fixed JSON envelope.
+PAIRED_OUTPUT_BYTES = 2 * OUTPUT_BYTES + 64
 #: What `run_observer` raises when a run reaches its own deadline.
 TIMED_OUT = "Project check timed out."
 MEMORY_EXHAUSTED = (
@@ -83,6 +85,7 @@ def run_observer(
     cancel: threading.Event,
     deadline: float,
     on_poll: Callable[[], None] = lambda: None,
+    stdout_bytes: int | None = None,
 ) -> str:
     """Run bounded Lean with only explicit read roots and private writable cwd.
 
@@ -90,6 +93,10 @@ def run_observer(
     The project checker supplies its frozen roots; observations may supply the
     installed toolchain and prepared project as read-only inputs.
     """
+    if stdout_bytes is None:
+        stdout_bytes = OUTPUT_BYTES
+    if type(stdout_bytes) is not int or not 0 < stdout_bytes <= PAIRED_OUTPUT_BYTES:
+        raise SnapshotError("Project check has an invalid stdout limit.")
     if cancel.is_set():
         raise SnapshotError("Project check cancelled.")
     # All helper source compilation happens with a toolchain-only search path.
@@ -112,6 +119,7 @@ def run_observer(
         required=True,
     )
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err, awake():
+        streams = ((out, stdout_bytes), (err, OUTPUT_BYTES))
         process = subprocess.Popen(
             command,
             cwd=cwd,
@@ -132,8 +140,8 @@ def run_observer(
                 if time.monotonic() >= deadline:
                     raise SnapshotError(TIMED_OUT)
                 if any(
-                    os.fstat(stream.fileno()).st_size > OUTPUT_BYTES
-                    for stream in (out, err)
+                    os.fstat(stream.fileno()).st_size > limit
+                    for stream, limit in streams
                 ):
                     raise SnapshotError("Project check exceeded its output limit.")
                 try:
@@ -144,19 +152,17 @@ def run_observer(
             if writable:
                 _check_stage(cwd)
             texts = []
-            for stream in (out, err):
-                if os.fstat(stream.fileno()).st_size > OUTPUT_BYTES:
+            for stream, limit in streams:
+                if os.fstat(stream.fileno()).st_size > limit:
                     raise SnapshotError("Project check exceeded its output limit.")
                 stream.seek(0)
-                texts.append(
-                    stream.read(OUTPUT_BYTES + 1).decode("utf-8", errors="replace")
-                )
+                texts.append(stream.read(limit + 1).decode("utf-8", errors="replace"))
             if process.returncode != 0:
-                limit = next(
+                memory_limit = next(
                     (a[2:] for a in arguments if re.fullmatch(r"-M\d+", a)), None
                 )
-                if limit and "excessive memory consumption detected" in texts[1]:
-                    raise SnapshotError(MEMORY_EXHAUSTED.format(limit=limit))
+                if memory_limit and "excessive memory consumption detected" in texts[1]:
+                    raise SnapshotError(MEMORY_EXHAUSTED.format(limit=memory_limit))
                 raise SnapshotError(
                     f"{arguments[0]} did not complete successfully "
                     f"(exit {process.returncode}).\n" + (texts[1] or texts[0])[-6000:]

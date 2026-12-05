@@ -1,13 +1,8 @@
-/- Appended to the fixed canonical encoders from AxiomReport.lean at packaging/runtime.
-Its imports compile with a toolchain-only search path; project modules are data only.
-
-The axioms it reports are display and a cross-check only: the checker decides
-statuses by the axioms the kernel replay (`ProjectReplay.lean`) collects, and
-fails the check unless these are equal.
-
-Each theorem's `uses` are display only too, and are not cross-checked: the other
-theorems its type and value name directly, each with the module that declares
-it, which the preview draws as the claims a claim uses. -/
+/- Appended to the fixed canonical encoders from AxiomReport.lean.
+Compiled as a trusted module with toolchain-only imports. The paired reporter
+shares dependency DATA only; each own module gets a separately finalized env.
+Reporting is a display/cross-check. Independent ProjectReplay remains the proof
+authority and starts from an empty kernel environment in a fresh process. -/
 
 /-- The fields of Lean 4.36.0's `ExportedAxiomsState`, the state of the
 extension through which `collectAxioms` takes an imported constant's axioms
@@ -92,18 +87,15 @@ def boundedStatementExpansion (env : Environment) (type : Expr) : IO Json := do
     return Json.mkObj [("text", toJson "Statement expansion unavailable."),
       ("kind", toJson "unavailable"), ("truncated", toJson false)]
 
-unsafe def main (args : List String) : IO UInt32 := do
-  let [moduleText, moduleRoot, artifactRoot] := args
-    | IO.eprintln "usage: ProjectReport MODULE OUTPUT ARTIFACTS"; return 2
-  initSearchPath (← findSysroot)
-  searchPathRef.modify (⟨moduleRoot⟩ :: ⟨artifactRoot⟩ :: ·)
-  let module := moduleText.toName
-  let env ← importModules #[{ module }] {} (trustLevel := 0) (plugins := #[])
-    (loadExts := false) (level := .private)
-  let some index := env.header.moduleNames.idxOf? module | return 3
+
+/-- Describe this environment only; imported summaries and initializers must be disabled. -/
+unsafe def reportEnv (module : Name) (env : Environment) : IO Json := do
+  let moduleText := module.toString
+  if ← isInitializerExecutionEnabled then
+    throw <| IO.userError "initializer execution unexpectedly enabled"
+  let some index := env.header.moduleNames.idxOf? module | throw <| IO.userError "missing own module"
   unless ← axiomsAreWalked env do
-    IO.eprintln "imported axiom summaries are loaded; refusing to report axioms"
-    return 4
+    throw <| IO.userError "imported axiom summaries are loaded; refusing to report axioms"
   let data := env.header.moduleData[index]!
   let names := data.constNames
   let declared : NameSet := names.foldl (·.insert ·) {}
@@ -133,8 +125,87 @@ unsafe def main (args : List String) : IO UInt32 := do
   -- checker keys its record of fully replayed imports on these files.
   let modules ← env.header.moduleNames.mapM fun m => do
     return toJson #[m.toString, (← findOLean m).toString]
-  IO.println (Json.mkObj [
+  return Json.mkObj [
     ("module", toJson moduleText), ("imports", toJson imports),
     ("constants", toJson constants), ("theorems", toJson theorems),
-    ("modules", toJson modules)]).compress
+    ("modules", toJson modules)]
+
+/-- Read the own module's private header using the same parts as ProjectReplay.
+The header is data only: no project code is elaborated or initialized. -/
+unsafe def moduleParts (module : Name) : IO (Array (ModuleData × CompactedRegion)) := do
+  let file ← findOLean module
+  unless (← file.pathExists) do
+    throw <| IO.userError s!"object file '{file}' of module {module} does not exist"
+  let main ← readModuleData file
+  if !main.1.isModule then
+    return #[main]
+  let server ← CompactedRegion.read (α := ModuleData)
+    (OLeanLevel.server.adjustFileName file) #[main.2]
+  let priv ← CompactedRegion.read (α := ModuleData)
+    (OLeanLevel.private.adjustFileName file) #[main.2, server.2]
+  return #[main, server, priv]
+
+
+
+/-- Keep compacted regions mapped until this one-shot process exits. Names may
+escape into Lean's global path cache; shared regions must never be freed per env.
+Retain region metadata only, never finalized environments or their import maps. -/
+def retainParts (parts : Array (ModuleData × CompactedRegion)) : IO Unit := do
+  for (_, region) in parts do
+    Runtime.forget region
+
+def retainState (state : ImportState) : IO Unit := do
+  for (_, mod) in state.moduleNameMap do
+    retainParts mod.parts
+    retainParts mod.irParts
+
+/-- Extend the unchanged dependency-only state separately for EACH own module.
+withImporting restores global flags before any report/axiom walk. No finalized
+reference environment or reference-extended import state seeds the candidate. -/
+unsafe def reportRoot (module : Name) (base : ImportState) : IO Json := do
+  let env ← withImporting do
+    let (_, own) ← (importModulesCore (globalLevel := .private) #[{ module }]).run base
+    retainState own
+    finalizeImport own #[{ module }] {} (trustLevel := 0) (leakEnv := false)
+      (loadExts := false) (level := .private)
+  reportEnv module env
+
+/-- Each report retains the former standalone stdout budget, including its newline. -/
+def reportOutputBytes : Nat := 16 * 1024 * 1024
+
+unsafe def emitReport (module : Name) (base : ImportState) : IO Unit := do
+  let text := (← reportRoot module base).compress
+  if text.utf8ByteSize + 1 > reportOutputBytes then
+    throw <| IO.userError "Project check exceeded its output limit."
+  IO.print text
+
+public unsafe def main (args : List String) : IO UInt32 := do
+  let ["pair", moduleText, reference, candidate, artifacts] := args
+    | throw <| IO.userError "usage: ProjectReport pair MODULE REFERENCE CANDIDATE ARTIFACTS"
+  initSearchPath (← findSysroot)
+  let trusted ← searchPathRef.get
+  let module := moduleText.toName
+  searchPathRef.set (⟨reference⟩ :: ⟨artifacts⟩ :: trusted)
+  let first ← moduleParts module
+  retainParts first
+  searchPathRef.set (⟨candidate⟩ :: ⟨artifacts⟩ :: trusted)
+  let second ← moduleParts module
+  retainParts second
+  let some firstData := first.back? | throw <| IO.userError "missing reference module data"
+  let some secondData := second.back? | throw <| IO.userError "missing candidate module data"
+  let imports := firstData.1.imports
+  unless imports == secondData.1.imports do
+    throw <| IO.userError "reference/candidate imports differ"
+  searchPathRef.set (⟨artifacts⟩ :: trusted)
+  let (_, base) ← withImporting <| (importModulesCore (globalLevel := .private) imports).run
+  retainState base
+  if base.moduleNames.contains module then
+    throw <| IO.userError "checked module occurs in the shared dependency base"
+  IO.print "{\"reference\":"
+  searchPathRef.set (⟨reference⟩ :: ⟨artifacts⟩ :: trusted)
+  emitReport module base
+  IO.print ",\"candidate\":"
+  searchPathRef.set (⟨candidate⟩ :: ⟨artifacts⟩ :: trusted)
+  emitReport module base
+  IO.println "}"
   return 0

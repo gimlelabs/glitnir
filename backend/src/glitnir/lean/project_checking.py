@@ -33,7 +33,12 @@ from glitnir.lean.failures import (
 )
 from glitnir.lean.lexing import CommandBoundaries, command_boundaries
 from glitnir.lean.limits import check_seconds, memory_limit_mb
-from glitnir.lean.observer import MODULE_BYTES, OUTPUT_BYTES, run_observer
+from glitnir.lean.observer import (
+    MODULE_BYTES,
+    OUTPUT_BYTES,
+    PAIRED_OUTPUT_BYTES,
+    run_observer,
+)
 from glitnir.lean.prepared_packages import Resolution
 from glitnir.lean.project import describe_project, read_regular
 from glitnir.lean.project_inspection import (
@@ -95,9 +100,8 @@ class StageTimes:
     Measured on the monotonic clock, so time the computer slept is left out.
     Display only: never part of a status, a saved record or an identity. The
     stages are `resolve` (`lake setup-file`), `capture` (the snapshot), `read`
-    (ProjectRead), `compile` (the candidate), `report_reference` and
-    `report_candidate` (ProjectReport, each with its isolated tree), `reports`
-    (both reports from start to end), `replay_imports` (a one-time replay of
+    (ProjectRead), `compile` (the candidate), `reports` (one ProjectReport
+    process over both isolated trees), `replay_imports` (a one-time replay of
     the imports, when one runs) and `replay` (ProjectReplay); `total` is the
     whole call. A stage run again, as when a check retries the source before
     its first failure, adds up.
@@ -143,6 +147,7 @@ def _run(
     writable: bool,
     cancel: threading.Event,
     deadline: float,
+    stdout_bytes: int | None = None,
 ) -> str:
     """Run one frozen stage, exposing no original project or toolchain paths.
 
@@ -158,6 +163,7 @@ def _run(
         writable=writable,
         cancel=cancel,
         deadline=deadline,
+        stdout_bytes=stdout_bytes,
     )
 
 
@@ -174,7 +180,9 @@ def _programs(destination: Path) -> tuple[Path, Path, Path]:
     reporter = destination / "ProjectReport.lean"
     reader.write_bytes((PROGRAMS / reader.name).read_bytes())
     reporter.write_bytes(
-        common.split(marker)[0] + (PROGRAMS / reporter.name).read_bytes()
+        b"module\nimport all Lean.Environment\n"
+        + common.split(marker)[0]
+        + (PROGRAMS / reporter.name).read_bytes()
     )
     replay = destination / "ProjectReplay.lean"
     replay.write_bytes((PROGRAMS / replay.name).read_bytes())
@@ -248,7 +256,13 @@ class _Runner(Protocol):
     """Run one Lean stage under the check's snapshot, cancel event and deadline."""
 
     def __call__(
-        self, arguments: list[str], *, cwd: Path, readable: list[Path], writable: bool
+        self,
+        arguments: list[str],
+        *,
+        cwd: Path,
+        readable: list[Path],
+        writable: bool,
+        stdout_bytes: int | None = None,
     ) -> str: ...
 
 
@@ -414,7 +428,12 @@ def _capture(
         continuation = [str(rest_path)]
 
     def run(
-        arguments: list[str], *, cwd: Path, readable: list[Path], writable: bool
+        arguments: list[str],
+        *,
+        cwd: Path,
+        readable: list[Path],
+        writable: bool,
+        stdout_bytes: int | None = None,
     ) -> str:
         """Run one stage over the snapshot, within the check's deadline."""
         return _run(
@@ -425,6 +444,7 @@ def _capture(
             writable=writable,
             cancel=check.cancel,
             deadline=deadline,
+            stdout_bytes=stdout_bytes,
         )
 
     builds = {key: root / key for key in ("reference", "candidate")}
@@ -584,40 +604,19 @@ class _Replayed:
     added_modules: int
 
 
-def _report_build(
-    check: _Check, frozen: _Frozen, environment: _Environment, key: str
-) -> Any:
-    """Report one build from its own isolated tree."""
-    with check.timed(f"report_{key}"):
-        isolated = frozen.root / (key + "-isolated")
-        # Separate candidate/reference namespaces, without hard links.
-        isolated.mkdir()
-        # Lean resolves a namespace from its first search root. Present
-        # the checked module and its frozen dependencies in one tree.
-        for dependency in frozen.snapshot.artifacts.rglob("*"):
-            if dependency.is_file():
-                target = isolated / dependency.relative_to(frozen.snapshot.artifacts)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.symlink_to(dependency)
-        _isolate(frozen.builds[key], isolated, environment.module)
-        # Reporter installs output and dependency roots after
-        # compiling trusted imports. Kernel replay loads no project code.
-        return json.loads(
-            frozen.run(
-                [
-                    "lean",
-                    f"-M{frozen.memory}",
-                    "--run",
-                    str(frozen.reporter),
-                    environment.module,
-                    str(isolated),
-                    str(frozen.snapshot.artifacts),
-                ],
-                cwd=isolated,
-                readable=[frozen.reader.parent, isolated],
-                writable=False,
-            )
-        )
+def _report_root(frozen: _Frozen, environment: _Environment, key: str) -> Path:
+    """Prepare one build's isolated data tree without sharing its own module."""
+    isolated = frozen.root / (key + "-isolated")
+    isolated.mkdir()
+    # Lean resolves a namespace from its first search root. Present
+    # the checked module and its frozen dependencies in one tree.
+    for dependency in frozen.snapshot.artifacts.rglob("*"):
+        if dependency.is_file():
+            target = isolated / dependency.relative_to(frozen.snapshot.artifacts)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.symlink_to(dependency)
+    _isolate(frozen.builds[key], isolated, environment.module)
+    return isolated
 
 
 def _report(
@@ -625,10 +624,29 @@ def _report(
 ) -> _Reported:
     """Report both builds, compare them and find the candidate's import closure."""
     with check.timed("reports"):
-        reports = {
-            key: _report_build(check, frozen, environment, key)
-            for key in ("reference", "candidate")
-        }
+        roots = [
+            _report_root(frozen, environment, key) for key in ("reference", "candidate")
+        ]
+        reports = json.loads(
+            frozen.run(
+                [
+                    "lean",
+                    f"-M{frozen.memory}",
+                    "--run",
+                    str(frozen.reporter),
+                    "pair",
+                    environment.module,
+                    *(str(root) for root in roots),
+                    str(frozen.snapshot.artifacts),
+                ],
+                cwd=roots[0],
+                readable=[frozen.reader.parent, *roots],
+                writable=False,
+                stdout_bytes=PAIRED_OUTPUT_BYTES,
+            )
+        )
+        if not isinstance(reports, dict) or set(reports) != {"reference", "candidate"}:
+            raise SnapshotError("The paired module report is malformed.")
     text = frozen.snapshot.source.read_bytes().decode().replace("\r\n", "\n")
     spans = {e["name"]: (e["start"], e["end"]) for e in read.entries}
     # The claims each claim uses: display only, like the reporter's axioms.

@@ -388,9 +388,9 @@ def _staged_check(tmp_path, monkeypatch, replay, reported=(), names=("Init", "De
             Path(arguments[-1]).write_text(json.dumps({"declarations": declarations}))
         if "-o" in arguments:
             Path(arguments[arguments.index("-o") + 1]).write_bytes(b"olean")
-        isolated = Path(arguments[5]) if program else None
-        closure = (
-            [
+
+        def closure(isolated):
+            return [
                 [
                     name,
                     (
@@ -401,12 +401,13 @@ def _staged_check(tmp_path, monkeypatch, replay, reported=(), names=("Init", "De
                 ]
                 for name in names
             ]
-            if isolated
-            else []
-        )
+
         if program == "ProjectReport.lean":
-            return json.dumps(
-                {
+            assert arguments[4] == "pair"
+            reports = {}
+            for key, root in zip(("reference", "candidate"), arguments[6:8]):
+                isolated = Path(root)
+                reports[key] = {
                     "module": "GlitnirStandalone",
                     "imports": [{"module": "Dep"}],
                     "constants": [],
@@ -415,13 +416,13 @@ def _staged_check(tmp_path, monkeypatch, replay, reported=(), names=("Init", "De
                         for theorem in reported
                     ],
                     "modules": [
-                        *closure,
+                        *closure(isolated),
                         ["GlitnirStandalone", str(isolated / "GlitnirStandalone")],
                     ],
                 }
-            )
+            return json.dumps(reports)
         if program == "ProjectReplay.lean":
-            return replay(arguments, closure)
+            return replay(arguments, closure(Path(arguments[5])))
         return ""
 
     monkeypatch.setattr(checking, "run_observer", run)
@@ -558,7 +559,7 @@ def test_the_imports_replay_has_its_own_deadline(tmp_path, monkeypatch):
     # The reader, the compile and both reports ran under one deadline, which
     # the one-time import replay did not move; only the module replay's did.
     earlier = _staged_check.deadlines[:-2]
-    assert len(earlier) == 4 and len(set(earlier)) == 1
+    assert len(earlier) == 3 and len(set(earlier)) == 1
     assert deadlines["imports-cached"] >= earlier[0] + 0.2
 
 
@@ -605,10 +606,10 @@ def test_the_module_replay_extends_the_original_deadline_by_the_import_replay_al
     assert _check(tmp_path)["status"] == "checked_snapshot"
     budget = check_seconds()
     deadlines = _staged_check.deadlines
-    assert len(deadlines) == 6 and len(set(deadlines[:4])) == 1
+    assert len(deadlines) == 5 and len(set(deadlines[:3])) == 1
     at_capture = deadlines[0] - budget
     assert abs(at_capture - 1000.0) < 1.0
-    by_mode = dict(zip(_modes(calls), deadlines[4:]))
+    by_mode = dict(zip(_modes(calls), deadlines[3:]))
     assert (
         abs(
             by_mode["imports-only"]
