@@ -639,3 +639,28 @@ def test_positive_control_materializes_vendor_links_without_changing_originals(
     assert not (copied / "lib/lean/Alias.olean").is_symlink()
     assert (copied / "lib/lean/Alias.olean").read_bytes() == library.read_bytes()
     assert regular_toolchain_factory(original) == copied
+
+
+@pytest.mark.parametrize(
+    ("comparison", "expected"),
+    [
+        ("match", ("stable", True)),
+        ("unrecorded", ("stable", True)),
+        ("changed", (None, True)),
+        ("timeout", (None, True)),
+    ],
+)
+def test_provider_results_match_only_unchanged_recorded_inputs(comparison, expected):
+    """Unverified provenance is comparable; a change or no answer never is."""
+    from conftest import STABLE, unverified_environment
+
+    from glitnir.lean.fingerprint import provider_digest
+
+    record = unverified_environment(comparison)
+    digest, uncertain = provider_digest(record)
+    assert (STABLE if digest == STABLE else digest, uncertain) == (
+        STABLE if expected[0] == "stable" else None,
+        expected[1],
+    )
+    known = {**record, "unknown": False}
+    assert provider_digest(known) == (record["sha256"], False)

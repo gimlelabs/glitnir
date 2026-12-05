@@ -1088,6 +1088,30 @@ def bind_checked_inputs(
     }
 
 
+def provider_digest(record: FingerprintRecord) -> tuple[str | None, bool]:
+    """Return the digest provider results are saved under, and if it is unverified.
+
+    Evidence, decisions and drawings are not proof: the project check judges
+    any accepted block. A known environment is its digest. One whose recorded
+    inputs match their current bytes but whose provenance is unverified (every
+    Lake project), or that has no input map yet, is its stable identity, marked
+    unverified: what a provider made there is not out of date, and running it
+    again would not change that. When a comparison found a change or could
+    not finish, nothing matches (None).
+    """
+    if not record.get("unknown"):
+        return str(record["sha256"]), False
+    verification = record.get("input_verification")
+    if verification is None:
+        return None, True
+    if verification.get("inputs_match") is True or (
+        record.get("input_map_sha256") == "unrecorded"
+        and verification["status"] == "unverified"
+    ):
+        return str(record["stable_sha256"]), True
+    return None, True
+
+
 def environment_fingerprint(
     source: Path,
     text: str,

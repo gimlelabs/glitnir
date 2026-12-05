@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Literal, TypedDict, cast
 
+from glitnir.lean.fingerprint import provider_digest
 from glitnir.lean.project_snapshot import SLOT_WAIT_TIMED_OUT, SnapshotError
 from glitnir.lean.project_views import render_project_views
 from glitnir.lean.provider_lean import INTERRUPTED
@@ -86,6 +87,9 @@ class _ViewJob:
     environment_sha256: str | None = None
     # How to save the drawing; None when it is not saved (see `_save_drawing`).
     record: _ViewRecord | None = None
+    # The digest it is saved under (`provider_digest`); None when nothing
+    # would match the environment.
+    saved_under: str | None = None
     id: str = field(default_factory=lambda: secrets.token_hex(16))
     message: str = VIEW_STARTING
     # Whether its answer is kept for its polls (`_end_view_job`).
@@ -190,7 +194,8 @@ class ViewDrawing:
         that same unknown state, so asking again never draws it again. A
         drawing saved in the notebook's records whose source, environment
         and provider hash all match is answered without Lean; every other
-        finished drawing made in a known environment is saved there
+        finished drawing made where `provider_digest` names a digest (a
+        known environment, or recorded inputs that still match) is saved there
         (`_save_drawing`). A failure goes to the polls of its job only, so
         asking here again draws again. Raises KeyError if no directive is
         listed at `cell` and `line`. For a project on a Lean version Glitnir
@@ -216,14 +221,15 @@ class ViewDrawing:
         imports = provider_imports(provider)
         environment = fingerprint.environment(imports)
         stable = str(environment.get("stable_sha256", environment["sha256"]))
-        uncertain = bool(environment.get("unknown", False))
+        # Saved and compared under `provider_digest`: unverified provenance
+        # with matching recorded inputs still finds its saved drawing.
+        digest, uncertain = provider_digest(environment)
         sha256 = snapshot["sha256"]
         key = (sha256, stable, line)
         with self._context.state_lock:
             cached = self._drawings.get(key)
         if cached is not None:
             return _labelled(cached, uncertain)
-        digest = None if uncertain else str(environment["sha256"])
         keys = view_keys(text, views)
         saved = {} if digest is None else saved_views(load_records(self._context.path))
 
@@ -247,7 +253,12 @@ class ViewDrawing:
                         provider_sha256,
                     )
             return _ViewJob(
-                (sha256, stable, at), threading.Event(), uncertain, digest, record
+                (sha256, stable, at),
+                threading.Event(),
+                uncertain,
+                None if uncertain else digest,
+                record,
+                saved_under=digest,
             )
 
         asked = job_for(entry)
@@ -547,18 +558,19 @@ class ViewDrawing:
     def _save_drawing(self, job: _ViewJob, drawing: Mapping[str, Any]) -> None:
         """Save a finished drawing in the notebook's records, if it may be.
 
-        Only a drawing made in a known environment, with a provider that could
+        Only a drawing made where `provider_digest` names a digest, with a
+        provider that could
         be hashed, is saved, and only while the saved source is the one it was
         drawn from; directives no longer in the file lose their drawings.
         Saving never fails the drawing: if it cannot be saved (an unreadable
         records file, too large), it is still shown and kept in memory.
         """
         record = job.record
-        if record is None or job.environment_sha256 is None:
+        if record is None or job.saved_under is None:
             return
         entry: ViewEntry = {
             "prefix_sha256": evidence_prefix_sha256(record.text, job.key[2]),
-            "fingerprint": job.environment_sha256,
+            "fingerprint": job.saved_under,
             "provider": record.provider,
             "provider_sha256": record.provider_sha256,
             "created": datetime.now(UTC).isoformat(timespec="seconds"),

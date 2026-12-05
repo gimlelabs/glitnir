@@ -970,6 +970,39 @@ def patch_fingerprint(monkeypatch):
 
 # Environment fingerprints are SHA-256 digests; any other string matches nothing.
 FP = "f" * 64
+# The stable identity of a Lake environment whose provenance is unverified.
+STABLE = "5" * 64
+
+
+def unverified_environment(comparison: str = "match", stable: str = STABLE) -> dict:
+    """A Lake fingerprint as the core takes it: unknown, with a random digest.
+
+    `comparison` is "match" (recorded inputs match their bytes), "changed"
+    (one changed), "unrecorded" (no input map yet) or "timeout" (the
+    comparison did not finish).
+    """
+    import secrets
+
+    verification = {
+        "match": ("unverified", True),
+        "changed": ("changed", False),
+        "unrecorded": ("unverified", None),
+        "timeout": ("unverified", None),
+    }[comparison]
+    return {
+        "sha256": secrets.token_hex(32),
+        "stable_sha256": stable if comparison != "changed" else "6" * 64,
+        "unknown": True,
+        "packages": [],
+        "input_verification": {
+            "status": verification[0],
+            "message": "Lake build-input provenance is unverified.",
+            "files": 1,
+            "hashed_bytes": 0,
+            "inputs_match": verification[1],
+        },
+        "input_map_sha256": "unrecorded" if comparison == "unrecorded" else "a" * 64,
+    }
 
 
 @pytest.fixture

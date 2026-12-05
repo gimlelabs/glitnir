@@ -11,7 +11,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import Any, TypedDict, cast
 
 from glitnir.execution import remote_identity
 from glitnir.lean.awake import awake
@@ -20,6 +20,7 @@ from glitnir.lean.fingerprint import (
     FingerprintRecord,
     environment_fingerprint,
     header_words,
+    provider_digest,
     unknown_git_note,
 )
 from glitnir.lean.limits import check_seconds
@@ -56,9 +57,9 @@ from glitnir.notebook.directives import (
 from glitnir.preview.cards import (
     decision_cards,
     decision_request,
-    environment_digest,
     evidence_cards,
     evidence_request,
+    provider_environment,
     provider_failure,
 )
 from glitnir.preview.snapshot import expected_theorem, indexed_cells
@@ -99,6 +100,22 @@ NOT_ACCEPTABLE = {
     "accepted": "This decision's block is already in the notebook.",
     "candidate": "This decision's block was not checked.",
 }
+
+
+def _saved_note(environment: FingerprintRecord) -> str | None:
+    """Say why a saved result is not current, or None.
+
+    A result saved for unverified but matching inputs is shown as unverified
+    on its card, so unverified provenance alone is no error of the run; a
+    git state, source or build trace that could not be read still is.
+    """
+    digest, uncertain = provider_digest(environment)
+    if digest is not None and uncertain:
+        without = dict(environment)
+        without.pop("input_verification", None)
+        if unknown_git_note(cast(FingerprintRecord, without)) is None:
+            return None
+    return unknown_git_note(environment)
 
 
 def _crash(
@@ -506,7 +523,7 @@ class DirectiveRuns:
         (`_Emissions`).
         """
         provider, request = job.provider, job.request
-        fingerprint = environment["sha256"]
+        fingerprint = provider_digest(environment)[0] or environment["sha256"]
         try:  # provider code must never break the preview
             preamble = provider.preamble
             marker = provider.marker
@@ -590,8 +607,7 @@ class DirectiveRuns:
                 return str(failure), None
             except OSError as failure:
                 return f"Evidence could not be saved: {failure}.", None
-        # Saved, but under a fingerprint that matches nothing: say why.
-        return unknown_git_note(environment), None
+        return _saved_note(environment), None
 
     def _keep_emission(
         self,
@@ -628,7 +644,8 @@ class DirectiveRuns:
     ) -> bool:
         """Save a failed run in the notebook's records, if it may be; say if it was.
 
-        Not when the preview is closing, the environment is unknown, the
+        Not when the preview is closing, nothing would match the environment
+        (`provider_digest`), the
         message names a local path (committed records hold none), or the
         saved source is no longer the one that was run. A decision's failure
         is not saved once its `cancel` is set: checked under the state lock,
@@ -645,13 +662,14 @@ class DirectiveRuns:
             prefix = decision_prefix_sha256(job.text, job.end_line)
         if self._context.cancel.is_set():
             return _not_saved(run, kind, "the preview is closing")
-        if environment.get("unknown"):
+        digest = provider_digest(environment)[0]
+        if digest is None:
             return _not_saved(run, kind, "the environment is unknown")
         if _names_local_path(message, self._context.path):
             return _not_saved(run, kind, "its message names a local path")
         entry: FailureEntry = {
             "prefix_sha256": prefix,
-            "fingerprint": environment["sha256"],
+            "fingerprint": digest,
             "provider": job.provider.name,
             "created": datetime.now(UTC).isoformat(timespec="seconds"),
             "kind": kind,
@@ -770,8 +788,14 @@ class DirectiveRuns:
         if entry is None:
             raise SnapshotError(NOT_DECIDED)
         end_line = directive["end_line"]
+        # An unverified environment is no reason to refuse: the block was
+        # kernel-checked for these recorded inputs, and the project check
+        # judges it once accepted.
         status = decision_status(
-            entry, text, end_line, environment_digest(self._context.fingerprint(text))
+            entry,
+            text,
+            end_line,
+            provider_environment(self._context.fingerprint(text))[0],
         )
         verification = entry["verification"]
         if (
@@ -872,7 +896,7 @@ class DirectiveRuns:
         rejects is no failure: it is saved as the decision, `rejected`.
         """
         provider = job.provider
-        fingerprint = environment["sha256"]
+        fingerprint = provider_digest(environment)[0] or environment["sha256"]
         # The block is inserted into the notebook, so the notebook must already
         # import what it needs.
         refused = provider_imports_error(
@@ -981,5 +1005,4 @@ class DirectiveRuns:
                 return str(failure), None
             except OSError as failure:
                 return f"The decision could not be saved: {failure}.", None
-        # Saved, but under a fingerprint that matches nothing: say why.
-        return unknown_git_note(environment), None
+        return _saved_note(environment), None

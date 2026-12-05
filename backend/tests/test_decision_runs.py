@@ -6,7 +6,15 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from conftest import evidence_provider, patch_service_name, raises, settle, sha
+from conftest import (
+    STABLE,
+    evidence_provider,
+    patch_service_name,
+    raises,
+    settle,
+    sha,
+    unverified_environment,
+)
 
 from glitnir.lean import project_checking
 from glitnir.lean.observer import TIMED_OUT
@@ -1081,7 +1089,7 @@ def test_a_running_decision_is_not_served(tmp_path, monkeypatch):
         service.close()
 
 
-def test_live_decision_run_checks_but_cannot_accept_unverified_candidate(
+def test_live_decision_run_checks_and_accepts_an_unverified_candidate(
     prepared_lean_project, monkeypatch
 ):
     """A real Lake notebook checks a demo provider's block in the sandbox."""
@@ -1130,12 +1138,16 @@ def test_live_decision_run_checks_but_cannot_accept_unverified_candidate(
         key = service.run_decision(sha(text), 4)
         settle(service, timeout=300)
         [card] = service.snapshot()["decisions"]
-        with pytest.raises(SnapshotError, match="out of date"):
-            service.decision_candidate(key)
+        served = service.decision_candidate(key)
     finally:
         service.close()
-    assert "unverified" in card["run_error"], card
-    assert (card["key"], card["status"]) == (key, "stale")
+    assert card["run_error"] is None, card
+    assert (card["key"], card["status"], card.get("uncertain")) == (
+        key,
+        "candidate",
+        True,
+    )
+    assert served["block"] == "theorem four : 2 + 2 = 4 := by decide"
     assert card["verification"]["status"] == "checked"
     assert card["verification"]["type"] == "Eq (instHAdd.hAdd 2 2) 4"
     assert key in load_records(source)["decisions"]
@@ -1165,6 +1177,55 @@ def test_decision_saved_under_unknown_git_state_explains_it(
         service.close()
     assert card["run_error"] == _UNKNOWN_NOTE
     assert key in _saved(tmp_path / "A.lean")
+
+
+@pytest.mark.parametrize("comparison", ["match", "unrecorded"])
+def test_an_unverified_lake_candidate_can_still_be_accepted(
+    tmp_path, monkeypatch, patch_fingerprint, comparison
+):
+    """Unverified provenance is not out of date: the candidate stays acceptable.
+
+    Every Lake project's provenance is unverified; refusing there would turn
+    decisions off. The block was kernel-checked for these recorded inputs,
+    and the project check judges it once inserted.
+    """
+    service, _ = _service(tmp_path, monkeypatch)
+    patch_fingerprint(lambda *a: unverified_environment(comparison))
+    try:
+        key = _run(service)
+        card = _card(service)
+        served = service.decision_candidate(key)
+    finally:
+        service.close()
+    assert (card["status"], card["run_error"], card.get("uncertain")) == (
+        "candidate",
+        None,
+        True,
+    )
+    assert served["block"] == BLOCK
+    assert _saved(tmp_path / "A.lean")[key]["fingerprint"] == STABLE
+    reopened = SourcePreviewService(tmp_path / "A.lean")
+    try:
+        assert _card(reopened)["status"] == "candidate"
+        assert reopened.decision_candidate(key) == served
+    finally:
+        reopened.close()
+
+
+@pytest.mark.parametrize("comparison", ["changed", "timeout"])
+def test_a_changed_or_uncompared_lake_candidate_is_refused(
+    tmp_path, monkeypatch, patch_fingerprint, comparison
+):
+    """Changed recorded inputs, or a comparison that never finished, never match."""
+    service, _ = _service(tmp_path, monkeypatch)
+    patch_fingerprint(lambda *a: unverified_environment("match"))
+    try:
+        key = _run(service)
+        patch_fingerprint(lambda *a: unverified_environment(comparison))
+        assert _card(service)["status"] == "stale"
+        assert _refusal(service, key) == NOT_ACCEPTABLE["stale"]
+    finally:
+        service.close()
 
 
 def test_a_decision_run_is_kept_awake_while_deciding_and_checking(

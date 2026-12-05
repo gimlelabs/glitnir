@@ -526,6 +526,17 @@ test('evidence cards show each status, provenance and the run action', async () 
   }
 });
 
+test('evidence for matching inputs with unverified provenance reads Unverified, not out of date', async () => {
+  const window = await renderSnapshot(evidenceSnapshot(EVIDENCE_TEXT, [evidenceEntry({status: 'current', snapshot: evidenceBody(), uncertain: true})]));
+  try {
+    const card = window.document.querySelector('#doc .evidence');
+    assert.equal(card.querySelector('.box-head .pill').textContent, 'Unverified');
+    assert.match(card.textContent, /Unverified: Glitnir cannot confirm this project.s build inputs.*Running it again will not change that\./);
+    assert.doesNotMatch(card.textContent, /Out of date/);
+    assert.equal(card.querySelector('.evidence-charts .pane').classList.contains('dim'), false, 'unverified evidence is not dimmed as stale');
+  } finally { window.close(); }
+});
+
 test('the run action posts the saved source digest and the directive line', async () => {
   const requests = [];
   let reread;
@@ -848,6 +859,17 @@ test('decision cards show each status, the saved outcome and only the allowed ac
       if (status === 'candidate') assert.equal(card.querySelector('[data-act="accept"]').dataset.key, 'd'.repeat(64));
     } finally { window.close(); }
   }
+});
+
+test('an unverified candidate keeps Accept and says the project check judges it', async () => {
+  const window = await renderSnapshot(decisionSnapshot(DECISION_TEXT, [servedDecision({status: 'candidate', outcome: decisionOutcome(), verification: checkedVerification(), uncertain: true})]));
+  try {
+    const card = window.document.querySelector('#doc .decision');
+    assert.equal(card.querySelector('.box-head .pill').textContent, 'Candidate');
+    assert.deepEqual(decisionButtons(card), ['Accept', 'Run again', 'Discard']);
+    assert.match(card.textContent, /Unverified: Glitnir cannot confirm this project.s build inputs/);
+    assert.match(card.textContent, /the next project check judges it/);
+  } finally { window.close(); }
 });
 
 test('decision actions post the saved digest and line, and accept goes only to the editor', async () => {
@@ -2419,12 +2441,12 @@ test('views are drawn in the background: progress, Stop and Draw again', async (
     await wait(2100);
     assert.equal(view().querySelector('.view-wait').textContent, 'Waiting for another view to finish drawing.', 'the card keeps its own state');
     const deadline = Date.now() + 10000;
-    while (!view().querySelector('img') || !view().textContent.includes('May be out of date')) {
+    while (!view().querySelector('img') || !view().textContent.includes('Unverified:')) {
       assert.ok(Date.now() < deadline, 'the background drawing must finish with its dependency warning');
       await wait(25);
     }
     assert.match(view().querySelector('img').getAttribute('src'), /^data:image\/svg\+xml/);
-    assert.match(view().textContent, /May be out of date: the state of a dependency could not be read/);
+    assert.match(view().textContent, /Unverified: Glitnir cannot confirm this project.s build inputs/);
     // Polls go to the job's own route; the notebook route is asked only to start.
     assert.deepEqual(asked(), ['/api/view?cell=0&line=1', '/api/view/job?id=job', '/api/view/cancel', '/api/view/job?id=job',
       '/api/view?cell=0&line=1', '/api/view/job?id=other', '/api/view/job?id=other', '/api/view?cell=0&line=1', '/api/view/job?id=next']);

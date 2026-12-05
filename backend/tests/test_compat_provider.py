@@ -25,7 +25,6 @@ from conftest import (
     settle,
 )
 
-from glitnir.lean.project_snapshot import SnapshotError
 from glitnir.notebook.check_records import load_records
 from glitnir.notebook.directives import (
     decision_directives,
@@ -206,9 +205,10 @@ def test_live_frozen_provider_runs_through_the_core(
     saved sidecars, is served by the editor's preview service with the frozen
     wheel discovered through its entry point. Its evidence, decision and view
     run through the service's entry points, as the editor's routes call them,
-    and retain the evidence snapshot, kernel-checked decision outcome and
-    drawing's SVG. Missing actual-input provenance leaves these historical,
-    not Current, and refuses candidate acceptance.
+    and save what 0.2.3 saved: the evidence snapshot, the decision outcome
+    (whose block the kernel check accepts) and the drawing's SVG. A Lake
+    project's build-input provenance is unverified, so each is marked
+    unverified, never out of date, and the candidate can still be accepted.
     """
     monkeypatch.delenv(FAIL_VARIABLE, raising=False)
     monkeypatch.delenv("GLITNIR_EXECUTION_BACKEND", raising=False)
@@ -230,17 +230,23 @@ def test_live_frozen_provider_runs_through_the_core(
         settle(service, timeout=RUN_SECONDS)
         drawing = _drawn(service, view["cell"], view["line"])
         snapshot = service.snapshot()
-        with pytest.raises(SnapshotError, match="out of date"):
-            service.decision_candidate(decision["key"])
+        served = service.decision_candidate(decision["key"])
     finally:
         service.close()
 
     [evidence_card] = snapshot["evidence"]
-    assert "unverified" in evidence_card["run_error"], evidence_card
-    assert evidence_card["status"] == "stale"
+    assert evidence_card["run_error"] is None, evidence_card
+    assert (evidence_card["status"], evidence_card.get("uncertain")) == (
+        "current",
+        True,
+    )
     [decision_card] = snapshot["decisions"]
-    assert "unverified" in decision_card["run_error"], decision_card
-    assert decision_card["status"] == "stale"
+    assert decision_card["run_error"] is None, decision_card
+    assert (decision_card["status"], decision_card.get("uncertain")) == (
+        "candidate",
+        True,
+    )
+    assert served["block"] == decision_card["outcome"]["block"]
     records = load_records(source)
     assert records is not None
     saved = records["evidence"][evidence["key"]]["snapshot"]
