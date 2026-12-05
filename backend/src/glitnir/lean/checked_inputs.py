@@ -146,7 +146,13 @@ def valid_manifest(value: Any) -> bool:
 
 
 def _open_directory(path: Path) -> int:
-    absolute = path.absolute()
+    """Open the directory `path` names, refusing any link that appears later.
+
+    The path is resolved once, so a notebook under a linked folder (macOS
+    ``/tmp``, a linked checkout, a container mount) is found; each component
+    of that resolution is then opened without following links, pinning it.
+    """
+    absolute = path.resolve(strict=True)
     directory = os.open(absolute.anchor, os.O_RDONLY | os.O_DIRECTORY)
     try:
         for component in absolute.parts[1:]:
@@ -195,8 +201,20 @@ def load_manifest(source: Path) -> InputManifest | None:
         return None
 
 
+def _entry_signature(directory: int, name: str) -> tuple[int, ...] | None:
+    """Return what is at `name` itself (a link is not followed), or None."""
+    try:
+        return _signature(os.stat(name, dir_fd=directory, follow_symlinks=False))
+    except FileNotFoundError:
+        return None
+
+
 def save_manifest(source: Path, manifest: InputManifest) -> None:
-    """Publish the map durably before results, using a pinned directory descriptor."""
+    """Publish the map durably before results, using a pinned directory descriptor.
+
+    The map is a regenerable cache: whatever holds its name (a map of another
+    format, a malformed file, a link) is replaced, never read or followed.
+    """
     if not valid_manifest(manifest):
         raise ValueError("Invalid checked-input map")
     encoded = json.dumps(manifest, sort_keys=True).encode()
@@ -207,18 +225,11 @@ def save_manifest(source: Path, manifest: InputManifest) -> None:
     temporary = ".glitnir-inputs-" + secrets.token_hex(16)
     created = False
     try:
-        previous = None
-        try:
-            data, previous = _read_at(directory, target.name)
-        except FileNotFoundError:
-            pass
-        else:
-            if not valid_manifest(json.loads(data)):
-                raise ValueError("Existing checked-input map has an unsupported format")
+        previous = _entry_signature(directory, target.name)
         fd = os.open(
             temporary,
             os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
-            0o600,
+            0o644,  # less the umask, like the records beside it
             dir_fd=directory,
         )
         created = True
@@ -226,12 +237,7 @@ def save_manifest(source: Path, manifest: InputManifest) -> None:
             stream.write(encoded)
             stream.flush()
             os.fsync(stream.fileno())
-        try:
-            current = _signature(
-                os.stat(target.name, dir_fd=directory, follow_symlinks=False)
-            )
-        except FileNotFoundError:
-            current = None
+        current = _entry_signature(directory, target.name)
         if current != previous:
             raise ValueError("Checked-input map changed before publication")
         check = _open_directory(target.parent)
@@ -242,7 +248,10 @@ def save_manifest(source: Path, manifest: InputManifest) -> None:
             os.close(check)
         os.replace(temporary, target.name, src_dir_fd=directory, dst_dir_fd=directory)
         created = False
-        os.fsync(directory)
+        try:
+            os.fsync(directory)
+        except OSError:
+            pass  # some file systems cannot sync a directory; the map is replaced
         check = _open_directory(target.parent)
         try:
             if _signature(os.fstat(check))[:2] != _signature(os.fstat(directory))[:2]:
@@ -252,6 +261,21 @@ def save_manifest(source: Path, manifest: InputManifest) -> None:
     finally:
         if created:
             os.unlink(temporary, dir_fd=directory)
+        os.close(directory)
+
+
+def discard_manifest(source: Path) -> None:
+    """Remove the map beside `source`, so no later result is compared with it.
+
+    A check whose map could not be recorded or published removes the earlier
+    one: its results then read as unverified, never as judged by stale inputs.
+    """
+    directory = _open_directory(manifest_path(source).parent)
+    try:
+        os.unlink(manifest_path(source).name, dir_fd=directory)
+    except FileNotFoundError:
+        pass
+    finally:
         os.close(directory)
 
 
@@ -461,6 +485,9 @@ def verify(
     observations: list[tuple[Path, tuple[int, ...] | None]] = []
     total = 0
     try:
+        # Each root is resolved once (a linked checkout or /tmp); below it,
+        # every component is opened without following links.
+        roots = {label: root.resolve(strict=True) for label, root in roots.items()}
         with closing(_ReadPaths(deadline, cancel)) as paths:
             inventories = {
                 label: _inventory(roots[label], label, deadline, paths)

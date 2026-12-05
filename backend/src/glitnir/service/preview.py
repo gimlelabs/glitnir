@@ -9,7 +9,13 @@ from pathlib import Path
 from typing import Any, Callable
 
 from glitnir.execution import check_remote, from_environment, remote_identity
-from glitnir.lean.checked_inputs import InputManifest, record, save_manifest
+from glitnir.lean.checked_inputs import (
+    InputManifest,
+    discard_manifest,
+    manifest_path,
+    record,
+    save_manifest,
+)
 from glitnir.lean.environment import MAX_SOURCE_BYTES
 from glitnir.lean.fingerprint import (
     Fingerprint,
@@ -97,6 +103,33 @@ def _check_state(sha256: str, covered: int | None, result: CheckOutcome) -> Chec
     if result["status"] == "checked_snapshot":
         return {"source_sha256": sha256, "through_line": covered, **result}
     return {"source_sha256": sha256, "through_line": covered, **result}
+
+
+def _publish_inputs(notebook: Path, manifest: InputManifest | None) -> str | None:
+    """Write a check's input map, or remove the earlier one; never block results.
+
+    The map is freshness metadata, not proof authority, so the results are
+    saved whatever happens here. Without a map they read as unverified; a map
+    left from an earlier check would misjudge them, so it is removed. Returns
+    a sentence for the check's message when the map is not the new one.
+    """
+    name = manifest_path(notebook).name
+    if manifest is not None:
+        try:
+            save_manifest(notebook, manifest)
+            return None
+        except (OSError, ValueError):
+            pass
+    try:
+        discard_manifest(notebook)
+    except OSError:
+        return (
+            f"{name} could not be replaced, so saved freshness may read as out "
+            "of date; move it aside and check again."
+        )
+    if manifest is None:
+        return None  # nothing was captured: unverified, as the note says
+    return f"{name} could not be written, so saved freshness is unverified."
 
 
 def _kept_reason(notebook: Path, sidecar: Path) -> str:
@@ -477,9 +510,12 @@ class SourcePreviewService:
                         records = records_from_check(
                             text, result, fingerprint, previous
                         )
-                        if manifest is not None:
-                            save_manifest(self.path, manifest)
+                        unmapped = _publish_inputs(self.path, manifest)
                         save_records(self.path, records)
+                    if unmapped:
+                        result = with_message(
+                            result, f"{result.get('message', '')} {unmapped}".strip()
+                        )
                     if unknown:
                         result = with_message(
                             result, f"{result.get('message', '')} {unknown}".strip()

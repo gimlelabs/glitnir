@@ -45,6 +45,58 @@ def test_large_input_map_round_trip_keeps_count_and_byte_bounds(
             inputs.save_manifest(source, manifest)
 
 
+def test_maps_save_load_and_verify_through_linked_directories(
+    checked_input_capture, tmp_path
+):
+    """A notebook under a linked folder (macOS /tmp, a linked checkout) works."""
+    capture, roots, source, _, _ = checked_input_capture
+    manifest = capture()
+    linked = tmp_path / "linked-project"
+    linked.symlink_to(roots["project"], target_is_directory=True)
+    through_link = linked / source.relative_to(roots["project"])
+    inputs.save_manifest(through_link, manifest)
+    assert inputs.load_manifest(through_link) == manifest
+    assert inputs.load_manifest(source) == manifest
+    compared = inputs.verify(manifest, {**roots, "project": linked})
+    assert compared["inputs_match"] is True, compared
+
+
+@pytest.mark.parametrize("existing", ["foreign", "malformed", "nested", "link"])
+def test_regenerable_map_replaces_whatever_holds_its_name(
+    checked_input_capture, tmp_path, existing
+):
+    """A foreign, malformed or linked map never blocks the next save."""
+    capture, _, source, _, _ = checked_input_capture
+    manifest = capture()
+    sidecar = inputs.manifest_path(source)
+    elsewhere = tmp_path / "elsewhere.json"
+    elsewhere.write_text("kept")
+    if existing == "foreign":
+        sidecar.write_text(json.dumps({**manifest, "format": "future/v9"}))
+    elif existing == "malformed":
+        sidecar.write_text("{")
+    elif existing == "nested":
+        sidecar.write_text("[" * 200_000)
+    else:
+        sidecar.symlink_to(elsewhere)
+    inputs.save_manifest(source, manifest)
+    assert not sidecar.is_symlink()
+    assert inputs.load_manifest(source) == manifest
+    assert elsewhere.read_text() == "kept"
+    umask = os.umask(0)
+    os.umask(umask)
+    assert sidecar.stat().st_mode & 0o777 == 0o644 & ~umask
+
+
+def test_discarding_a_map_leaves_no_stale_inputs(checked_input_capture):
+    """A check that cannot publish its map removes the earlier one."""
+    capture, _, source, _, _ = checked_input_capture
+    inputs.save_manifest(source, capture())
+    inputs.discard_manifest(source)
+    assert not inputs.manifest_path(source).exists()
+    inputs.discard_manifest(source)  # nothing to remove is not an error
+
+
 def test_capture_and_input_map_count_ceilings_are_aligned() -> None:
     """Align count ceilings while retaining the separate metadata byte bound."""
     from glitnir.lean.project_snapshot import MAX_SNAPSHOT_FILES
@@ -198,9 +250,9 @@ def test_bounds_missing_and_foreign_maps(checked_input_capture, monkeypatch):
     foreign["format"] = "future/v2"
     assert inputs.verify(foreign, roots)["status"] == "unverified"
     inputs.manifest_path(source).write_text(json.dumps(foreign))
-    with pytest.raises(ValueError, match="unsupported format"):
-        inputs.save_manifest(source, manifest)
-    assert json.loads(inputs.manifest_path(source).read_text()) == foreign
+    assert inputs.load_manifest(source) is None
+    inputs.save_manifest(source, manifest)  # a regenerable cache is replaced
+    assert inputs.load_manifest(source) == manifest
     monkeypatch.setattr(inputs, "MAX_BYTES", 1)
     assert inputs.verify(manifest, roots)["status"] == "unverified"
 
@@ -317,7 +369,7 @@ def test_publication_is_pinned_to_the_original_parent(
         return original(*args, **kwargs)
 
     monkeypatch.setattr(inputs.os, "replace", substitute)
-    with pytest.raises(OSError):
+    with pytest.raises((OSError, ValueError)):
         inputs.save_manifest(source, manifest)
     assert not (outside / inputs.manifest_path(source).name).exists()
     assert (moved / inputs.manifest_path(source).name).is_file()
