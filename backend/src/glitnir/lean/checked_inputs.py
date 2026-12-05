@@ -364,6 +364,7 @@ class _ReadPaths:
         self._cancel = cancel
         self._fds: OrderedDict[Path, int] = OrderedDict()
         self._identities: dict[Path, tuple[int, int, int]] = {}
+        self._aliases: list[tuple[Path, Path, Path]] = []
 
     @property
     def cancelled(self) -> bool:
@@ -439,8 +440,19 @@ class _ReadPaths:
             path.name, dir_fd=self.directory(path.parent), follow_symlinks=False
         )
 
+    def alias(self, path: Path, toolchain: Path) -> Path:
+        """Keep the original input binding when following a toolchain link."""
+        target = _toolchain_alias(path, toolchain)
+        self._aliases.append((path, toolchain, target))
+        return target
+
     def verify(self) -> None:
-        """Check original directory bindings from children back to ancestors."""
+        """Recheck alias destinations and original directory bindings."""
+        for path, toolchain, target in self._aliases:
+            if self.cancelled or time.monotonic() >= self._deadline:
+                raise ValueError("Input comparison exceeded its time limit")
+            if _toolchain_alias(path, toolchain) != target:
+                raise ValueError("A toolchain link changed during comparison")
         for path, identity in reversed(list(self._identities.items())):
             if self.cancelled or time.monotonic() >= self._deadline:
                 raise ValueError("Input comparison exceeded its time limit")
@@ -467,7 +479,10 @@ def _toolchain_alias(path: Path, toolchain: Path) -> Path:
     themselves. The toolchain is a trusted install, so such a link is compared
     by its target's bytes; a link that leaves it is refused.
     """
-    target = path.resolve(strict=True)
+    try:
+        target = path.resolve(strict=True)
+    except RuntimeError as error:
+        raise ValueError("a toolchain link could not be resolved") from error
     if not target.is_relative_to(toolchain):
         raise ValueError("a toolchain link leaves the toolchain")
     return target
@@ -493,7 +508,7 @@ def _digest(
     except OSError as error:
         if error.errno not in (errno.ELOOP, errno.ENOTDIR) or toolchain is None:
             raise
-        return _digest(_toolchain_alias(path, toolchain), deadline, remaining, paths)
+        return _digest(paths.alias(path, toolchain), deadline, remaining, paths)
     with os.fdopen(fd, "rb") as stream:
         before = os.fstat(stream.fileno())
         signature = _signature(before)

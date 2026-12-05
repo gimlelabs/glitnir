@@ -724,3 +724,53 @@ def test_toolchain_links_inside_the_toolchain_compare_their_target(
     escaped = inputs.verify(manifest, roots)
     assert (escaped["status"], escaped["inputs_match"]) == ("unverified", None)
     assert str(outside.parent) not in escaped["message"]
+
+
+@pytest.mark.parametrize(
+    ("chained", "mutation"),
+    [(False, "retarget"), (True, "retarget"), (False, "outside"), (True, "loop")],
+)
+def test_toolchain_alias_changes_during_comparison_never_match(
+    checked_input_capture, monkeypatch, tmp_path, chained, mutation
+):
+    """A stable target cannot hide a changed direct or intermediate link."""
+    capture, roots, source, _, _ = checked_input_capture
+    (roots["project"] / "lakefile.toml").unlink()
+    library = roots["toolchain"] / "lib/lean"
+    (library / "Other.olean").write_bytes(b"another library")
+    outside = tmp_path / "outside.olean"
+    outside.write_bytes(b"outside library")
+    alias = library / "Alias.olean"
+    link = library / "Intermediate.a" if chained else alias
+    link.symlink_to("Lean.olean")
+    if chained:
+        alias.symlink_to(link.name)
+    manifest = capture(lake=False)
+    text = source.read_text()
+    preliminary = preliminary_fingerprint(source, text)
+    saved = bind_checked_inputs(preliminary, manifest, text, compare=False)
+    assert not saved["unknown"]
+    assert (
+        bind_checked_inputs(preliminary, manifest, text, source=source)["sha256"]
+        == saved["sha256"]
+    )
+    digest = inputs._digest
+    changed = False
+
+    def mutate(path, *args, **kwargs):
+        nonlocal changed
+        result = digest(path, *args, **kwargs)
+        if path == alias and not changed:
+            changed = True
+            link.unlink()
+            targets = {"outside": outside, "loop": link.name, "retarget": "Other.olean"}
+            link.symlink_to(targets[mutation])
+        return result
+
+    monkeypatch.setattr(inputs, "_digest", mutate)
+    current = bind_checked_inputs(preliminary, manifest, text, source=source)
+    assert changed
+    assert current["input_verification"]["status"] == "unverified", current
+    assert current["input_verification"]["inputs_match"] is not True
+    assert current["unknown"]
+    assert current["sha256"] != saved["sha256"]
