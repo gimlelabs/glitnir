@@ -175,7 +175,7 @@
     if (drawing?.proofs_skipped && !drawing.error && !drawing.loading) body = `<div class="note-line" data-tone="muted">${icon('branch')}<span>Drawn without re-running the notebook's proofs.</span></div>` + body;
     // Drawn while a dependency's state could not be read: it is not redrawn
     // on every poll, so it may be out of date.
-    if (drawing?.uncertain && !drawing.error && !drawing.loading) body = `<div class="note-line" data-tone="amber">${icon('branch')}<span>May be out of date: the state of a dependency could not be read when this was drawn.</span></div>` + body;
+    if (drawing?.uncertain && !drawing.error && !drawing.loading) body = `<div class="note-line" data-tone="amber">${icon('branch')}<span>Unverified: Glitnir cannot confirm this project’s current inputs, so this drawing may not reflect them.</span></div>` + body;
     return `<section data-document-start="${line}" data-document-end="${line}" class="cell box view-cell">${head}${body}</section>`;
   }
 
@@ -306,6 +306,16 @@
   // Evidence is what a provider computed for one listed `@evidence` directive:
   // shown apart from claims, and never a reason for any claim's status. The
   // charts are drawn here from the saved numbers; no provider markup is shown.
+  // A provider's result for recorded inputs that still match, where Glitnir
+  // cannot establish the build inputs' provenance (any Lake project): not out
+  // of date, but not verified current either.
+  const UNVERIFIED_NOTE = 'Unverified: Glitnir cannot confirm that this notebook’s checking inputs are current (in a Lake project, that compiled imports match their sources). Running this again will not change that; proof verdicts are unaffected.';
+  const unverifiedCard = entry => Boolean(entry.uncertain) && !recorded() && !['stale', 'running', 'never', 'accepted'].includes(entry.status);
+  // Nothing recorded could be compared: no check has recorded the inputs, a
+  // dependency's state could not be read, or a recorded input changed. Only a
+  // check of the saved file helps; a run alone would read the same.
+  const UNMATCHED_NOTE = 'Not compared: Glitnir cannot match this notebook’s current inputs to the recorded ones (none recorded yet, a dependency could not be read, or an input changed). Check the saved file, then run this again.';
+  const unmatchedCard = entry => Boolean(entry.unmatched) && !recorded() && entry.status === 'stale';
   const EVIDENCE_STATUS = {never: ['muted', 'Never run'], running: ['blue', 'Running'], current: ['green', 'Current'], stale: ['amber', 'Out of date'], uncompared: ['muted', 'Not compared'], failed: ['red', 'Failed']};
   const projectEvidence = cell => (UI.data.evidence || []).filter(e => e.cell === cell.index).sort((a, b) => a.line - b.line);
   // A verb no installed provider runs gets a note in the source, not a card,
@@ -317,7 +327,7 @@
     const running = entry.status === 'running';
     // Without a provider nothing can run it, so current saved evidence is
     // only saved; out-of-date evidence still says so.
-    const [tone, label] = staticPage && running ? ['amber', 'Running at export'] : recorded() && entry.status === 'current' ? ['muted', 'As recorded'] : recorded() && entry.status === 'failed' ? ['red', 'Failed, as recorded'] : !entry.provider && snap && entry.status === 'current' ? ['muted', 'Saved'] : Object.hasOwn(EVIDENCE_STATUS, entry.status) ? EVIDENCE_STATUS[entry.status] : ['muted', entry.status];
+    const [tone, label] = staticPage && running ? ['amber', 'Running at export'] : recorded() && entry.status === 'current' ? ['muted', 'As recorded'] : recorded() && entry.status === 'failed' ? ['red', 'Failed, as recorded'] : !entry.provider && snap && entry.status === 'current' ? ['muted', 'Saved'] : unverifiedCard(entry) && entry.status === 'current' ? ['amber', 'Unverified'] : unmatchedCard(entry) ? ['amber', 'Not compared'] : Object.hasOwn(EVIDENCE_STATUS, entry.status) ? EVIDENCE_STATUS[entry.status] : ['muted', entry.status];
     // A saved failed run. This session's run error takes its place, unless the
     // server marks the saved failure as earlier than that unsaved error.
     const failure = (entry.run_error && !entry.failure?.earlier) || (running && !staticPage) ? null : entry.failure;
@@ -353,7 +363,9 @@
         ? note('amber', `<span class="lean-message">An earlier run, on different source or environment, failed: ${esc(failure.message)}</span>`)
         : note('red', `<span class="lean-message">${failure.earlier ? 'An earlier run' : 'The last run'} failed${day}: ${esc(failure.message)}</span>`)) + body;
     }
-    if (entry.status === 'stale' && snap && (!entry.error || !entry.provider)) body = note('amber', `Out of date: ${recorded() ? 'the saved source' : 'the source or its environment'} changed since this run.${entry.provider && !recorded() && !leanOff() ? ' Run it again to update it.' : ''}`) + body;
+    if (unmatchedCard(entry) && (snap || failure)) body = note('amber', UNMATCHED_NOTE) + body;
+    else if (entry.status === 'stale' && snap && (!entry.error || !entry.provider)) body = note('amber', `Out of date: ${recorded() ? 'the saved source' : 'the source or its environment'} changed since this run.${entry.provider && !recorded() && !leanOff() ? ' Run it again to update it.' : ''}`) + body;
+    if (unverifiedCard(entry) && (snap || failure)) body = note('amber', UNVERIFIED_NOTE) + body;
     if (entry.run_error) body = note('red', `<span class="lean-message">The last run failed: ${esc(entry.run_error)}</span>`) + body;
     if (entry.unavailable && !entry.error) body = note('amber', `${esc(entry.unavailable)} Saved evidence remains viewable.`) + body;
     if (entry.error) body = note('red', esc(entry.error) + (snap ? ' Saved evidence remains viewable.' : '')) + body;
@@ -376,7 +388,7 @@
   function decisionHTML(entry, staticPage = false) {
     const {line, end_line: end, outcome} = entry;
     const running = entry.status === 'running';
-    const [tone, label] = staticPage && running ? ['amber', 'Running at export'] : recorded() && entry.status === 'failed' ? ['red', 'Failed, as recorded'] : Object.hasOwn(DECISION_STATUS, entry.status) ? DECISION_STATUS[entry.status] : ['muted', entry.status];
+    const [tone, label] = staticPage && running ? ['amber', 'Running at export'] : recorded() && entry.status === 'failed' ? ['red', 'Failed, as recorded'] : unmatchedCard(entry) ? ['amber', 'Not compared'] : Object.hasOwn(DECISION_STATUS, entry.status) ? DECISION_STATUS[entry.status] : ['muted', entry.status];
     // A saved failed run. This session's run error takes its place, unless the
     // server marks the saved failure as earlier than that unsaved error.
     // An accepted block is the project check's to judge: no failure note.
@@ -401,7 +413,9 @@
         : note('red', `<span class="lean-message">${failure.earlier ? 'An earlier run' : 'The last run'} failed${day}: ${esc(failure.message)}</span>`)) + body;
     }
     // A saved failure alone that is out of date says so in its own note.
-    if (entry.status === 'stale' && outcome) body = note('amber', recorded() ? 'Out of date: the saved source through this directive changed since this run.' : `Out of date: the source through this directive or its environment changed since this run.${leanOff() ? '' : ' Run it again to update it.'}`) + body;
+    if (unmatchedCard(entry) && (outcome || failure)) body = note('amber', UNMATCHED_NOTE) + body;
+    else if (entry.status === 'stale' && outcome) body = note('amber', recorded() ? 'Out of date: the saved source through this directive changed since this run.' : `Out of date: the source through this directive or its environment changed since this run.${leanOff() ? '' : ' Run it again to update it.'}`) + body;
+    if (unverifiedCard(entry) && (outcome || failure)) body = note('amber', UNVERIFIED_NOTE + (entry.status === 'candidate' ? ' This proposal is recorded as checked when it was run, not checked on this machine now, and its assumptions are as recorded; accepting inserts the block, and the next project check judges it.' : '')) + body;
     if (entry.missing_imports?.length) body = note('amber', `Add ${entry.missing_imports.map(m => `<code>import ${esc(m)}</code>`).join(', ')} to the file's header before accepting.`) + body;
     if (entry.run_error) body = note('red', `The last run failed: ${esc(entry.run_error)}`) + body;
     if (entry.unavailable) body = note('amber', esc(entry.unavailable) + kept) + body;

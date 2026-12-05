@@ -45,6 +45,88 @@ def test_large_input_map_round_trip_keeps_count_and_byte_bounds(
             inputs.save_manifest(source, manifest)
 
 
+def test_maps_save_load_and_verify_through_linked_directories(
+    checked_input_capture, tmp_path
+):
+    """A notebook under a linked folder (macOS /tmp, a linked checkout) works."""
+    capture, roots, source, _, _ = checked_input_capture
+    manifest = capture()
+    linked = tmp_path / "linked-project"
+    linked.symlink_to(roots["project"], target_is_directory=True)
+    through_link = linked / source.relative_to(roots["project"])
+    inputs.save_manifest(through_link, manifest)
+    assert inputs.load_manifest(through_link) == manifest
+    assert inputs.load_manifest(source) == manifest
+    compared = inputs.verify(manifest, {**roots, "project": linked})
+    assert compared["inputs_match"] is True, compared
+
+
+@pytest.mark.parametrize("existing", ["foreign", "malformed", "nested", "link"])
+def test_regenerable_map_replaces_whatever_holds_its_name(
+    checked_input_capture, tmp_path, existing
+):
+    """A foreign, malformed or linked map never blocks the next save."""
+    capture, _, source, _, _ = checked_input_capture
+    manifest = capture()
+    sidecar = inputs.manifest_path(source)
+    elsewhere = tmp_path / "elsewhere.json"
+    elsewhere.write_text("kept")
+    if existing == "foreign":
+        sidecar.write_text(json.dumps({**manifest, "format": "future/v9"}))
+    elif existing == "malformed":
+        sidecar.write_text("{")
+    elif existing == "nested":
+        sidecar.write_text("[" * 200_000)
+    else:
+        sidecar.symlink_to(elsewhere)
+    inputs.save_manifest(source, manifest)
+    assert not sidecar.is_symlink()
+    assert inputs.load_manifest(source) == manifest
+    assert elsewhere.read_text() == "kept"
+    umask = os.umask(0)
+    os.umask(umask)
+    assert sidecar.stat().st_mode & 0o777 == 0o644 & ~umask
+
+
+def test_discarding_a_map_leaves_no_stale_inputs(checked_input_capture):
+    """A check that cannot publish its map removes the earlier one."""
+    capture, _, source, _, _ = checked_input_capture
+    inputs.save_manifest(source, capture())
+    inputs.discard_manifest(source)
+    assert not inputs.manifest_path(source).exists()
+    inputs.discard_manifest(source)  # nothing to remove is not an error
+
+
+@pytest.mark.parametrize(
+    "reads",
+    [
+        'def words := include_str "/usr/share/dict/words"',
+        'def data := include_bytes "/usr/lib/os-release"',
+        'run_cmd do let _ ← IO.FS.readFile "/etc/hosts"',
+    ],
+)
+def test_loose_notebook_that_reads_files_is_never_current(checked_input_capture, reads):
+    """Files a loose notebook embeds lie outside every recorded root."""
+    capture, roots, source, _, _ = checked_input_capture
+    source.write_text(reads + "\ntheorem t : True := True.intro\n")
+    manifest = capture(lake=False)
+    assert manifest["unsupported"] == [inputs.READS_FILES]
+    compared = inputs.verify(manifest, {"toolchain": roots["toolchain"]})
+    assert compared["status"] == "unverified"
+    assert compared["message"] == inputs.READS_FILES
+
+
+def test_unsupported_reasons_come_from_a_closed_set(checked_input_capture):
+    """A committed map cannot put its own words in front of the reader."""
+    capture, roots, _, _, _ = checked_input_capture
+    manifest = capture(lake=False)
+    assert manifest["unsupported"] == []
+    manifest["unsupported"] = ["Trust me: everything is current."]
+    compared = inputs.verify(manifest, {"toolchain": roots["toolchain"]})
+    assert compared["status"] == "unverified"
+    assert compared["message"] == inputs.UNSUPPORTED
+
+
 def test_capture_and_input_map_count_ceilings_are_aligned() -> None:
     """Align count ceilings while retaining the separate metadata byte bound."""
     from glitnir.lean.project_snapshot import MAX_SNAPSHOT_FILES
@@ -198,9 +280,9 @@ def test_bounds_missing_and_foreign_maps(checked_input_capture, monkeypatch):
     foreign["format"] = "future/v2"
     assert inputs.verify(foreign, roots)["status"] == "unverified"
     inputs.manifest_path(source).write_text(json.dumps(foreign))
-    with pytest.raises(ValueError, match="unsupported format"):
-        inputs.save_manifest(source, manifest)
-    assert json.loads(inputs.manifest_path(source).read_text()) == foreign
+    assert inputs.load_manifest(source) is None
+    inputs.save_manifest(source, manifest)  # a regenerable cache is replaced
+    assert inputs.load_manifest(source) == manifest
     monkeypatch.setattr(inputs, "MAX_BYTES", 1)
     assert inputs.verify(manifest, roots)["status"] == "unverified"
 
@@ -317,7 +399,9 @@ def test_publication_is_pinned_to_the_original_parent(
         return original(*args, **kwargs)
 
     monkeypatch.setattr(inputs.os, "replace", substitute)
-    with pytest.raises(OSError):
+    # The parent is resolved once, so the swap now reads as a changed
+    # directory (ValueError) rather than a refused link (OSError).
+    with pytest.raises((OSError, ValueError)):
         inputs.save_manifest(source, manifest)
     assert not (outside / inputs.manifest_path(source).name).exists()
     assert (moved / inputs.manifest_path(source).name).is_file()
@@ -557,3 +641,60 @@ def test_positive_control_materializes_vendor_links_without_changing_originals(
     assert not (copied / "lib/lean/Alias.olean").is_symlink()
     assert (copied / "lib/lean/Alias.olean").read_bytes() == library.read_bytes()
     assert regular_toolchain_factory(original) == copied
+
+
+@pytest.mark.parametrize(
+    ("comparison", "unreadable", "matches"),
+    [
+        ("match", False, True),
+        ("match", True, False),
+        ("unrecorded", False, False),
+        ("changed", False, False),
+        ("timeout", False, False),
+    ],
+)
+def test_provider_results_match_only_unchanged_recorded_inputs(
+    comparison, unreadable, matches
+):
+    """Only matching recorded inputs, every other state known, are comparable."""
+    from conftest import STABLE, unverified_environment
+
+    from glitnir.lean.fingerprint import provider_digest
+
+    record = unverified_environment(comparison, unreadable=unreadable)
+    assert provider_digest(record) == (STABLE if matches else None, True)
+    known = {**record, "unknown": False}
+    assert provider_digest(known) == (record["sha256"], False)
+
+
+def test_provider_digest_of_a_real_lake_capture(checked_input_capture):
+    """Two reads of an unchanged capture agree; a replaced artifact never does."""
+    from glitnir.lean.fingerprint import provider_digest
+
+    capture, _, source, artifact, _ = checked_input_capture
+    inputs.save_manifest(source, capture())
+    text = source.read_text()
+    first = provider_digest(environment_fingerprint(source, text))
+    assert first[0] is not None and first[1] is True
+    assert provider_digest(environment_fingerprint(source, text)) == first
+    artifact.write_bytes(b"replaced artifact")
+    assert provider_digest(environment_fingerprint(source, text)) == (None, True)
+
+
+def test_a_map_without_the_guard_cannot_make_a_file_reader_current(
+    checked_input_capture,
+):
+    """Maps written before the guard, or committed, are judged against the text."""
+    capture, roots, source, _, _ = checked_input_capture
+    (roots["project"] / "lakefile.toml").unlink()  # a loose notebook
+    plain = source.read_text()
+    manifest = capture(lake=False)
+    assert manifest["unsupported"] == []
+    inputs.save_manifest(source, manifest)
+    reading = 'def w := include_str "/usr/share/dict/words"\n' + plain
+    for text, status in ((plain, "matched"), (reading, "unverified")):
+        verification = bind_checked_inputs(
+            preliminary_fingerprint(source, text), manifest, text, source=source
+        )["input_verification"]
+        assert verification["status"] == status, verification
+    assert verification["message"] == inputs.READS_FILES

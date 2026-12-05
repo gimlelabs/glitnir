@@ -5,9 +5,11 @@ stay local; the manifest contains only logical roots, relative names and content
 digests. Missing or unsupported provenance is unverified, not a match.
 """
 
+import errno
 import hashlib
 import json
 import os
+import re
 import secrets
 import stat
 import threading
@@ -36,6 +38,34 @@ MAX_OPEN_DIRECTORIES = 32
 MAX_TRACKED_DIRECTORIES = MAX_FILES
 _CACHE: OrderedDict[str, tuple[tuple[int, ...], str]] = OrderedDict()
 _LOCK = threading.Lock()
+
+# Why a map cannot establish currentness. A map names reasons only from this
+# closed set; any other word in a map file is shown as `UNSUPPORTED`.
+LAKE_PROVENANCE = (
+    "Lake build-input provenance is unverified; captured bytes are compared."
+)
+UNSAFE_PATH = "A captured input path could not be recorded safely."
+UNRECORDED_COMPANION = "An unrecorded import companion exists; recheck it."
+READS_FILES = (
+    "This notebook reads files while it is checked, which Glitnir does not record."
+)
+UNSUPPORTED = "Checking-input provenance is unsupported."
+_REASONS = frozenset((LAKE_PROVENANCE, UNSAFE_PATH, UNRECORDED_COMPANION, READS_FILES))
+#: Lean forms that read files, directories, the environment or other modules
+#: while elaborating. Outside a Lake project a check can reach only toolchain
+#: and system files this way, which no map records; a notebook mentioning any
+#: of them is never current. What a metaprogram reaches by other means is
+#: outside what is tracked (the contract's trusted installed-system boundary).
+_FILE_READING = re.compile(
+    r"\b(?:include_str|include_bytes|IO\.FS|FS\.|IO\.Process|Process\."
+    r"|System\.FilePath|FilePath\.|readFile|readBinFile|readDir|pathExists"
+    r"|Handle\.mk|getEnv|importModules|readModuleData|withImportModules)"
+)
+
+
+def reads_files(text: str) -> bool:
+    """Whether a checked source names a form that reads unrecorded inputs."""
+    return _FILE_READING.search(text) is not None
 
 
 class InputFile(TypedDict):
@@ -72,6 +102,14 @@ class InputVerification(TypedDict):
 def manifest_path(source: Path) -> Path:
     """Name the companion input map; normal check CLI calls never write it."""
     return source.with_suffix(".glitnir-inputs.json")
+
+
+def unsupported_reason(manifest: InputManifest) -> str | None:
+    """Return the first reason the map gives, from the closed set, or None."""
+    if not manifest["unsupported"]:
+        return None
+    first = manifest["unsupported"][0]
+    return first if first in _REASONS else UNSUPPORTED
 
 
 def _relative(value: Any) -> bool:
@@ -146,7 +184,16 @@ def valid_manifest(value: Any) -> bool:
 
 
 def _open_directory(path: Path) -> int:
-    absolute = path.absolute()
+    """Open the directory `path` names, refusing any link that appears later.
+
+    The path is resolved once, so a notebook under a linked folder (macOS
+    ``/tmp``, a linked checkout, a container mount) is found; each component
+    of that resolution is then opened without following links, pinning it.
+    """
+    try:
+        absolute = path.resolve(strict=True)
+    except RuntimeError as error:  # a link loop, on Python before 3.13
+        raise OSError(errno.ELOOP, "A directory link loops") from error
     directory = os.open(absolute.anchor, os.O_RDONLY | os.O_DIRECTORY)
     try:
         for component in absolute.parts[1:]:
@@ -195,8 +242,20 @@ def load_manifest(source: Path) -> InputManifest | None:
         return None
 
 
+def _entry_signature(directory: int, name: str) -> tuple[int, ...] | None:
+    """Return what is at `name` itself (a link is not followed), or None."""
+    try:
+        return _signature(os.stat(name, dir_fd=directory, follow_symlinks=False))
+    except FileNotFoundError:
+        return None
+
+
 def save_manifest(source: Path, manifest: InputManifest) -> None:
-    """Publish the map durably before results, using a pinned directory descriptor."""
+    """Publish the map durably before results, using a pinned directory descriptor.
+
+    The map is a regenerable cache: whatever holds its name (a map of another
+    format, a malformed file, a link) is replaced, never read or followed.
+    """
     if not valid_manifest(manifest):
         raise ValueError("Invalid checked-input map")
     encoded = json.dumps(manifest, sort_keys=True).encode()
@@ -207,18 +266,11 @@ def save_manifest(source: Path, manifest: InputManifest) -> None:
     temporary = ".glitnir-inputs-" + secrets.token_hex(16)
     created = False
     try:
-        previous = None
-        try:
-            data, previous = _read_at(directory, target.name)
-        except FileNotFoundError:
-            pass
-        else:
-            if not valid_manifest(json.loads(data)):
-                raise ValueError("Existing checked-input map has an unsupported format")
+        previous = _entry_signature(directory, target.name)
         fd = os.open(
             temporary,
             os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
-            0o600,
+            0o644,  # less the umask, like the records beside it
             dir_fd=directory,
         )
         created = True
@@ -226,12 +278,7 @@ def save_manifest(source: Path, manifest: InputManifest) -> None:
             stream.write(encoded)
             stream.flush()
             os.fsync(stream.fileno())
-        try:
-            current = _signature(
-                os.stat(target.name, dir_fd=directory, follow_symlinks=False)
-            )
-        except FileNotFoundError:
-            current = None
+        current = _entry_signature(directory, target.name)
         if current != previous:
             raise ValueError("Checked-input map changed before publication")
         check = _open_directory(target.parent)
@@ -242,7 +289,10 @@ def save_manifest(source: Path, manifest: InputManifest) -> None:
             os.close(check)
         os.replace(temporary, target.name, src_dir_fd=directory, dst_dir_fd=directory)
         created = False
-        os.fsync(directory)
+        try:
+            os.fsync(directory)
+        except OSError:
+            pass  # some file systems cannot sync a directory; the map is replaced
         check = _open_directory(target.parent)
         try:
             if _signature(os.fstat(check))[:2] != _signature(os.fstat(directory))[:2]:
@@ -252,6 +302,21 @@ def save_manifest(source: Path, manifest: InputManifest) -> None:
     finally:
         if created:
             os.unlink(temporary, dir_fd=directory)
+        os.close(directory)
+
+
+def discard_manifest(source: Path) -> None:
+    """Remove the map beside `source`, so no later result is compared with it.
+
+    A check whose map could not be recorded or published removes the earlier
+    one: its results then read as unverified, never as judged by stale inputs.
+    """
+    directory = _open_directory(manifest_path(source).parent)
+    try:
+        os.unlink(manifest_path(source).name, dir_fd=directory)
+    except FileNotFoundError:
+        pass
+    finally:
         os.close(directory)
 
 
@@ -461,6 +526,12 @@ def verify(
     observations: list[tuple[Path, tuple[int, ...] | None]] = []
     total = 0
     try:
+        # Each root is resolved once (a linked checkout or /tmp); below it,
+        # every component is opened without following links.
+        try:
+            roots = {label: root.resolve(strict=True) for label, root in roots.items()}
+        except (OSError, RuntimeError) as error:
+            raise ValueError("a recorded input root could not be found") from error
         with closing(_ReadPaths(deadline, cancel)) as paths:
             inventories = {
                 label: _inventory(roots[label], label, deadline, paths)
@@ -540,9 +611,9 @@ def verify(
         result["message"] = (
             "Lake build-input provenance is unverified; captured bytes match."
         )
-    elif manifest["unsupported"]:
+    elif (reason := unsupported_reason(manifest)) is not None:
         result["status"] = "unverified"
-        result["message"] = manifest["unsupported"][0]
+        result["message"] = reason
     return result
 
 
@@ -618,9 +689,14 @@ def record(
     source: Path,
     header: str,
     *,
+    text: str,
     cancel: threading.Event | None = None,
 ) -> InputManifest:
-    """Build a portable map from the actual capture, refusing unknown provenance."""
+    """Build a portable map from the actual capture, refusing unknown provenance.
+
+    `text` is the checked source: one that reads files while it elaborates
+    has inputs no capture records.
+    """
     files: dict[str, InputFile] = {}
     unsupported: list[str] = []
     deadline = time.monotonic() + VERIFY_SECONDS
@@ -630,9 +706,9 @@ def record(
             raise ValueError("Input provenance recording was cancelled or timed out")
 
     if "project" in snapshot.input_roots:
-        unsupported.append(
-            "Lake build-input provenance is unverified; captured bytes are compared."
-        )
+        unsupported.append(LAKE_PROVENANCE)
+    elif reads_files(text):
+        unsupported.append(READS_FILES)
     for name, original in snapshot.originals.items():
         guard()
         # The checked source is bound by each saved claim's exact prefix.
@@ -644,7 +720,7 @@ def record(
                 files[name] = item
 
         except (OSError, ValueError, UnicodeError):
-            unsupported.append("A captured input path could not be recorded safely.")
+            unsupported.append(UNSAFE_PATH)
     # Companions may be absent from setup-file yet appear later. Observe their
     # absence too; additions must invalidate rather than extend a known map.
     for name, original in snapshot.originals.items():
@@ -663,18 +739,12 @@ def record(
                                 key, companion, "absent", snapshot.input_roots
                             )
                         except ValueError:
-                            unsupported.append(
-                                "A captured input path could not be recorded safely."
-                            )
+                            unsupported.append(UNSAFE_PATH)
                     except (OSError, ValueError):
-                        unsupported.append(
-                            "A captured input path could not be recorded safely."
-                        )
+                        unsupported.append(UNSAFE_PATH)
                     else:
                         os.close(fd)
-                        unsupported.append(
-                            "An unrecorded import companion exists; recheck it."
-                        )
+                        unsupported.append(UNRECORDED_COMPANION)
     inventory = {}
     for label, root in snapshot.input_roots.items():
         paths = []

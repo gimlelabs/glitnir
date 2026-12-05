@@ -57,7 +57,7 @@ def _save_checked_result(root: Path) -> str:
         source,
         expected_sha256=_sha(source),
         observed_inputs=lambda snapshot: captured.append(
-            record(snapshot, source, header_identity(text))
+            record(snapshot, source, header_identity(text), text=text)
         ),
     )
     assert result["status"] == "checked_snapshot", result
@@ -232,7 +232,7 @@ def test_live_toolchain_only_input_map_can_be_current(
         source,
         expected_sha256=_sha(source),
         observed_inputs=lambda snapshot: captured.append(
-            record(snapshot, source, header_identity(text))
+            record(snapshot, source, header_identity(text), text=text)
         ),
     )
     assert result["status"] == "checked_snapshot", result
