@@ -101,7 +101,15 @@
     <main class="document">
       <div class="doc-inner" id="reading-view">
         <div id="claim-graph-mobile" hidden><button type="button" class="secondary" data-act="open-claim-graph">View claim graph</button></div>
-        <div class="chips-row" id="chips-row" aria-label="Claims"></div>
+        <details id="claim-navigation" hidden>
+          <summary id="claim-navigation-summary">Find a claim</summary>
+          <div id="claim-search-controls" hidden>
+            <label for="claim-search">Filter claims by name</label>
+            <input id="claim-search" type="search" autocomplete="off" aria-controls="chips-row" aria-describedby="claim-search-status">
+            <p id="claim-search-status" role="status"></p>
+          </div>
+          <div class="chips-row" id="chips-row" aria-label="Claims"></div>
+        </details>
         <div class="banner" id="banner" hidden><svg class="ic"><use href="#i-branch"/></svg><span id="banner-text"></span><button type="button" id="check-project" hidden title="Check the saved Lean file from start to end">Check saved file</button><button type="button" id="inspect-project" hidden title="Show the Lean toolchain and local dependencies for this file">Show project setup</button></div>
         <div class="banner info" id="project-inspection" role="status" hidden></div>
         <section id="project-check" aria-label="Last checked snapshot" hidden></section>

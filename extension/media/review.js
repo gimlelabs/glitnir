@@ -72,7 +72,7 @@
     const saved = snapshot.project_claims.find(c => c.name === cell.claim);
     const reasons = [];
     if (saved.current === false) reasons.push('Out of date');
-    else if (saved.current !== true) reasons.push('Not compared');
+    else if (saved.current !== true) reasons.push(saved.input_verification_message ? 'Unverified' : 'Not compared');
     if (saved.not_rechecked) reasons.push('Not rechecked');
     if (saved.status !== 'checked') reasons.push(({admitted: 'Contains sorry', assumptions: 'Additional assumptions'})[saved.status] || labels[saved.status] || 'Not checked');
     return reasons.join(' · ');

@@ -6,10 +6,12 @@ import json
 import os
 import shutil
 import threading
+from pathlib import Path
 
 import pytest
 
 from glitnir.lean import checked_inputs as inputs
+from glitnir.lean.checked_inputs import InputManifest
 from glitnir.lean.fingerprint import (
     bind_checked_inputs,
     environment_fingerprint,
@@ -18,6 +20,36 @@ from glitnir.lean.fingerprint import (
 from glitnir.notebook.check_records import records_from_check, save_records
 from glitnir.preview.snapshot import Fingerprints
 from glitnir.service.preview import SourcePreviewService
+
+
+def test_large_input_map_round_trip_keeps_count_and_byte_bounds(
+    large_checked_input_manifest: InputManifest,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Large supported captures remain readable without dropping input records."""
+    manifest = large_checked_input_manifest
+    assert inputs.valid_manifest(manifest)
+    source = tmp_path / "Large.lean"
+    inputs.save_manifest(source, manifest)
+    sidecar = inputs.manifest_path(source)
+    assert sidecar.stat().st_size > 32 * 1024**2
+    assert inputs.load_manifest(source) == manifest
+    with monkeypatch.context() as patch:
+        patch.setattr(inputs, "MAX_FILES", len(manifest["files"]) - 1)
+        assert not inputs.valid_manifest(manifest)
+    with monkeypatch.context() as patch:
+        patch.setattr(inputs, "MAX_MANIFEST", sidecar.stat().st_size - 1)
+        assert inputs.load_manifest(source) is None
+        with pytest.raises(ValueError, match="size limit"):
+            inputs.save_manifest(source, manifest)
+
+
+def test_capture_and_input_map_count_ceilings_are_aligned() -> None:
+    """Align count ceilings while retaining the separate metadata byte bound."""
+    from glitnir.lean.project_snapshot import MAX_SNAPSHOT_FILES
+
+    assert inputs.MAX_FILES == MAX_SNAPSHOT_FILES
 
 
 def test_unchanged_repeated_and_relocated_capture(checked_input_capture, tmp_path):

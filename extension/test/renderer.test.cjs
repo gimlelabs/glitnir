@@ -8,6 +8,26 @@ const {JSDOM} = require('jsdom');
 // the editor host inserts its own two at the marker, as the webview does.
 const {rendererScripts, renderSnapshot} = require('./renderer-fixture.cjs');
 
+test('review queue distinguishes unverified provenance from a missing comparison', async () => {
+  const snapshot = projectNotebook();
+  for (const claim of snapshot.project_claims) {
+    claim.current = null;
+    claim.input_verification_message = 'Lake build-input provenance is unverified; captured bytes match.';
+  }
+  const window = await renderSnapshot(snapshot);
+  try {
+    const d = window.document;
+    const reasons = () => [...d.querySelectorAll('#review-items .review-item-reason')].map(el => el.textContent);
+    assert.deepEqual(reasons(), ['Unverified', 'Unverified · Contains sorry']);
+    assert.ok(d.querySelectorAll('#doc .pill').length > 0);
+    assert.match(d.getElementById('doc').textContent, /Unverified/);
+    for (const claim of snapshot.project_claims) delete claim.input_verification_message;
+    await window.glitnirPoll();
+    assert.deepEqual(reasons(), ['Not compared', 'Not compared · Contains sorry']);
+    assert.deepEqual(window.glitnirWorkbench.UI.data.project_claims.map(claim => claim.status), ['checked', 'admitted']);
+  } finally {window.close();}
+});
+
 test('the shared renderer loads through the bridge and keeps unsaved checks off the wire', async () => {
   const media = path.resolve(__dirname, '../../dist/media');
   const html = readFileSync(path.join(media, 'index.html'), 'utf8').replace('<body>', '<body><div id="editor-state"></div><button id="open-source"></button><button id="next-unresolved" hidden></button>');

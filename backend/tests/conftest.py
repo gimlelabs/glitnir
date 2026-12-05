@@ -13,11 +13,51 @@ from typing import NoReturn
 
 import pytest
 
+from glitnir.lean.checked_inputs import InputManifest
 from glitnir.preview import snapshot as preview_snapshot
 from glitnir.providers import EvidenceProvider, EvidenceRequest, Providers
 from glitnir.service import preview as source_preview
 from glitnir.service import runs as source_runs
 from glitnir.service.preview import SourcePreviewService
+
+
+@pytest.fixture
+def large_checked_input_manifest() -> InputManifest:
+    """A bounded full-Mathlib-sized map with realistic long source paths."""
+    from glitnir.lean.checked_inputs import FORMAT
+
+    files = [
+        {
+            "name": "toolchain/bin/lean",
+            "root": "toolchain",
+            "path": "bin/lean",
+            "digest": "a" * 64,
+        }
+    ]
+    for i in range(100_000):
+        path = (
+            ".lake/packages/library/Mathematics/Compatibility/"
+            f"{'Qualified' * 10}/Example{i:06d}.lean"
+        )
+        files.append(
+            {
+                "name": f"sources/{path}",
+                "root": "project",
+                "path": path,
+                "digest": "b" * 64,
+            }
+        )
+    return {
+        "format": FORMAT,
+        "header": "c" * 64,
+        "modules": ["Mathlib"],
+        "files": files,
+        "inventory": {"toolchain": "d" * 64, "project": "e" * 64},
+        "unsupported": [
+            "Lake build-input provenance is unverified; captured bytes are compared."
+        ],
+    }
+
 
 #: The frozen compatibility corpus: record sets written by earlier builds.
 COMPAT = Path(__file__).parent / "fixtures" / "compat"

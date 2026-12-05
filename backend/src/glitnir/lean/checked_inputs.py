@@ -18,6 +18,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Literal, NotRequired, TypedDict
 
 from glitnir.lean.project_snapshot import (
+    MAX_SNAPSHOT_FILES,
     MAX_TRAVERSAL_ENTRIES,
     ProjectSnapshot,
     _open_regular,
@@ -25,8 +26,8 @@ from glitnir.lean.project_snapshot import (
 from glitnir.lean.replay_cache import MODULE_SUFFIXES
 
 FORMAT = "glitnir.checked-inputs/v1"
-MAX_MANIFEST = 32 * 1024**2
-MAX_FILES = 100_000
+MAX_MANIFEST = 64 * 1024**2
+MAX_FILES = MAX_SNAPSHOT_FILES
 MAX_BYTES = 32 * 1024**3
 MAX_FILE_BYTES = 1024**3
 VERIFY_SECONDS = 90

@@ -37,7 +37,9 @@ from glitnir.lean.project import read_regular
 # its own size and free-space budget; a whole-Mathlib project with large
 # dependency modules passes 8 GiB.
 MAX_SNAPSHOT_BYTES = 32 * 1024**3
-MAX_SNAPSHOT_FILES = 100_000
+# Full Mathlib plus additional source packages can exceed 100,000 selected
+# records even within the byte/traversal budgets. Keep metadata readers aligned.
+MAX_SNAPSHOT_FILES = 150_000
 # Source trees can contain many unselected documentation files. Traversal has
 # its own bound; only selected inputs count against MAX_SNAPSHOT_FILES.
 MAX_TRAVERSAL_ENTRIES = 500_000
