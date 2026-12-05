@@ -137,7 +137,7 @@ memos are delivered once within a short rejection deadline. See
 [background verification](docs/background-freshness.md) for scheduling, currency
 and measurement details. Synchronous CLI and action validation are unchanged.
 The
-[proposed 1.x compatibility contract](docs/1.x-compatibility.md) separates stable
+[1.x compatibility contract](docs/1.x-compatibility.md) separates stable
 core promises from experimental integrations and lists the remaining release
 evidence.
 
