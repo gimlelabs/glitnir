@@ -1497,6 +1497,58 @@ def output_file_limits(monkeypatch):
 
 
 @pytest.fixture
+def observer_script(tmp_path, monkeypatch):
+    """Exercise observer bounds with a real child and independently sized pipes."""
+    import threading
+    import time
+
+    from glitnir.lean import observer
+
+    children = []
+    original = subprocess.Popen
+    monkeypatch.setattr(observer, "OUTPUT_BYTES", 64)
+    monkeypatch.setattr(observer, "awake", contextlib.nullcontext)
+
+    def started(*args, **kwargs):
+        child = original(*args, **kwargs)
+        children.append((child, kwargs["stderr"]))
+        return child
+
+    monkeypatch.setattr(observer.subprocess, "Popen", started)
+
+    def run(script, *, stdout_bytes=None, cancel_when=None, seconds=10):
+        cancel = threading.Event()
+        monkeypatch.setattr(
+            observer,
+            "confine",
+            lambda *_args, **_kwargs: [sys.executable, "-I", "-c", script],
+        )
+
+        def on_poll():
+            if cancel_when and children:
+                if cancel_when in os.pread(children[-1][1].fileno(), 128, 0):
+                    cancel.set()
+
+        options = {} if stdout_bytes is None else {"stdout_bytes": stdout_bytes}
+        try:
+            return observer.run_observer(
+                tmp_path,
+                ["lean"],
+                cwd=tmp_path,
+                readable=[],
+                writable=False,
+                cancel=cancel,
+                deadline=time.monotonic() + seconds,
+                on_poll=on_poll,
+                **options,
+            )
+        finally:
+            assert all(child.returncode is not None for child, _ in children)
+
+    return run, children
+
+
+@pytest.fixture
 def output_file_child():
     """Run the real preexec callback as an unprivileged process, never in pytest."""
     import subprocess
@@ -1520,3 +1572,176 @@ print(json.dumps({'uid':os.geteuid(),'child_status':result.returncode}))
         )
 
     return run
+
+
+@pytest.fixture
+def paired_report_inputs(tmp_path, request, project_toolchain):
+    """Compile different versions of one module against common immutable data."""
+    import json
+    import threading
+    import time
+
+    from glitnir.lean.axiom_report import REPORT_PROGRAM
+    from glitnir.lean.observer import run_observer
+    from glitnir.lean.project_checking import _isolate, _programs
+
+    mode = request.param
+    is_module = mode in ("module", "diamond")
+    toolchain = project_toolchain
+    reader, reporter, _ = _programs(tmp_path / "programs")
+    oracle = reporter.parent / "LegacyProjectReport.lean"
+    shutil.copyfile(
+        Path(__file__).parent / "fixtures/reports/ForgeModule.lean",
+        reporter.parent / "ForgeModule.lean",
+    )
+    common = REPORT_PROGRAM.read_bytes().split(b"def main (args : List String)")[0]
+    oracle.write_bytes(
+        common
+        + (
+            Path(__file__).parent / "fixtures/reports/LegacyProjectReport.lean"
+        ).read_bytes()
+    )
+    artifacts = tmp_path / "artifacts"
+    artifacts.mkdir()
+    sources = tmp_path / "sources"
+    sources.mkdir()
+
+    def run(arguments, cwd, writable=False, stdout_bytes=None):
+        readable = [toolchain, sources, reader.parent]
+        if cwd != artifacts or not writable:
+            readable.append(artifacts)
+        if not writable:
+            readable.extend(tmp_path.glob("*-isolated"))
+        return run_observer(
+            toolchain,
+            ["lean", "-M4096", *arguments],
+            cwd=cwd,
+            readable=readable,
+            writable=writable,
+            cancel=threading.Event(),
+            deadline=time.monotonic() + 120,
+            **({"stdout_bytes": stdout_bytes} if stdout_bytes else {}),
+        )
+
+    def compile(source, directory, name, imports, is_module):
+        source.parent.mkdir(parents=True, exist_ok=True)
+        setup = source.with_suffix(".setup.json")
+        setup.write_text(
+            json.dumps(
+                {
+                    "name": name,
+                    "isModule": is_module,
+                    "importArts": imports,
+                    "plugins": [],
+                    "dynlibs": [],
+                    "options": {},
+                }
+            )
+        )
+        run(
+            [
+                "--setup",
+                str(setup),
+                "-R",
+                str(source.parent),
+                "-o",
+                str(directory / (name + ".olean")),
+                str(source),
+            ],
+            directory,
+            True,
+        )
+
+    if mode not in ("prelude", "unicode"):
+        base = sources / "PairBase.lean"
+        public = "public " if is_module else ""
+        base.write_text(
+            ("module\npublic import Init\n" if is_module else "")
+            + f"namespace PairBase\n{public}axiom first : True\n"
+            + f"{public}axiom second : True\nend PairBase\n"
+            + (
+                'initialize do IO.println "UNTRUSTED_INITIALIZER_RAN"\n'
+                if mode == "initializer"
+                else ""
+            )
+        )
+        compile(base, artifacts, "PairBase", {}, is_module)
+        data = [
+            str(artifacts / ("PairBase" + suffix))
+            for suffix in (
+                (".olean", ".olean.server", ".olean.private")
+                if is_module
+                else (".olean",)
+            )
+        ]
+        imports = {"PairBase": [data]}
+        if is_module:
+            imports["PairBase"].append(
+                [
+                    str(artifacts / ("PairBase" + suffix))
+                    for suffix in (".ir.sig", ".ir")
+                ]
+            )
+    else:
+        imports = {}
+    if mode == "diamond":
+        for name, header in (
+            ("Left", "public import PairBase"),
+            ("Right", "import all PairBase"),
+        ):
+            source = sources / f"{name}.lean"
+            source.write_text(
+                f"module\n{header}\npublic def {name.lower()} : Nat := 1\n"
+            )
+            compile(source, artifacts, name, imports, True)
+            imports[name] = [
+                [
+                    str(artifacts / (name + suffix))
+                    for suffix in (".olean", ".olean.server", ".olean.private")
+                ],
+                [str(artifacts / (name + suffix)) for suffix in (".ir.sig", ".ir")],
+            ]
+    roots = []
+    for label, number, axiom in (("reference", 1, "first"), ("candidate", 2, "second")):
+        build = tmp_path / (label + "-build")
+        build.mkdir()
+        source = sources / label / "PairSubject.lean"
+        source.parent.mkdir()
+        if mode in ("prelude", "unicode"):
+            name = "α" * 200 if mode == "unicode" else "picked"
+            text = f"prelude\naxiom {name} : Sort {number}\n"
+        elif is_module:
+            text = (
+                (
+                    "module\npublic import Left\nmeta import Right\n"
+                    "import all PairBase\n"
+                    if mode == "diamond"
+                    else "module\nimport all PairBase\n"
+                )
+                + "namespace Subject\n"
+                + f"private def hidden : Nat := {number}\n"
+                + "public def value : Nat := hidden\n"
+                + f"public theorem picked : True := PairBase.{axiom}\nend Subject\n"
+            )
+        else:
+            text = (
+                "import Init\nimport PairBase\nnamespace Subject\n"
+                + f"def value : Nat := {number}\n"
+                + f"theorem picked : True := PairBase.{axiom}\nend Subject\n"
+            )
+        if mode == "mismatch" and label == "candidate":
+            text = (
+                "import Init\nnamespace Subject\ndef value : Nat := 2\n"
+                "theorem picked : True := True.intro\nend Subject\n"
+            )
+        if mode == "large":
+            text += 'def large : String := "' + ("x" * (8 * 1024**2 + 1024)) + '"\n'
+        source.write_text(text)
+        compile(source, build, "PairSubject", imports, is_module)
+        isolated = tmp_path / (label + "-isolated")
+        isolated.mkdir()
+        for dependency in artifacts.iterdir():
+            (isolated / dependency.name).symlink_to(dependency)
+        _isolate(build, isolated, "PairSubject")
+        roots.append(isolated)
+    return roots, artifacts, reporter, oracle, run

@@ -2555,16 +2555,18 @@ def _staged_examples(tmp_path, monkeypatch, extra=(), statements=(), uses=None):
             compiled.append(Path(arguments[-1]).read_bytes())
             assert Path(arguments[-1]).parent in [Path(p) for p in options["readable"]]
         if program == "ProjectReport.lean":
-            report = json.loads(fake(toolchain, arguments, **options))
-            report["module"] = "GlitnirStandalone"
-            found = names + (list(extra) if "candidate" in arguments[5] else [])
-            report["theorems"] = [
-                {"name": n, "type": "True", "canonical": n, "axioms": []} for n in found
-            ]
-            for theorem in report["theorems"]:
-                if uses and theorem["name"] in uses and "candidate" in arguments[5]:
-                    theorem["uses"] = uses[theorem["name"]]
-            return json.dumps(report)
+            reports = json.loads(fake(toolchain, arguments, **options))
+            for key, report in reports.items():
+                report["module"] = "GlitnirStandalone"
+                found = names + (list(extra) if key == "candidate" else [])
+                report["theorems"] = [
+                    {"name": n, "type": "True", "canonical": n, "axioms": []}
+                    for n in found
+                ]
+                for theorem in report["theorems"]:
+                    if uses and theorem["name"] in uses and key == "candidate":
+                        theorem["uses"] = uses[theorem["name"]]
+            return json.dumps(reports)
         if program == "ProjectReplay.lean":
             replay = json.loads(fake(toolchain, arguments, **options))
             replay["theorems"] = [{"name": n, "axioms": []} for n in names]
@@ -2650,7 +2652,7 @@ def test_a_check_compiles_examples_as_named_theorems(tmp_path, monkeypatch):
         (entries[2]["name"], True, 3, 4, "checked"),
     ]
     assert result["non_claims"] == []
-    assert len(calls) == 5  # reader, candidate, two reporters, replay
+    assert len(calls) == 4  # reader, candidate, paired reporter, replay
 
 
 def test_statements_are_printed_by_the_reader_beside_the_kernel_form(
@@ -2801,13 +2803,18 @@ def _fake_check_stages(tmp_path, monkeypatch) -> list[list[str]]:
         if "-o" in arguments:
             Path(arguments[arguments.index("-o") + 1]).write_bytes(b"olean")
         if program == "ProjectReport.lean":
+            assert arguments[4] == "pair"
+            assert _options["stdout_bytes"] == checking.PAIRED_OUTPUT_BYTES
             return json.dumps(
                 {
-                    "module": "M",
-                    "imports": [],
-                    "constants": [],
-                    "theorems": [],
-                    "modules": [["GlitnirStandalone", "GlitnirStandalone.olean"]],
+                    key: {
+                        "module": "M",
+                        "imports": [],
+                        "constants": [],
+                        "theorems": [],
+                        "modules": [["GlitnirStandalone", "GlitnirStandalone.olean"]],
+                    }
+                    for key in ("reference", "candidate")
                 }
             )
         if program == "ProjectReplay.lean":
@@ -2847,8 +2854,6 @@ def test_a_check_reports_how_long_each_stage_took(tmp_path, monkeypatch):
         "capture",
         "read",
         "compile",
-        "report_reference",
-        "report_candidate",
         "reports",
         "replay",
         "total",
@@ -2950,7 +2955,7 @@ def test_a_check_is_kept_awake_from_capture_to_its_last_lean_run(
         progress=messages.append,
     )
     assert result["status"] == "checked_snapshot", result
-    assert seen == [("capture", 1)] + [("lean", 1)] * 5
+    assert seen == [("capture", 1)] + [("lean", 1)] * 4
     assert depth == [0]
     assert messages[0] == "Preparing isolated environment"
     assert len(messages) > 1
@@ -2979,7 +2984,7 @@ def test_every_check_stage_uses_the_configured_memory_limit(
     calls = _fake_check_stages(tmp_path, monkeypatch)
     assert main(["check", str(source)]) == 0, capsys.readouterr()
     assert json.loads(capsys.readouterr().out)["status"] == "checked_snapshot"
-    assert len(calls) == 5  # reader, candidate, two reporters, replay
+    assert len(calls) == 4  # reader, candidate, paired reporter, replay
     for arguments in calls:
         assert arguments[0] == "lean"
         assert [a for a in arguments if a.startswith("-M")] == [expected]
@@ -3367,3 +3372,36 @@ def test_statement_display_report_validation(display):
             declarations(report)
     else:
         assert declarations(report)[1]["t"]["statement_expansion"] == display
+
+
+@pytest.mark.parametrize(
+    "report",
+    [None, [], {}, {"reference": {}}, {"reference": {}, "candidate": {}, "extra": {}}],
+)
+def test_a_malformed_paired_report_cannot_reach_kernel_replay(
+    tmp_path, monkeypatch, report
+):
+    """The paired envelope is complete and exact before existing validators run."""
+    import hashlib
+    import json
+
+    from glitnir.lean import project_checking as checking
+
+    calls = _fake_check_stages(tmp_path, monkeypatch)
+    original = checking.run_observer
+
+    def run(toolchain, arguments, **options):
+        if "--run" in arguments and Path(arguments[3]).name == "ProjectReport.lean":
+            original(toolchain, arguments, **options)
+            return json.dumps(report)
+        return original(toolchain, arguments, **options)
+
+    monkeypatch.setattr(checking, "run_observer", run)
+    source = tmp_path / "A.lean"
+    source.write_text("def x : Nat := 1\n")
+    result = checking.check_project(
+        source, expected_sha256=hashlib.sha256(source.read_bytes()).hexdigest()
+    )
+    assert result["status"] == "unavailable", result
+    assert "paired module report is malformed" in result["message"]
+    assert not any("ProjectReplay.lean" in str(a) for a in calls)
