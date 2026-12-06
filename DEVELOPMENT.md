@@ -89,6 +89,8 @@ The repository has three parts:
   The separate kernel replay remains the authority. See
   [paired Lean reporting](docs/lean-reporting.md) for the import guards, region
   lifetime, output limits and performance evidence.
+  The [remaining Mathlib bottlenecks](docs/mathlib-check-bottlenecks.md) profile
+  prioritizes path/staging work and separates it from reader import loading.
 - **Replay inventory.** Prepared inspection asks Lake for the full private import
   closure needed by reporting and kernel replay, including non-exported imports.
   It preserves the saved source's module flag and visibility. Fingerprint v5
