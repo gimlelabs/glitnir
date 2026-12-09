@@ -1,0 +1,177 @@
+# Glitnir user guide
+
+See the [setup guide](../extension/media/setup.md) to install Glitnir.
+
+## Using the preview
+
+Right-click a `.lean` file in Explorer and choose **Open in Glitnir**, or run
+**Glitnir: Open in Glitnir** from the Command Palette.
+
+- **Notebook** renders the explanations and claim cards. Select a claim to open
+  its Inspector. Use Contents or **Find a claim** to jump to a statement.
+- **Source** shows the saved Lean file. **Edit in VS Code** opens the source editor.
+- **Explore** shows recorded claim relationships and any authored proof atlas.
+
+Saving refreshes the preview. **More → Follow live edits** controls whether it
+scrolls to changes. **Needs review** lists claims that need attention. Use
+**Previous** and **Next** to visit them.
+
+## Checking
+
+Choose **Check**. In VS Code, Glitnir saves edits to the open notebook first.
+It then elaborates the file in a sandbox
+and independently replays its declarations in Lean's kernel. Checking requires
+Lean 4.36.0. In a Lake project, build the dependencies first with `lake build`.
+For Mathlib, run `lake exe cache get` before building.
+
+| Claim status | Meaning |
+| --- | --- |
+| **checked** | The proof uses only Lean's standard axioms. |
+| **admitted** | The proof depends on `sorry`. |
+| **assumptions** | The proof depends on extra axioms. Inspect the list. |
+
+Select a claim and choose **Check lines 1–…** to check through that claim.
+Save your edits before using this action. Later claims retain their prior results,
+marked **Not rechecked**. Unsupported
+commands such as `#eval` and `#check` stop the check at that point. A stopped
+or failed check gives no new verdict for unfinished claims.
+
+Glitnir saves the verdicts in `<Notebook>.glitnir.json`. Its optional
+`<Notebook>.glitnir-inputs.json` records the inputs used to compare freshness.
+Keep the notebook and verdicts together in Git. The input map is regenerable
+and can be large. Without it, readers see **Unverified** until they check the file.
+
+Freshness is separate from the verdict. The preview compares inputs in the
+background without rerunning Lean. Each comparison is a sample.
+
+| Freshness | Meaning |
+| --- | --- |
+| **Checking freshness** | Comparison is running. Known changes still show as out of date. |
+| **Out of date** | A captured input or the saved source for the result changed. |
+| **Unverified** | Provenance is incomplete. Lake builds stay unverified even when captured bytes match. |
+| **Current** | For a supported loose-file check, the saved source and captured toolchain inputs match. |
+
+Loose-file checks that use `include_str` or similar file or environment reads
+stay unverified because those reads are outside the captured inputs. If Glitnir cannot read a
+verdicts file, it displays new results without saving them. Move the old file
+aside to resume saving.
+
+### Imports and caches
+
+**More → Project details** shows a Lake project’s toolchain and local dependencies.
+
+The first check replays imported libraries. This can take many minutes for
+Mathlib. Later checks reuse the replay while its inputs match. Changes to the
+replay program or environment format can invalidate saved results and caches.
+
+## Inspecting a proof
+
+Select a claim and choose **Show proof steps** to see its tactics and the goals
+before and after each step. Use **Refresh** to record the proof again. The latest ready or partial recording lives in
+`<Notebook>.glitnir-observations.json`. Glitnir compares recorded inputs before
+showing matched goals. Stale goals stay hidden. Loose-file observations are
+historical. Review tactic text, goals and diagnostics for source or local paths
+before sharing the recording.
+
+Tools can read a saved observation with:
+
+```sh
+python -m glitnir.notebook observation path/to/Notebook.lean
+```
+
+The command returns one `glitnir.proof-observation-report/v1` JSON object and
+exits 0 when it produces a report. The sidecar format is
+`glitnir.proof-observations/v1`. Its size limit is 16 MiB. Input comparison
+has a 300-second deadline, plus any cleanup time.
+
+| `freshness.status` | `observation` | Meaning |
+| --- | --- | --- |
+| `absent` | `null` | The notebook exists but has no sidecar. |
+| `matched` | Object | Saved source, recorder, and sampled Lake inputs match. |
+| `stale` | `null` | Source, recorder, or captured input changed. |
+| `unverified` | Object | Source matches, but loose-file dependencies were not captured; goals are historical. |
+| `unavailable` | Object or `null` | A validated observation is historical if comparison failed; an unreadable source or invalid sidecar yields `null`. |
+
+Check results are independent of the recording. **Explore** shows a recorded
+statement's uses and users. Authored proof atlases offer a reading route and
+a statement graph, with **Search proof** and navigation history. The recorded
+graph can omit dependencies used only by unfolding.
+
+## The notebook format
+
+Use column-zero `/-! … -/` comments for Markdown. Theorems and lemmas become
+claim cards. Lean docstrings describe the declaration immediately below them.
+Use `$…$` and `$$…$$` for KaTeX math.
+
+```lean
+/-!
+# A first notebook
+
+Explain the idea, then state and prove it.
+-/
+
+theorem hello : True := by
+  trivial
+```
+
+Use a standalone `![Caption](assets/figure.png)` to embed an image and
+`[Next](Next.lean)` to link a neighboring notebook. To check a linked notebook,
+choose **Open in its own preview**. Use
+[the authoring skill](../skills/glitnir-notebooks/SKILL.md) for annotation IDs
+and directive syntax.
+
+### Reading levels
+
+Add ` {fold}` to a heading at levels 2–6. The section runs until a heading of
+equal or higher rank. Its first paragraph is the summary. **Show through**
+opens progressively deeper folded explanations, starting at **Overview**.
+Each notebook keeps its own choices until the preview closes.
+
+## Extension packages
+
+For the optional Forseti provider, see [setup](../extension/media/setup.md#the-forseti-plugin).
+`-- @view` draws a model, `-- @evidence` runs a simulation, and `-- @decide`
+proposes a block Glitnir checks before **Accept** inserts it. Drawings and
+simulations leave proof verdicts unchanged. In a Lake project, matching inputs
+still show an **Unverified** note. If evidence or a decision says **Not compared**,
+check the saved file and run it again.
+
+## Export and history
+
+**More → Export HTML** writes a self-contained snapshot with its saved Lean
+source and the results available at export time. It omits recorded goals.
+Export linked notebooks first and into the same folder to preserve their links.
+**More → History** shows recent Git commits and diffs.
+
+## Coding agents
+
+Run **Glitnir: Set Up Coding Agent**, pick Codex or Claude Code, then start a
+new session and ask it to use `glitnir-notebooks`. You can also export the
+skill for another agent. **Glitnir: Copy Validation Command** gives the agent
+a command to check the notebook.
+
+## Settings
+
+Run **Glitnir: Open Settings** to choose a backend Python, change time or
+memory limits, or select an installed execution provider. Reopen previews
+after changing runtime settings. Remote saved-file checking through providers
+is experimental. Proof inspection, views, evidence and decisions run locally.
+
+## Keyboard shortcuts
+
+Press **?** with the preview focused. Single keys work outside text fields.
+
+<!-- shortcuts:start (a test keeps this table equal to the preview's list) -->
+| Keys | Action |
+|---|---|
+| `j` `k` | Next / previous claim |
+| `n` `p` | Next / previous claim that needs attention: out of date, not rechecked, contains sorry, additional assumptions, or where checking stopped |
+| `s` | Switch between notebook and Lean source |
+| `g` | Show the recorded proof graph |
+| `i` | Show or hide the claim inspector in Notebook |
+| `r` | Check the saved file through the selected claim |
+| `e` | Edit the selected claim in VS Code |
+| `?` | Show these shortcuts |
+| `Esc` | Close this dialog or the History panel |
+| `⌘K` then `G` (macOS), `Ctrl+K` then `G` (Linux) | In the Lean editor: show the cursor’s place in Glitnir. Release the first keys before G |
+<!-- shortcuts:end -->

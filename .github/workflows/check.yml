@@ -1,0 +1,352 @@
+name: Glitnir
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      mathlib_benchmark:
+        description: Run the opt-in pinned Mathlib comparison
+        type: boolean
+        default: false
+      benchmark_baseline:
+        description: Baseline full commit SHA (same repository)
+        type: string
+        default: ''
+      benchmark_candidate:
+        description: Candidate full commit SHA (same repository)
+        type: string
+        default: ''
+      allow_reader_change:
+        description: Permit a source-verified reader change (reporter/replay unchanged)
+        type: boolean
+        default: false
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: checks-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  mathlib-benchmark:
+    if: github.event_name == 'workflow_dispatch' && inputs.mathlib_benchmark
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          enable-cache: false
+      - name: Reserve space on this ephemeral hosted runner
+        if: runner.environment == 'github-hosted'
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+      - name: Install Lean launcher and mandatory sandbox
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install --yes bubblewrap apparmor apparmor-profiles elan
+          sudo apparmor_parser -r /usr/share/apparmor/extra-profiles/bwrap-userns-restrict
+      - name: Run cold replay and matched warm comparisons
+        env:
+          BASELINE_REF: ${{ inputs.benchmark_baseline }}
+          CANDIDATE_REF: ${{ inputs.benchmark_candidate }}
+          ALLOW_READER_CHANGE: ${{ inputs.allow_reader_change }}
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          benchmark_options=()
+          if [ "$ALLOW_READER_CHANGE" = "true" ]; then
+            benchmark_options+=(--allow-reader-change)
+          fi
+          python3 backend/scripts/benchmark_mathlib.py \
+            --root "$RUNNER_TEMP/mathlib-benchmark" \
+            --baseline "$BASELINE_REF" --candidate "$CANDIDATE_REF" "${benchmark_options[@]}"
+      - name: Retain portable results and normalized reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mathlib-benchmark-${{ github.run_id }}
+          path: ${{ runner.temp }}/mathlib-benchmark/report
+          if-no-files-found: warn
+          retention-days: 3
+          compression-level: 9
+  build:
+    # A manual benchmark builds both pinned wheels itself. Ordinary CI is intact.
+    if: github.event_name != 'workflow_dispatch' || !inputs.mathlib_benchmark
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Both test jobs install this exact wheel, and the extension job retains
+      # the backend one for a candidate, so a retry of any job in this
+      # run tests the same bytes rather than a rebuild.
+      - name: Reuse this run's wheels when retrying
+        id: wheels
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          counts=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=glitnir-wheels" \
+            --jq '[([.artifacts[] | select(.expired | not)] | length), ([.artifacts[] | select(.expired)] | length)] | @tsv')
+          read -r kept expired <<< "$counts"
+          if [ "$expired" != 0 ]; then
+            echo "::error::This run's wheels have expired; start a new run instead of retrying it."
+            exit 1
+          fi
+          echo "exists=$([ "$kept" != 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        if: steps.wheels.outputs.exists != 'true'
+        with:
+          enable-cache: false
+      - name: Build the backend wheel
+        if: steps.wheels.outputs.exists != 'true'
+        run: |
+          uv build backend --wheel --out-dir backend/dist
+      - name: Share the wheels with both test jobs
+        if: steps.wheels.outputs.exists != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: glitnir-wheels
+          path: |
+            backend/dist/*.whl
+          if-no-files-found: error
+          retention-days: 7
+  extension:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The non-live walkthrough test vendors its pinned public source commit.
+          fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          enable-cache: false
+      - name: Retrieve this run's wheels
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: glitnir-wheels
+          path: backend/dist
+      - name: Install runtime and extension dependencies
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          wheel="backend/dist/glitnir-${version}-py3-none-any.whl"
+          test -f "$wheel"
+          uv venv --python 3.12 .venv
+          uv pip install --python .venv/bin/python -c backend/requirements-dev.lock "${wheel}[dev]"
+          uv venv --python 3.12 .venv-core
+          uv pip install --python .venv-core/bin/python -c backend/requirements-dev.lock \
+            "$wheel"
+          npm ci
+          npm audit --audit-level=high
+          echo "GLITNIR_BUILD_PYTHON=$GITHUB_WORKSPACE/.venv/bin/python" >> "$GITHUB_ENV"
+      - name: Prepare the sandbox and a display for the host test
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install --yes bubblewrap apparmor apparmor-profiles xvfb
+          sudo apparmor_parser -r /usr/share/apparmor/extra-profiles/bwrap-userns-restrict
+          .venv/bin/python -c 'from glitnir.lean.sandbox import sandbox_available; assert sandbox_available(), "Linux CI requires a working bubblewrap sandbox"'
+      - name: Check owned backend
+        working-directory: backend
+        run: |
+          # The live job runs the rest: every test_live_ test (marked live).
+          ../.venv/bin/python -m pytest -m "not live" --cov --cov-report=term-missing
+          ../.venv/bin/black --check src tests scripts
+          ../.venv/bin/isort --check-only src tests scripts
+          ../.venv/bin/flake8 src tests scripts
+          ../.venv/bin/mypy src scripts
+          ../.venv/bin/black --check --config pyproject.toml --target-version py310 ../skills/glitnir-notebooks/scripts
+          ../.venv/bin/isort --check-only --settings-path pyproject.toml ../skills/glitnir-notebooks/scripts
+          ../.venv/bin/flake8 ../skills/glitnir-notebooks/scripts
+          ../.venv/bin/mypy --python-version 3.10 ../skills/glitnir-notebooks/scripts
+      - run: npm test
+      - name: Check minimal runtime HTTP bridge
+        run: GLITNIR_BUILD_PYTHON="$PWD/.venv-core/bin/python" node --test extension/test/installed-backend.test.cjs
+      - name: Package the version-tagged extension
+        run: GLITNIR_BACKEND_RELEASE_TAG="v$(node -p 'require("./package.json").version')" npm run package
+      - name: Verify fresh setup with the packaged extension
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          if [ ! -x "$HOME/.local/bin/uv" ]; then
+            ln -s "$(command -v uv)" "$HOME/.local/bin/uv"
+          fi
+          version=$(node -p 'require("./package.json").version')
+          wheel="backend/dist/glitnir-${version}-py3-none-any.whl"
+          test -f "$wheel"
+          unzip -q "glitnir-$version.vsix" -d "$RUNNER_TEMP/checked-vsix"
+          python=$(node extension/scripts/check-thin-install.cjs "$RUNNER_TEMP/checked-vsix/extension" "$wheel" "$RUNNER_TEMP/checked-backends")
+          echo "GLITNIR_TEST_PYTHON=$python" >> "$GITHUB_ENV"
+          echo "GLITNIR_TEST_VSIX=$PWD/glitnir-$version.vsix" >> "$GITHUB_ENV"
+      - name: Check the installed extension in an isolated VS Code host
+        run: xvfb-run -a npm run test:host
+      - name: Preserve the originally tested wheel when retrying this run
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        id: backend-artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node extension/scripts/release-candidate.cjs artifact glitnir-tested-backend
+      - name: Retain the tested backend for this main candidate
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.backend-artifact.outputs.exists != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: glitnir-tested-backend
+          path: backend/dist/*.whl
+          if-no-files-found: error
+          retention-days: 7
+      - name: Preserve the originally tested VSIX when retrying this run
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        id: vsix-artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node extension/scripts/release-candidate.cjs artifact glitnir-tested-vsix
+      - name: Retain the tested extension for release verification
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.vsix-artifact.outputs.exists != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: glitnir-tested-vsix
+          path: glitnir-*.vsix
+          if-no-files-found: error
+          retention-days: 7
+  live:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The walkthrough vendor regression verifies its immutable source commit.
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          enable-cache: false
+      - name: Retrieve this run's wheels
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: glitnir-wheels
+          path: backend/dist
+      - name: Install the backend as the extension job does
+        run: |
+          uv venv --python 3.12 .venv
+          version=$(.venv/bin/python -c 'import json; print(json.load(open("package.json"))["version"])')
+          wheel="backend/dist/glitnir-${version}-py3-none-any.whl"
+          test -f "$wheel"
+          uv pip install --python .venv/bin/python -c backend/requirements-dev.lock "${wheel}[dev]"
+      - name: Install Lean and the sandbox
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install --yes bubblewrap apparmor apparmor-profiles elan
+          sudo apparmor_parser -r /usr/share/apparmor/extra-profiles/bwrap-userns-restrict
+          .venv/bin/python -c 'from glitnir.lean.sandbox import sandbox_available; assert sandbox_available(), "Linux CI requires a working bubblewrap sandbox"'
+          # The one Lean version Glitnir checks, from project_inspection.TOOLCHAIN.
+          elan toolchain install "$(.venv/bin/python -c 'from glitnir.lean.project_inspection import TOOLCHAIN; print(TOOLCHAIN)')"
+      - name: Check the backend against live Lean
+        working-directory: backend
+        env:
+          # Under these, a live test missing Lean or the sandbox fails, and one
+          # that skips for any other reason fails too (tests/conftest.py).
+          GLITNIR_REQUIRE_PROJECT_INSPECTION: '1'
+          GLITNIR_TEST_PROOF_TRACE: '1'
+        run: ../.venv/bin/python -m pytest -m live -rs --durations=30
+  helpers:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          enable-cache: false
+      - name: Retrieve this run's wheels
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: glitnir-wheels
+          path: backend/dist
+      - name: Install the backend and Lean
+        run: |
+          uv venv --python 3.12 .venv
+          version=$(.venv/bin/python -c 'import json; print(json.load(open("package.json"))["version"])')
+          wheel="backend/dist/glitnir-${version}-py3-none-any.whl"
+          test -f "$wheel"
+          uv pip install --python .venv/bin/python -c backend/requirements-dev.lock "$wheel"
+          sudo apt-get update -qq
+          sudo apt-get install --yes elan
+          elan toolchain install "$(.venv/bin/python -c 'from glitnir.lean.project_inspection import TOOLCHAIN; print(TOOLCHAIN)')"
+      # Every helper program, composed as a check composes it, elaborates on the
+      # supported Lean with no output: a warning on standard output breaks the
+      # JSON Glitnir reads from it.
+      - name: Elaborate the Lean helper programs
+        run: .venv/bin/python backend/scripts/check_helpers.py
+      # This job's runner does no competing test/build work during measurement.
+      # The fixture records actual captured bytes, not a proof verdict. The
+      # measurement runs in a new process; OS caches are deliberately not flushed.
+      - name: Measure first-process and repeated input verification
+        run: |
+          .venv/bin/python - <<'PY'
+          import os
+          import shutil
+          import threading
+          from pathlib import Path
+          from glitnir.lean.checked_inputs import record, save_manifest
+          from glitnir.lean.fingerprint import header_identity
+          from glitnir.lean.project_inspection import _toolchain, _toolchain_directory
+          from glitnir.lean.project_snapshot import capture
+          installed = _toolchain()
+          root = Path(os.environ["RUNNER_TEMP"]) / "freshness-benchmark"
+          root.mkdir()
+          # Production compares links inside the toolchain by their target; this
+          # disposable full-match control materializes them to time plain files.
+          toolchain = root / "elan" / "toolchains" / _toolchain_directory()
+          (toolchain / "bin").mkdir(parents=True)
+          links = [p for p in (installed / "lib").rglob("*") if p.is_symlink()]
+          assert all(p.resolve().is_relative_to(installed) for p in links)
+          for name in ("lean", "lake"):
+              shutil.copy2(installed / "bin" / name, toolchain / "bin" / name)
+          shutil.copytree(installed / "lib", toolchain / "lib", symlinks=False,
+              ignore=lambda _d, names: [n for n in names if Path(n).suffix in (".a", ".ilean", ".tbd")])
+          os.environ["ELAN_HOME"] = str(root / "elan")
+          source = root / "Plain.lean"
+          text = "theorem plain : True := True.intro\n"
+          source.write_text(text)
+          destination = root / "snapshot"
+          destination.mkdir()
+          setup = {"name": "GlitnirStandalone", "isModule": False,
+                   "importArts": {}, "plugins": [], "dynlibs": [], "options": {}}
+          snapshot = capture(destination, source, setup, _toolchain(), None, threading.Event())
+          save_manifest(source, record(snapshot, source, header_identity(text), text=text))
+          PY
+          ELAN_HOME="$RUNNER_TEMP/freshness-benchmark/elan" .venv/bin/python backend/scripts/measure_freshness.py \
+            "$RUNNER_TEMP/freshness-benchmark/Plain.lean" > freshness-timing.json
+          cat freshness-timing.json
+          .venv/bin/python - <<'PY'
+          import json
+          result = json.load(open("freshness-timing.json"))
+          assert all(m["verification"]["inputs_match"] is True for m in result["measurements"]), \
+              "A partial/unverified comparison does not qualify full-input timing"
+          PY
+      - name: Retain input verification timing
+        if: ${{ !cancelled() && hashFiles('freshness-timing.json') != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: glitnir-freshness-${{ github.run_attempt }}
+          path: freshness-timing.json
+          if-no-files-found: error
+          retention-days: 7
+  candidate:
+    needs: [extension, live, helpers]
+    # Release candidates are created only once RELEASE_CANDIDATES is set to true.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.RELEASE_CANDIDATES == 'true'
+    permissions:
+      contents: write
+      actions: read
+    uses: ./.github/workflows/candidate.yml

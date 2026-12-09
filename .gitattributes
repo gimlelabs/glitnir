@@ -1,0 +1,5 @@
+extension/test/fixtures/*.html linguist-generated=true -diff
+backend/tests/fixtures/compat/records/** -text
+backend/tests/fixtures/compat/derived/** -text
+backend/tests/fixtures/sample_provider/** -text
+backend/tests/fixtures/project_checking/ReaderStartupBaseline.lean -text

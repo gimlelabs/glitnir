@@ -1,0 +1,55 @@
+/* Keep the notebook paper and controls light independently of the editor theme. */
+:root { color-scheme: light; }
+#editor-state {
+  padding: 10px 18px;
+  color: var(--muted);
+  background: var(--chrome);
+  border-bottom: 1px solid var(--border);
+  font: 13px var(--sans);
+}
+.unsaved-lean #editor-state { color: var(--amber); }
+#editor-state[hidden] { display: none; }
+#open-source { white-space: nowrap; }
+
+/* Keep navigation feedback brief; the inspector and outline retain selection. */
+.glitnir-preview .claim[data-selected=true] { box-shadow: none; }
+.glitnir-preview .document-target:not(:focus-visible) { outline: none; }
+.glitnir-preview .source-selected {
+  outline: 2px solid transparent;
+  outline-offset: 3px;
+  animation: glitnir-reveal 1.4s ease-out;
+}
+@keyframes glitnir-reveal {
+  from { outline-color: var(--blue); }
+  to { outline-color: transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .glitnir-preview .source-selected { animation-timing-function: steps(1, end); }
+}
+
+/* Reserve a compact toolbar row instead of floating it over the first card. */
+.glitnir-preview .cellwrap > .cell-tools {
+  position: static;
+  justify-content: flex-end;
+  min-height: 20px;
+  margin-bottom: 4px;
+}
+
+.review-nav { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--border); }
+.review-nav label { color: var(--muted); font-size: 12px; }
+.review-nav select { padding: 5px; border: 1px solid var(--border); border-radius: 4px; background: var(--paper); }
+.review-controls { display: flex; flex-wrap: wrap; gap: 8px; }
+.review-nav .review-controls { align-items: center; flex-wrap: nowrap; }
+.review-nav #review-position { white-space: nowrap; }
+#review-queue { position: relative; }
+#review-queue-summary { cursor: pointer; padding: 6px 0; color: var(--ink); }
+#review-items { position: absolute; top: 100%; left: 0; width: min(420px, calc(100vw - 64px)); max-height: min(360px, 55vh); overflow: auto; padding: 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--paper); box-shadow: 0 6px 20px var(--shadow); z-index: 1; }
+#review-items button { display: flex; flex-direction: column; align-items: start; width: 100%; text-align: left; overflow-wrap: anywhere; }
+#review-items button[aria-current] { background: var(--blue-soft); border-color: var(--blue); }
+.review-item-reason { color: var(--muted); font-size: 12px; font-weight: 400; }
+#review-position { color: var(--muted); font-variant-numeric: tabular-nums; }
+/* A linked notebook is read-only: its review, proof steps and editing stay with its own preview. */
+.glitnir-linked-view .review-nav,
+.glitnir-linked-view #open-source { display: none; }
+
+/* Linked notebooks are read inside another notebook’s host-bound preview. */
