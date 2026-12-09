@@ -154,6 +154,7 @@ test('header views and Explore controls reflow in narrow panels', {skip: !chrome
     const d = dom.window.document;
     d.querySelectorAll('link,script').forEach(el => el.remove());
     const style = d.createElement('style'); style.textContent = readFileSync(path.join(media, 'app.css'), 'utf8'); d.head.append(style);
+    d.getElementById('check-project').hidden = false;
     d.getElementById('panel-show').hidden = false;
     d.querySelector('.bar-right').insertAdjacentHTML('afterbegin', '<button class="secondary">Edit in VS Code ↗</button>');
     const file = path.join(directory, 'header.html'); writeFileSync(file, '<!doctype html>' + d.documentElement.outerHTML); dom.window.close();
@@ -178,7 +179,7 @@ test('header views and Explore controls reflow in narrow panels', {skip: !chrome
         } else {
           assert.ok(box.views.top >= Math.max(box.brand.bottom, box.actions.bottom), `${width}: views have their own row`);
         }
-        assert.ok(box.status.top >= box.views.bottom, `${width}: status stays below primary navigation`);
+        assert.ok(box.status.top >= Math.max(box.views.bottom, box.actions.bottom), `${width}: status stays below primary navigation`);
       }
     }
     const narrow = await evaluate(`(() => {

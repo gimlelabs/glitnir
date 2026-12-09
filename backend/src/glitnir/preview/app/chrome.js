@@ -509,7 +509,6 @@
     const lakeProject = project && d.preview.project?.kind === 'lake';
     $('inspect-project').hidden = !lakeProject || linked || recorded() || leanOff();
     $('inspect-project').disabled = checkBusy() && !inspecting();
-    $('check-project').hidden = !project || linked;
     // One banner for a project Glitnir does not check; never on a static page.
     const unsupported = leanOff() || walkthroughUnchecked();
     $('lean-unsupported').hidden = !unsupported;
@@ -517,7 +516,7 @@
     $('proof-availability').hidden = !unsupported;
     // The message already names any lean-toolchain read error: shown verbatim.
     $('lean-unsupported-text').textContent = unsupported ? walkthroughMessage() || d.preview.lean?.message || '' : '';
-    if (unsupported) $('check-project').hidden = true;
+    $('check-project').hidden = !project || linked || recorded() || unsupported || UI.mode === 'graph';
     $('check-project').disabled = checkBusy();
     const check = d.preview?.check;
     const checkingNow = !linked && project && check?.status === 'running';
@@ -565,10 +564,6 @@
     activity.hidden = !checkingNow && !showProof && !showHolder;
     renderProjectDetails();
     if (project) {
-      // The check actions live in the banner, so it stays; it is amber only
-      // when a result needs attention: out of date, withheld or unavailable,
-      // or a records file that exists but is not read (it is never replaced).
-      $('banner').hidden = false;
       const env = d.preview.project;
       const where = `${env.kind === 'lake' ? 'Project: ' + env.root : 'Loose Lean file'}. ${env.toolchain ? 'Declared toolchain: ' + env.toolchain : 'No toolchain declared.'}`;
       const unavailable = d.preview.check && !['running', 'checked_snapshot'].includes(d.preview.check.status);
@@ -583,16 +578,15 @@
       // Saved results shown as recorded: nothing here checks or compares them.
       $('banner').classList.toggle('recorded', recorded());
       $('banner').dataset.state = recorded() ? 'recorded' : '';
-      if (recorded()) { $('check-project').hidden = true; $('project-check').hidden = true; }
+      if (recorded()) $('project-check').hidden = true;
       const notice = linked ? `Read-only view of ${d.file} with its own saved results${d.preview.linked?.compared === false ? ', not compared with this project’s environment because it belongs to another Lake project' : ''}. Nothing is checked, run or drawn for it here; open it in its own preview to check it.` : unsupported ? '' : d.preview.notice;
       // A check through one claim is deliberate: said, not flagged.
       const scope = covered ? `The last check covered lines 1–${covered} only.` : '';
       $('project-context').textContent = [notice, where].filter(Boolean).join(' ');
       const fallback = d.preview.notice?.match(/The file is shown as source.*$/)?.[0] || '';
       $('banner-text').textContent = [...attention, scope, linked || recorded() ? notice : fallback].filter(Boolean).join(' ');
-      $('banner-text').hidden = !$('banner-text').textContent;
-      $('banner').hidden = !$('banner-text').textContent && $('check-project').hidden;
-    } else { $('project-context').textContent = ''; $('banner-text').hidden = false; $('banner').classList.remove('quiet', 'recorded'); $('banner').dataset.state = ''; }
+      $('banner').hidden = !$('banner-text').textContent;
+    } else { $('project-context').textContent = ''; $('banner').classList.remove('quiet', 'recorded'); $('banner').dataset.state = ''; }
     $('export-html').disabled = linked || Boolean(UI.exporting);
     $('export-html').title = linked ? `Go back to ${UI.main?.file || 'the notebook'} to export it` : '';
     $('preview-footer').textContent = project ? 'Checks are explicit and describe a captured saved file and its dependencies. Results are shown separately from source.' : 'Statuses describe saved files checked by sandboxed Lean.';
@@ -1074,7 +1068,7 @@
         if (UI.data.preview?.check?.status === 'checked_snapshot') {
           UI.dismissedCheckSha = UI.data.preview.check.source_sha256;
           renderChrome();
-          $('check-project').focus({preventScroll: true});
+          $('check-project').focus();
         }
         break;
       case 'view-retry': if (UI.drawings[b.dataset.key]?.error) { delete UI.drawings[b.dataset.key]; render(); } break;

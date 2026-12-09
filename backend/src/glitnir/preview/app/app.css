@@ -527,7 +527,7 @@ button.help-icon:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
 :is(.def-lean,.lean-code,.lean-source,.source-context) .kw{color:var(--blue)}
 :is(.def-lean,.lean-code,.lean-source,.source-context) .cm{color:var(--muted)}
 .project-notes .project-non-claim{margin:4px 0}
-/* The project banner holds the check actions; it is quiet unless a result needs attention. */
+/* The project banner is quiet unless a result needs attention. */
 .banner.quiet{background:var(--chrome);color:var(--muted);border:1px solid var(--border)}
 .banner.quiet button{color:var(--ink);border-color:var(--border);background:var(--paper)}
 /* Saved results shown as recorded (a static export): never compared, never current. */
@@ -737,14 +737,14 @@ button.file.help-icon{width:auto;height:auto;border:0;border-radius:3px;padding:
 .bar{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr)}
 .bar>.brand{grid-column:1;grid-row:1}
 .bar>.view-switcher{grid-column:2;grid-row:1;justify-self:center;width:max-content}
-.bar>.bar-right{grid-column:3;grid-row:1;justify-self:end;margin-left:0;flex-wrap:nowrap}
+.bar>.bar-right{grid-column:3;grid-row:1;justify-self:end;justify-content:flex-end;margin-left:0;max-width:100%;min-width:0}
 .bar>.header-status-row{grid-column:1/-1;grid-row:2}
 .brand .crumbs{min-width:0}
 .brand .crumbs>span:not(.file-context){flex-shrink:0}
 .brand button.file.help-icon{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media(max-width:1050px){
   .bar{grid-template-columns:minmax(0,1fr) auto}
-  .bar>.bar-right{grid-column:2;flex-wrap:wrap;justify-content:flex-end}
+  .bar>.bar-right{grid-column:2}
   .bar>.view-switcher{grid-column:1/-1;grid-row:2;width:max-content;max-width:100%}
   .bar>.header-status-row{grid-row:3}
 }
@@ -756,7 +756,6 @@ button.file.help-icon{width:auto;height:auto;border:0;border-radius:3px;padding:
 
 @media(max-width:600px){
   .bar{grid-template-columns:minmax(150px,1fr) minmax(0,1fr)}
-  .bar>.bar-right{max-width:100%;min-width:0}
 }
 
 .goal-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}

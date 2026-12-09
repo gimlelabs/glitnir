@@ -2324,6 +2324,33 @@ test('a failed view keeps the lines of its Lean error, as text', async () => {
   } finally { window.close(); }
 });
 
+test('Check stays in the toolbar across Notebook and Source; the banner shows only notices', async () => {
+  const snapshot = projectNotebook();
+  const w = await renderSnapshot(snapshot);
+  try {
+    const d = w.document;
+    const check = d.querySelector('.bar-right > #check-project');
+    const banner = d.getElementById('banner');
+    assert.ok(check);
+    assert.equal(check.hidden, false);
+    assert.equal(banner.hidden, true);
+
+    d.querySelector('[data-mode="source"]').click();
+    assert.equal(check.hidden, false);
+    assert.equal(banner.hidden, true);
+
+    snapshot.records_error = 'Could not read saved results.';
+    await w.glitnirPoll();
+    assert.equal(banner.hidden, false);
+    assert.match(banner.textContent, /Could not read saved results/);
+
+    d.querySelector('[data-mode="graph"]').click();
+    assert.equal(check.hidden, true);
+    d.querySelector('[data-mode="doc"]').click();
+    assert.equal(check.hidden, false);
+  } finally { w.close(); }
+});
+
 test('Check saves a dirty notebook before posting its new digest and loose files hide project details', async () => {
   const snapshot = projectNotebook();
   snapshot.preview.project = {kind: 'loose'};
@@ -3400,7 +3427,7 @@ test('the project banner is amber only when a result needs attention', async () 
   let window = await renderSnapshot(projectNotebook());
   try {
     const banner = window.document.getElementById('banner');
-    assert.equal(banner.hidden, false, 'it holds the check actions');
+    assert.equal(banner.hidden, true, 'an empty banner stays hidden');
     assert.ok(banner.classList.contains('quiet'));
     assert.doesNotMatch(banner.textContent, /Project:/);
     assert.match(window.document.getElementById('project-context').textContent, /Project: \/p/);
@@ -3413,6 +3440,7 @@ test('the project banner is amber only when a result needs attention', async () 
     window = await renderSnapshot(snapshot);
     try {
       const banner = window.document.getElementById('banner');
+      assert.equal(banner.hidden, false);
       assert.ok(!banner.classList.contains('quiet'));
       assert.match(banner.textContent, /out of date|stopped|could not run/);
     } finally { window.close(); }

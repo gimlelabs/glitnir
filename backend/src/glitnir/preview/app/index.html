@@ -22,7 +22,7 @@
       <button type="button" data-mode="graph" aria-pressed="false">Explore</button>
     </div>
     <div class="bar-right">
-
+      <button type="button" class="primary" id="check-project" hidden title="Check the whole Lean notebook">Check</button>
       <details id="notebook-view-options" class="notebook-view-options">
         <summary><span aria-hidden="true">⋯</span> More <span class="dropdown-chevron" aria-hidden="true">⌄</span></summary>
         <div class="view-options-panel">
@@ -112,7 +112,7 @@
           </div>
           <div class="chips-row" id="chips-row" aria-label="Claims"></div>
         </details>
-        <div class="banner" id="banner" hidden><svg class="ic"><use href="#i-branch"/></svg><span id="banner-text"></span><button type="button" id="check-project" hidden title="Check the whole Lean notebook">Check</button></div>
+        <div class="banner" id="banner" hidden><svg class="ic"><use href="#i-branch"/></svg><span id="banner-text"></span></div>
         <section id="project-check" aria-label="Last checked snapshot" hidden></section>
         <div class="banner error" id="load-error" hidden></div>
         <div id="reading-depth" class="reading-depth" role="group" aria-label="Reading depth" hidden></div>
