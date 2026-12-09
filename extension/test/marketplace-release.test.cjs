@@ -7,6 +7,7 @@ const path = require('node:path');
 const {pipeline} = require('node:stream/promises');
 const {test} = require('node:test');
 const {ZipFile} = require('yazl');
+const {extensionIdForVersion} = require('../scripts/package-thin.cjs');
 const {candidateIdentity, collectCandidate} = require('../scripts/release-candidate.cjs');
 const {releaseVersion, vsixPreRelease, verifyPublishedRelease, marketplaceVersions, publicationPlan} = require('../scripts/marketplace-release.cjs');
 
@@ -42,7 +43,7 @@ async function candidate(t, {preRelease = false, plugins = 'pinned', publicRelea
   const entries = {
     'extension/package.json': metadata, 'extension/dist/editor-runtime.json': {apiVersion: 2, rendererSha256: '1'.repeat(64)},
     'extension/dist/extension.js': 'code', 'extension/dist/probe.py': 'probe', 'extension/dist/providers.py': 'providers',
-    'extension.vsixmanifest': `<PackageManifest><Metadata><Identity Version="0.1.0" /><Properties>${preRelease ? PRE_RELEASE : ''}</Properties></Metadata></PackageManifest>`,
+    'extension.vsixmanifest': `<PackageManifest><Metadata><Identity Publisher="gimle" Id="glitnir" Version="0.1.0" /><Properties>${preRelease ? PRE_RELEASE : ''}</Properties></Metadata></PackageManifest>`,
   };
   await zip(vsix, entries);
   const guide = path.join(root, 'setup.md'); await fs.writeFile(guide, '# Install prerequisites\n');
@@ -146,9 +147,9 @@ test('the Marketplace listing reports every version with its channel and fails c
     requests.push({url, body: JSON.parse(init.body)});
     return {ok: true, status: 200, async json() { return {results: [{extensions: versions ? [{publisher: {publisherName: 'Gimle'}, extensionName: 'glitnir', versions}] : []}]}; }};
   };
-  assert.deepEqual(await marketplaceVersions(gallery()), []);
+  assert.deepEqual(await marketplaceVersions('gimle.glitnir', gallery()), []);
   assert.equal(requests[0].body.filters[0].criteria[0].value, 'gimle.glitnir');
-  assert.deepEqual(await marketplaceVersions(gallery([
+  assert.deepEqual(await marketplaceVersions('gimle.glitnir', gallery([
     {version: '0.1.1', properties: []},
     {version: '0.1.2', properties: [{key: 'Microsoft.VisualStudio.Code.PreRelease', value: 'true'}]},
     {version: '0.1.3', targetPlatform: 'linux-x64'},
@@ -157,8 +158,24 @@ test('the Marketplace listing reports every version with its channel and fails c
     {version: '0.1.2', targetPlatform: undefined, preRelease: true},
     {version: '0.1.3', targetPlatform: 'linux-x64', preRelease: false},
   ]);
-  await assert.rejects(marketplaceVersions(async () => ({ok: false, status: 503})), /HTTP 503/);
-  await assert.rejects(marketplaceVersions(async () => ({ok: true, status: 200, async json() { return {}; }})), /Unexpected/);
+  await assert.rejects(marketplaceVersions('gimle.glitnir', async () => ({ok: false, status: 503})), /HTTP 503/);
+  await assert.rejects(marketplaceVersions('gimle.glitnir', async () => ({ok: true, status: 200, async json() { return {}; }})), /Unexpected/);
+});
+
+test('marketplace lookup uses the release version to select the extension ID', async () => {
+  const queries = [];
+  const gallery = async (_url, init) => {
+    queries.push(JSON.parse(init.body).filters[0].criteria[0].value);
+    return {ok: true, async json() {
+      return {results: [{extensions: [
+        {publisher: {publisherName: 'Gimle'}, extensionName: 'glitnir', versions: [{version: '1.0.1'}]},
+        {publisher: {publisherName: 'Gimle'}, extensionName: 'glitnirvs', versions: [{version: '1.0.2'}]},
+      ]}]};
+    }};
+  };
+  assert.deepEqual((await marketplaceVersions(extensionIdForVersion('1.0.1'), gallery)).map(version => version.version), ['1.0.1']);
+  assert.deepEqual((await marketplaceVersions(extensionIdForVersion('1.0.2'), gallery)).map(version => version.version), ['1.0.2']);
+  assert.deepEqual(queries, ['gimle.glitnir', 'gimle.glitnirvs']);
 });
 
 const release = version => ({version, preRelease: false});

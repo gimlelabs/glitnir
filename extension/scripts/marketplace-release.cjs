@@ -8,7 +8,7 @@ const path = require('node:path');
 const {openPromise} = require('yauzl');
 const {verifyCandidate, github} = require('./release-candidate.cjs');
 
-const EXTENSION = 'gimle.glitnir';
+const {extensionIdForVersion} = require('./package-thin.cjs');
 const RELEASE_TAG = /^v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))$/;
 const PRE_RELEASE = 'Microsoft.VisualStudio.Code.PreRelease';
 const GALLERY = 'https://marketplace.visualstudio.com/_apis/public/gallery/extensionquery';
@@ -60,16 +60,16 @@ async function verifyPublishedRelease(api, directory, {tag, repository, eventSha
 }
 // Every listed version, including those still in validation: the Marketplace
 // rejects any reuse of a version.
-async function marketplaceVersions(request = fetch) {
+async function marketplaceVersions(extensionId, request = fetch) {
   const response = await request(GALLERY, {
     method: 'POST',
     headers: {'Content-Type': 'application/json', Accept: 'application/json;api-version=3.0-preview.1'},
-    body: JSON.stringify({filters: [{criteria: [{filterType: 7, value: EXTENSION}, {filterType: 8, value: 'Microsoft.VisualStudio.Code'}], pageNumber: 1, pageSize: 1}], flags: 0x1 | 0x10}),
+    body: JSON.stringify({filters: [{criteria: [{filterType: 7, value: extensionId}, {filterType: 8, value: 'Microsoft.VisualStudio.Code'}], pageNumber: 1, pageSize: 1}], flags: 0x1 | 0x10}),
   });
   assert(response.ok, `Marketplace query failed (HTTP ${response.status})`);
   const extensions = (await response.json())?.results?.[0]?.extensions;
   assert(Array.isArray(extensions), 'Unexpected Marketplace query response');
-  const extension = extensions.find(e => `${e.publisher?.publisherName}.${e.extensionName}`.toLowerCase() === EXTENSION);
+  const extension = extensions.find(e => `${e.publisher?.publisherName}.${e.extensionName}`.toLowerCase() === extensionId);
   return (extension?.versions ?? []).map(v => ({version: v.version, targetPlatform: v.targetPlatform, preRelease: (v.properties ?? []).some(p => p.key === PRE_RELEASE)}));
 }
 function compareVersions(a, b) {
@@ -110,11 +110,12 @@ async function main() {
   } else if (command === 'marketplace') {
     assert(['true', 'false'].includes(process.env.PRE_RELEASE), 'PRE_RELEASE must be true or false');
     const preRelease = process.env.PRE_RELEASE === 'true';
-    const plan = publicationPlan(argument, preRelease, await marketplaceVersions(), {allowOlder: process.env.ALLOW_OLDER === 'true'});
+    const extensionId = extensionIdForVersion(releaseVersion(`v${argument}`));
+    const plan = publicationPlan(argument, preRelease, await marketplaceVersions(extensionId), {allowOlder: process.env.ALLOW_OLDER === 'true'});
     console.log(plan.publish
-      ? `The Marketplace does not list ${EXTENSION} ${argument}; its latest ${channelName(preRelease)} is ${plan.latest ?? 'none'}`
-      : `The Marketplace already lists ${EXTENSION} ${argument} as a ${channelName(preRelease)}`);
-    await output({listed: !plan.publish});
+      ? `The Marketplace does not list ${extensionId} ${argument}; its latest ${channelName(preRelease)} is ${plan.latest ?? 'none'}`
+      : `The Marketplace already lists ${extensionId} ${argument} as a ${channelName(preRelease)}`);
+    await output({listed: !plan.publish, extension_id: extensionId});
   } else throw new Error('Usage: marketplace-release.cjs verify DIRECTORY | marketplace VERSION');
 }
 module.exports = {releaseVersion, vsixPreRelease, verifyPublishedRelease, marketplaceVersions, publicationPlan};

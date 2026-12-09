@@ -35,7 +35,7 @@ async function main() {
     installArgs.push('--extensions-dir', extensions);
     const installed = spawnSync(cli, [...args, '--user-data-dir', path.join(root, 'profile'), ...installArgs, '--install-extension', path.resolve(process.env.GLITNIR_TEST_VSIX)], {stdio: 'inherit', env: {...process.env, ELECTRON_RUN_AS_NODE: '1'}});
     if (installed.error || installed.status) throw installed.error || new Error('Thin VSIX installation failed');
-    const names = readdirSync(extensions).filter(name => name.startsWith('gimle.glitnir-'));
+    const names = readdirSync(extensions).filter(name => name.startsWith('gimle.glitnirvs-'));
     if (names.length !== 1) throw new Error('Expected one installed Glitnir extension');
     extension = path.join(extensions, names[0]);
   }

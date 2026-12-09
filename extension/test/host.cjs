@@ -210,7 +210,7 @@ async function installerEnvironment(extension, root) {
 }
 
 async function run() {
-  const extension = vscode.extensions.getExtension('gimle.glitnir');
+  const extension = vscode.extensions.getExtension('gimle.glitnirvs');
   assert.ok(extension);
   await extension.activate();
   assert.equal(vscode.workspace.getConfiguration('glitnir', vscode.workspace.workspaceFolders[0].uri).get('pythonPath'), '', 'host test uses automatic discovery');

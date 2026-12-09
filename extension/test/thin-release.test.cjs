@@ -36,7 +36,7 @@ async function fixture(t) {
   t.after(() => fs.rm(root, {recursive: true, force: true}));
   const vsix = path.join(root, `glitnir-${identity.version}.vsix`);
   const metadata = {publisher: 'gimle', name: 'glitnir', version: identity.version};
-  const entries = {'extension/package.json': metadata, 'extension/dist/editor-runtime.json': editor, 'extension/dist/extension.js': 'code', 'extension/dist/probe.py': 'probe', 'extension/dist/providers.py': 'providers', 'extension.vsixmanifest': '<Identity Version="0.1.0" />'};
+  const entries = {'extension/package.json': metadata, 'extension/dist/editor-runtime.json': editor, 'extension/dist/extension.js': 'code', 'extension/dist/probe.py': 'probe', 'extension/dist/providers.py': 'providers', 'extension.vsixmanifest': '<Identity Publisher="gimle" Id="glitnir" Version="0.1.0" />'};
   await zip(vsix, entries);
   const wheel = path.join(root, 'glitnir-0.1.0-py3-none-any.whl');
   await zip(wheel, {'glitnir/notebook/__main__.py': 'entry', 'glitnir/service/server.py': 'server', 'glitnir-0.1.0.dist-info/WHEEL': 'Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n'});
@@ -86,6 +86,22 @@ test('thin packaging removes managed bindings and stale payload inclusion', asyn
     await zip(vsix, {...entries, ...bad});
     await assert.rejects(checkThin(vsix, identity.version, editor));
   }
+});
+
+test('the 1.0.2 VSIX requires the new identity in both manifests', async t => {
+  const {vsix, entries} = await fixture(t);
+  const legacy = {publisher: 'gimle', name: 'glitnir', version: '1.0.2'};
+  const current = {...legacy, name: 'glitnirvs'};
+  const write = (metadata, id) => zip(vsix, {...entries,
+    'extension/package.json': metadata,
+    'extension.vsixmanifest': `<Identity Publisher="gimle" Id="${id}" Version="1.0.2" />`,
+  });
+  await write(current, 'glitnirvs');
+  await checkThin(vsix, '1.0.2', editor);
+  await write(legacy, 'glitnir');
+  await assert.rejects(checkThin(vsix, '1.0.2', editor), /extension ID differs/);
+  await write(current, 'glitnir');
+  await assert.rejects(checkThin(vsix, '1.0.2', editor), /installation ID differs/);
 });
 
 test('candidate files bind source, version, renderer and exact bytes before any draft write', async t => {

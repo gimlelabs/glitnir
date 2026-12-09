@@ -14,6 +14,7 @@ test('preview tabs deduplicate, restrict dirty-file checks and reject injected r
   let memoryInspect = {defaultValue: 16384, globalValue: 12288};
   let saveTarget, dialogs = 0, clipboard;
   const externalUris = [];
+  const editorCommands = [];
   const openedDocuments = [];
   let resolveEnvironment = async () => ({python: '/workspace/.venv/bin/python'});
   let references = [];
@@ -98,7 +99,10 @@ test('preview tabs deduplicate, restrict dirty-file checks and reject injected r
         panels.push(panel); return panel;
       },
     },
-    commands: {registerCommand: (name, fn) => { commands.set(name, fn); return {}; }},
+    commands: {
+      registerCommand: (name, fn) => { commands.set(name, fn); return {}; },
+      executeCommand: async (...args) => { editorCommands.push(args); },
+    },
   };
   const load = Module._load;
   Module._load = function(name, parent, ...rest) {
@@ -125,7 +129,9 @@ test('preview tabs deduplicate, restrict dirty-file checks and reject injected r
   try { extension = require('../../dist/extension'); } finally { Module._load = load; }
   const positions = new Map();
   const workspaceState = {get: key => positions.get(key), update: (key, value) => positions.set(key, value)};
-  extension.activate({workspaceState, globalStorageUri: file(path.join(path.dirname(fixture), "handoff-state")), subscriptions: [], extensionUri: file(path.resolve(__dirname, '../..'))});
+  extension.activate({extension: {id: 'gimle.glitnirvs'}, workspaceState, globalStorageUri: file(path.join(path.dirname(fixture), "handoff-state")), subscriptions: [], extensionUri: file(path.resolve(__dirname, '../..'))});
+  await commands.get('glitnir.openSettings')();
+  assert.deepEqual(editorCommands, [['workbench.action.openSettings', '@ext:gimle.glitnirvs']]);
   const open = commands.get('glitnir.openPreview');
   const temporary = mkdtempSync(path.join(tmpdir(), 'glitnir-symlink-test-'));
   try {

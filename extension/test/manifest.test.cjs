@@ -29,9 +29,10 @@ const STABLE_SETTINGS = [
   'glitnir.pythonPath',
 ];
 
-test('the extension identifier stays gimle.glitnir', () => {
+test('the Marketplace identity is Glitnir Notebooks from v1.0.2', () => {
   assert.equal(manifest.publisher, 'gimle', WHY);
-  assert.equal(manifest.name, 'glitnir', WHY);
+  assert.equal(manifest.name, 'glitnirvs', WHY);
+  assert.equal(manifest.displayName, 'Glitnir Notebooks');
 });
 
 test('every stable 1.x command identifier is still contributed', () => {

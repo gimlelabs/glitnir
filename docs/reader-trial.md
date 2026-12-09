@@ -184,7 +184,7 @@ Please close the notebook's tab."
 
 | Step | Expected |
 | --- | --- |
-| Finding the extension | Marketplace: **Glitnir — Lean Notebooks** in the Extensions view. VSIX: **Extensions: Install from VSIX…** |
+| Finding the extension | Marketplace: **Glitnir Notebooks** in the Extensions view. VSIX: **Extensions: Install from VSIX…** |
 | Opening the file | **Open in Glitnir** in Explorer's context menu for `Notebook.lean`, or **Glitnir: Open in Glitnir** |
 | No backend installed | A dialog "Set up Glitnir to open this notebook" with **Set Up** and **More Options…**, then a progress notification "Installing Glitnir backend". Whether the notebook then opens by itself: record during dry run |
 | Backend already installed for this account | No setup dialog: record during dry run |

@@ -65,7 +65,8 @@ jobs:
         if: steps.marketplace.outputs.listed == 'true'
         env:
           VERSION: ${{ steps.release.outputs.version }}
-        run: echo "The Marketplace already lists gimle.glitnir $VERSION; publication skipped." >> "$GITHUB_STEP_SUMMARY"
+          EXTENSION_ID: ${{ steps.marketplace.outputs.extension_id }}
+        run: echo "The Marketplace already lists $EXTENSION_ID $VERSION; publication skipped." >> "$GITHUB_STEP_SUMMARY"
   marketplace:
     needs: verify
     if: needs.verify.outputs.listed != 'true'
@@ -118,6 +119,7 @@ jobs:
           SHA256: ${{ steps.release.outputs.sha256 }}
           PRE_RELEASE: ${{ steps.release.outputs.prerelease }}
           LISTED: ${{ steps.marketplace.outputs.listed }}
+          EXTENSION_ID: ${{ steps.marketplace.outputs.extension_id }}
         run: |
           if [ "$LISTED" = true ]; then action="Already listed; skipped"; else action="Published"; fi
-          echo "$action gimle.glitnir $VERSION (pre-release: $PRE_RELEASE) from $RELEASE_TAG, VSIX sha256 $SHA256." >> "$GITHUB_STEP_SUMMARY"
+          echo "$action $EXTENSION_ID $VERSION (pre-release: $PRE_RELEASE) from $RELEASE_TAG, VSIX sha256 $SHA256." >> "$GITHUB_STEP_SUMMARY"

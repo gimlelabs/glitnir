@@ -10,7 +10,7 @@ The extension build consumes an installed wheel of that backend. Read
 DEVELOPMENT.md before changing or building it. Default universal thin VSIXs
 use a separately installed backend and existing Python and Lean.
 Do not maintain a second renderer or weaken the release/sandbox checks. Keep
-`gimle.glitnir` and the `glitnir.*` command/settings identifiers stable.
+`gimle.glitnirvs` and the `glitnir.*` command/settings identifiers stable.
 The Python package is `glitnir`. Forseti Lean's own modules (`Gimle.Forseti.*`), the
 `gimle.forseti.*/vN` data-format identifiers (some are hashed into saved records),
 `FORSETI_*` environment variables of the plugin, the core's `GLITNIR_*` environment
@@ -145,7 +145,7 @@ updates are a separate follow-up.
 ### Marketplace publication
 
 Publishing a GitHub release triggers `.github/workflows/marketplace.yml`, which
-publishes that release's VSIX to the VS Code Marketplace as `gimle.glitnir`. It
+publishes that release's VSIX to the VS Code Marketplace under the VSIX’s verified extension ID. It
 never builds: it downloads the release's assets and, with
 `extension/scripts/marketplace-release.cjs`, runs the candidate verification
 (`SHA256SUMS`, the manifest's source, tag, version, backend and any historical plugin bindings)
@@ -186,8 +186,9 @@ Before the first publication, the owner enables these repository settings:
    `marketplace.yml`, and environment `marketplace`. The publishing job alone
    requests `id-token: write` and uses the locked `vsce publish --oidc`.
 
-The extension ID stays `gimle.glitnir` (IDs are case-insensitive); keep
-`"publisher": "gimle"`. Never pass a token on a command line or print it. Open
+The extension ID stays `gimle.glitnirvs` from v1.0.2 (IDs are case-insensitive);
+keep `"publisher": "gimle"`. Earlier release assets retain `gimle.glitnir`
+and are verified against that historical identity. Never pass a token on a command line or print it. Open
 VSX is not published. Adding it needs `ovsx` in `devDependencies`, so it is locked
 in `package-lock.json`, run with `npx --no` like `vsce`, never an unlocked
 `npx --yes`.
