@@ -532,7 +532,7 @@ participants the figures are about 29% and 32%. A point with no problems means
 ### Reporting
 
 Record the result under **Reader trial** in the facilitator’s release evidence.
-See the [earlier release evidence](https://github.com/gimlelabs/glitnir/blob/d4f32853e8a4d763be7f03f7299669ef4a55d47f/docs/lean-extension-release-evidence.md) for the format. Include the following in order.
+See the [earlier release evidence](https://github.com/gimlelabs/glitnir-archive-2026-12-09/blob/d4f32853e8a4d763be7f03f7299669ef4a55d47f/docs/lean-extension-release-evidence.md) for the format. Include the following in order.
 
 1. **What was run.** Dates; valid and void sessions; participants' role
    descriptions and Lean levels; whether the quota was met; the environment from

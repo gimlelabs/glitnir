@@ -103,7 +103,7 @@ at the pinned revision and `import Glitnir` in files that use its tactic. Add th
 [[require]]
 name = "glitnir_extension"
 git = "https://github.com/gimlelabs/glitnir.git"
-rev = "4c7c0e0b53f0dd77e5ff2d92dfcd36169ba5e45b"
+rev = "05d464e51c97defa7b432970efd54a4f515898dd"
 subDir = "lean-extension"
 ```
 
@@ -130,7 +130,7 @@ Glitnir check still decides the claim's status. Use **Show proof steps** only
 when the reader needs the local context; it can take minutes on a large project.
 The resulting `<Notebook>.glitnir-observations.json` can contain source snippets
 and local paths: inspect it before sharing it. Never hand-edit the sidecar.
-See [the Lean extension guide](https://github.com/gimlelabs/glitnir/blob/4c7c0e0b53f0dd77e5ff2d92dfcd36169ba5e45b/lean-extension/README.md) for recording and
+See [the Lean extension guide](https://github.com/gimlelabs/glitnir/blob/main/lean-extension/README.md) for recording and
 freshness behavior. After editing, build the Lake project and use **Check saved
 file** to refresh saved claim results. The headless `glitnir.notebook check`
 command reports a result but does not save a check record.

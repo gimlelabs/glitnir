@@ -4,7 +4,7 @@
   "overview": "A source-only reading route: support links are curated from the induction proof, not extracted automatically.",
   "project": {
     "root": "../counter",
-    "commit": "4c7c0e0b53f0dd77e5ff2d92dfcd36169ba5e45b",
+    "commit": "05d464e51c97defa7b432970efd54a4f515898dd",
     "toolchain": "leanprover/lean4:v4.36.0",
     "trusted": null,
     "repository": "https://github.com/gimlelabs/glitnir",
@@ -15,7 +15,7 @@
       "kind": "other",
       "path": "../counter/Counter.lean",
       "title": "Counter formalization",
-      "version": "4c7c0e0b53f0dd77e5ff2d92dfcd36169ba5e45b"
+      "version": "05d464e51c97defa7b432970efd54a4f515898dd"
     }
   ],
   "nodes": [

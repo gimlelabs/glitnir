@@ -66,7 +66,7 @@ it never clamps an insufficient budget upward. `-M`/`-j` are Lean controls, not 
 RSS or CPU quotas. Global capacity guards still apply while both workers run.
 This minimum is a conservative qualification policy, not a capacity guarantee.
 
-[Run 47719576510](https://github.com/gimlelabs/glitnir/actions/runs/47719576510)
+[Run 47719576510](https://github.com/gimlelabs/glitnir-archive-2026-12-07/actions/runs/47719576510)
 completed its ordinary full-Mathlib comparison, then failed the first heavier
 sequential reader at its 5943 MiB Lean limit on a 16 GB host. No concurrent check
 ran. The failed control's leader was reaped with no live or unresolved observed
