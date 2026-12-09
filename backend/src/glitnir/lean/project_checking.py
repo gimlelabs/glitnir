@@ -1291,6 +1291,8 @@ def check_candidate(
     theorem: str,
     cancel: threading.Event,
     stage_ms: dict[str, int] | None = None,
+    observe: Callable[[Checked], None] | None = None,
+    exact_name: bool = False,
 ) -> Verdict:
     """Check the saved file through `insert_after_line` followed by `block`.
 
@@ -1313,6 +1315,8 @@ def check_candidate(
     A ``stage_ms`` dictionary is filled with how long each stage took
     (`StageTimes`), whatever the outcome: for logs only, never in the verdict,
     which a decision saves.
+
+    If supplied, observe receives the replayed snapshot after source revalidation.
     """
     stages = StageTimes()
     try:
@@ -1329,6 +1333,7 @@ def check_candidate(
             return text
 
         text = candidate_text(saved(), insert_after_line, block)
+        result = None
         try:
             result = _check_text(
                 source,
@@ -1352,10 +1357,13 @@ def check_candidate(
                 theorem,
                 insert_after_line + 1,
                 insert_after_line + block.count("\n") + 1,
+                exact_name=exact_name,
             )
         if cancel.is_set():
             raise SnapshotError("Project check cancelled.")
         saved()
+        if observe is not None and result is not None:
+            observe(result)
         return verdict
     except SnapshotError:
         raise

@@ -35,13 +35,21 @@ def failure_location(failure: CommandFailure, text: str, insert_after_line: int)
 
 
 def candidate_verdict(
-    theorems: list[Theorem], theorem: str, first: int, last: int
+    theorems: list[Theorem],
+    theorem: str,
+    first: int,
+    last: int,
+    *,
+    exact_name: bool = False,
 ) -> Verdict:
     """Accept only one `checked` declaration of `theorem` within lines first..last."""
     found = [
         item
         for item in theorems
-        if (item["name"] == theorem or item["name"].endswith("." + theorem))
+        if (
+            item["name"] == theorem
+            or (not exact_name and item["name"].endswith("." + theorem))
+        )
         and first <= item["start_line"]
         and item["end_line"] <= last
     ]
