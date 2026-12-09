@@ -112,7 +112,7 @@ test('setup remembers validated choices, respects cancellation and rejects untru
 
 test('the title button has themed icons and a setup command', () => {
   const manifest = require('../../package.json');
-  assert.equal(`${manifest.publisher}.${manifest.name}`, 'gimle.glitnir');
+  assert.equal(`${manifest.publisher}.${manifest.name}`, 'gimle.glitnirvs');
   assert.ok(Object.keys(manifest.contributes.configuration.properties).every(key => key.startsWith('glitnir.')));
   const command = manifest.contributes.commands.find(c => c.command === 'glitnir.openPreview');
   assert.equal(command.title, 'Open in Glitnir');

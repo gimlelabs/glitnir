@@ -487,7 +487,7 @@ export function activate(context: vscode.ExtensionContext) {
     }));
   }
   context.subscriptions.push(vscode.commands.registerCommand('glitnir.openSettings',
-    () => vscode.commands.executeCommand('workbench.action.openSettings', '@ext:gimle.glitnir')));
+    () => vscode.commands.executeCommand('workbench.action.openSettings', `@ext:${context.extension.id}`)));
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration(event => {
       if (executionSettings.some(key => event.affectsConfiguration('glitnir.' + key))) environmentEpoch++;

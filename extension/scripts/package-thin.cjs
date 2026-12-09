@@ -6,6 +6,14 @@ const {spawnSync} = require('node:child_process');
 const {createHash} = require('node:crypto');
 const {openPromise} = require('yauzl');
 
+// The old Marketplace ID is retained in already-built release assets.
+function extensionIdForVersion(version) {
+  const [major, minor, patch] = version.split('.').map(Number);
+  return major === 0 || (major === 1 && minor === 0 && patch < 2)
+    ? 'gimle.glitnir'
+    : 'gimle.glitnirvs';
+}
+
 function thinMetadata(original, version = original.version) {
   if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version)) throw new Error('Invalid thin package version');
   const metadata = {...original, version};
@@ -34,14 +42,19 @@ async function checkThin(file, version, expectedEditor, expectedBackend, expecte
     }
   }
   const metadata = JSON.parse(data['extension/package.json']);
-  assert.equal(`${metadata.publisher}.${metadata.name}`, 'gimle.glitnir');
+  const extensionId = extensionIdForVersion(version);
+  assert.equal(`${metadata.publisher}.${metadata.name}`, extensionId, 'VSIX extension ID differs from candidate');
   assert.equal(metadata.version, version, 'VSIX version differs from candidate');
   if (expectedBackend) assert.deepEqual(metadata.glitnirBackend, expectedBackend, 'VSIX backend binding differs from candidate');
   // A VSIX downloads only the plugin wheels it pins; a candidate's pins must equal its attached wheels.
   if (expectedPlugins !== undefined) assert.deepEqual(metadata.glitnirPlugins ?? null, expectedPlugins, 'VSIX plugin pin differs from the candidate plugin wheel');
   for (const key of ['glitnirManagedRuntime', 'glitnirRuntimeManifestSha256', 'glitnirRuntimeDistribution']) assert.equal(metadata[key], undefined, 'Thin VSIX binds a managed runtime');
   assert(data['extension.vsixmanifest'] && !/\bTargetPlatform\s*=/.test(data['extension.vsixmanifest']), 'Thin VSIX must be universal');
-  assert.equal(data['extension.vsixmanifest'].match(/<Identity\b[^>]*\bVersion="([^"]+)"/)?.[1], version, 'VSIX installation version differs from candidate');
+  const identity = data['extension.vsixmanifest'].match(/<Identity\b[^>]*>/)?.[0] ?? '';
+  const publisher = identity.match(/\sPublisher="([^"]+)"/)?.[1];
+  const name = identity.match(/\sId="([^"]+)"/)?.[1];
+  assert.equal(`${publisher}.${name}`, extensionId, 'VSIX installation ID differs from candidate');
+  assert.equal(identity.match(/\sVersion="([^"]+)"/)?.[1], version, 'VSIX installation version differs from candidate');
   for (const name of ['extension/dist/extension.js', 'extension/dist/probe.py', 'extension/dist/providers.py']) assert(names.has(name), `Missing ${name}`);
   const editor = JSON.parse(data['extension/dist/editor-runtime.json']);
   assert.equal(editor.apiVersion, 2); assert.match(editor.rendererSha256, /^[a-f0-9]{64}$/);
@@ -113,5 +126,5 @@ async function main() {
     console.log(`Verified universal thin VSIX: ${output}, pinning no plugin wheel`);
   } finally { await fs.writeFile(packageFile, original); await fs.writeFile(ignoreFile, ignore); }
 }
-module.exports = {thinMetadata, thinIgnore, checkThin, checkBackendWheel, backendPin, pluginPin};
+module.exports = {extensionIdForVersion, thinMetadata, thinIgnore, checkThin, checkBackendWheel, backendPin, pluginPin};
 if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });

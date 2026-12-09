@@ -23,7 +23,8 @@ theorem addingZero (n : Nat) : n + 0 = n := by
 Glitnir runs in local VS Code on macOS and Linux. It needs Python 3.12 or
 newer. To check a notebook, use Lean 4.36.0.
 
-[Install Glitnir from the VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=gimle.glitnir).
+[Install Glitnir from the VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=gimle.glitnirvs). You can also
+install a VSIX from [GitHub Releases](https://github.com/gimlelabs/glitnir/releases).
 
 ## Use it
 

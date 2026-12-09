@@ -17,9 +17,13 @@
 
 ## Install the extension
 
-In the Extensions view, search for [**Glitnir — Lean Notebooks**](https://marketplace.visualstudio.com/items?itemName=gimle.glitnir) (`gimle.glitnir`).
+In the Extensions view, search for [**Glitnir Notebooks**](https://marketplace.visualstudio.com/items?itemName=gimle.glitnirvs) (`gimle.glitnirvs`).
 For a test build or a download from [GitHub Releases](https://github.com/gimlelabs/glitnir/releases),
 run **Extensions: Install from VSIX…** and choose the VSIX file.
+
+VS Code treats `gimle.glitnirvs` as a new extension. If you have an older
+`gimle.glitnir` installation, disable it before enabling Glitnir Notebooks
+to avoid duplicate commands. Then set up the matching backend below.
 
 ## Set Up Environment
 
