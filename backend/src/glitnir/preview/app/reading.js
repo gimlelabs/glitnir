@@ -728,7 +728,21 @@
     }
   }
 
-  function sourceViewHTML(staticPage = false) {
+  const sourceLineLink = '[data-act="document-line"]';
+
+  function sourceToolbarHTML(sha) {
+    return `<div class="source-toolbar">
+      <label><input type="checkbox" id="source-hide-comments" data-act="source-comments" data-sha="${sha}"> Hide comments</label>
+      <form id="source-line-form" novalidate>
+        <label for="source-line-number">Go to line</label>
+        <input id="source-line-number" type="number" min="1" step="1" data-act="source-line-input" data-sha="${sha}" aria-describedby="source-line-message">
+        <button type="submit" class="ghost" data-act="source-line-submit" data-sha="${sha}">Go</button>
+      </form>
+      <span class="source-link-hint" id="source-line-hint">Line numbers link to Notebook. Use ↑ and ↓ to move between them and Enter to open.</span>
+    </div><p id="source-line-message" class="small muted" role="status"></p><div id="source-code"></div>`;
+  }
+
+  function sourceViewHTML(staticPage = false, currentLine) {
     if (UI.sourceRange?.sha !== UI.data.sha256) UI.sourceRange = null;
     const range = staticPage ? null : UI.sourceRange;
     const rows = [];
@@ -743,8 +757,9 @@
       const line = uncommented[i] || '';
       return line.trim() || (!r.line.trim() && !r.prose) ? [{...r, line, prose: false}] : [];
     });
-    const controls = staticPage ? '' : `<div class="source-toolbar"><label><input type="checkbox" id="source-hide-comments" data-act="source-comments" data-sha="${esc(UI.data.sha256)}"${hide ? ' checked' : ''}> Hide comments</label><span class="source-link-hint">Line numbers link to Notebook</span></div>`;
-    return `${controls}${hide && !shown.length ? '<p class="small muted" role="status">No code remains with comments hidden.</p>' : ''}<div class="source" tabindex="0" role="region" aria-label="Lean source code"><table>${shown.map(r => {
+    const activeLine = shown.find(row => row.n === currentLine)?.n ?? shown[0]?.n;
+    const sha = esc(UI.data.sha256);
+    return `${hide && !shown.length ? '<p class="small muted" role="status">No code remains with comments hidden.</p>' : ''}<div class="source" tabindex="0" role="region" aria-label="Lean source code"${staticPage ? '' : ' aria-describedby="source-line-hint"'}><table>${shown.map(r => {
         const kind = r.prose ? (/^\s*#{1,6}\s/.test(r.line) ? 'source-doc-heading' : 'source-doc')
           : /^\s*import\s/.test(r.line) ? 'source-import'
           : /^\s*(?:(?:private|protected|noncomputable)\s+)*(?:theorem|lemma|def|abbrev|instance|structure|inductive|example|axiom)\b/.test(r.line) ? 'source-declaration' : '';
@@ -752,21 +767,74 @@
         const documentHref = r.c ? `#cell-${esc(r.c.name)}` : '#document-view';
         const lineLink = staticPage
           ? `<a href="${documentHref}" aria-label="Show line ${r.n} in Notebook" title="Show this line in Notebook">${r.n}</a>`
-          : `<a href="#doc" data-act="document-line" data-line="${r.n}" data-sha="${esc(UI.data.sha256)}" aria-label="Show line ${r.n} in Notebook" title="Show this line in Notebook">${r.n}</a>`;
+          : `<a href="#doc" tabindex="${r.n === activeLine ? 0 : -1}" data-act="document-line" data-line="${r.n}" data-sha="${sha}" aria-label="Show line ${r.n} in Notebook" title="Show this line in Notebook">${r.n}</a>`;
         return `<tr class="${kind}" id="source-L${r.n}" tabindex="-1" data-source-line="${r.n}" data-line-target="${Boolean(range && r.n >= range.start && r.n <= range.end)}" ${r.c ? `data-claim="${esc(r.c.name)}" data-tone="${toneOf(r.c)}" data-selected="${UI.selected === r.c.name}"` : ''}><td class="gut"></td><td class="ln">${lineLink}</td><td class="code">${code || ' '}</td></tr>`;
       }).join('')}</table></div>`;
   }
 
   let sourceIdentity;
+  const source = $('source');
+  source.addEventListener('focusin', event => {
+    const link = event.target.matches(sourceLineLink) ? event.target : event.target.closest('tr')?.querySelector(sourceLineLink);
+    if (!link) return;
+    const previous = source.querySelector(`${sourceLineLink}[tabindex="0"]`);
+    if (previous) previous.tabIndex = -1;
+    link.tabIndex = 0;
+  });
+  function focusSourceLink(link) {
+    link.focus({preventScroll: true});
+    link.scrollIntoView?.({block: 'nearest', inline: 'nearest'});
+  }
+  source.addEventListener('keydown', event => {
+    if (!event.target.matches(`${sourceLineLink}, tr[data-source-line]`) || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const row = event.target.closest('tr');
+    let target;
+    switch (event.key) {
+      case 'ArrowUp': target = row.previousElementSibling; break;
+      case 'ArrowDown': target = row.nextElementSibling; break;
+      case 'Home': target = row.parentElement.firstElementChild; break;
+      case 'End': target = row.parentElement.lastElementChild; break;
+      default: return;
+    }
+    event.preventDefault();
+    const link = target?.querySelector(sourceLineLink);
+    if (link) focusSourceLink(link);
+  });
+  source.addEventListener('submit', event => {
+    if (event.target.id !== 'source-line-form') return;
+    event.preventDefault();
+    const input = $('source-line-number');
+    const line = Number(input.value);
+    const message = $('source-line-message');
+    const link = $(`source-L${line}`)?.querySelector(sourceLineLink);
+    if (!Number.isSafeInteger(line) || line < 1) {
+      message.textContent = 'Enter a positive line number.';
+    } else if (link) {
+      message.textContent = '';
+      focusSourceLink(link);
+    } else if (UI.hideSourceComments && UI.data.cells.some(cell => line >= cell.start && line <= cell.end)) {
+      message.textContent = `Line ${line} is hidden. Show comments to jump to it.`;
+    } else {
+      message.textContent = `Line ${line} is not in this file.`;
+    }
+  });
+
   function renderSource() {
     const identity = `${linkedPath() || ''}\n${UI.data.file}\n${UI.data.sha256}`;
-    const previous = $('source').querySelector('.source');
-    const same = sourceIdentity === identity;
+    const previous = source.querySelector('.source');
+    const same = sourceIdentity === identity && $('source-code');
     const left = same ? previous?.scrollLeft || 0 : 0;
     const focused = same && previous === document.activeElement;
-    $('source').innerHTML = sourceViewHTML();
+    const line = same ? Number(previous?.querySelector(`${sourceLineLink}[tabindex="0"]`)?.dataset.line) : undefined;
+    if (!same) source.innerHTML = sourceToolbarHTML(esc(UI.data.sha256));
+    const hide = Boolean(UI.hideSourceComments);
+    const filter = $('source-hide-comments');
+    if (filter.defaultChecked !== hide) $('source-line-message').textContent = '';
+    filter.defaultChecked = hide;
+    filter.checked = hide;
+    $('source-code').innerHTML = sourceViewHTML(false, line);
     sourceIdentity = identity;
-    const pane = $('source').querySelector('.source');
+    const pane = source.querySelector('.source');
     pane.scrollLeft = left;
     if (focused) pane.focus({preventScroll: true});
   }

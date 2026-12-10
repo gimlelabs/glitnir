@@ -19,6 +19,11 @@ test('review queue distinguishes unverified provenance from a missing comparison
     const d = window.document;
     const reasons = () => [...d.querySelectorAll('#review-items .review-item-reason')].map(el => el.textContent);
     assert.deepEqual(reasons(), ['Unverified', 'Unverified · Contains sorry']);
+    const lastCheck = d.querySelector('#subline [aria-label="Last check"]');
+    const verification = d.querySelector('#subline [aria-label="Input verification"]');
+    assert.match(lastCheck?.textContent || '', /Last check.*1 kernel checked/);
+    assert.match(verification?.textContent || '', /Input verification.*2 unverified/);
+    assert.match(d.getElementById('status-summary').getAttribute('aria-label'), /Last check.*contains sorry Input verification.*2 unverified/);
     assert.ok(d.querySelectorAll('#doc .pill').length > 0);
     assert.match(d.getElementById('doc').textContent, /Unverified/);
     for (const claim of snapshot.project_claims) delete claim.input_verification_message;
@@ -1408,6 +1413,46 @@ test('common arithmetic uses mathematical notation by default', async () => {
     assert.ok(card.querySelector('.formal-expression .mfrac'));
     assert.ok(card.querySelector('.formal-expression .msupsub'));
   } finally { window.close(); }
+});
+
+test('Source can jump to a visible line and use one tab stop for its line links', async () => {
+  const w = await renderSnapshot(projectNotebook());
+  const d = w.document;
+  const scrolls = [];
+  w.HTMLElement.prototype.scrollIntoView = function(options) { scrolls.push([this.dataset.line, options.block]); };
+  try {
+    d.querySelector('[data-mode="source"]').click();
+    const tabbable = () => [...d.querySelectorAll('#source [data-act="document-line"]')].filter(link => link.tabIndex === 0);
+    assert.equal(tabbable().length, 1);
+    const go = line => {
+      d.getElementById('source-line-number').value = String(line);
+      d.getElementById('source-line-form').dispatchEvent(new w.Event('submit', {bubbles: true, cancelable: true}));
+    };
+    go(12);
+    assert.equal(d.activeElement, tabbable()[0]);
+    assert.equal(d.activeElement.dataset.line, '12');
+    assert.deepEqual(scrolls.at(-1), ['12', 'nearest']);
+    d.activeElement.dispatchEvent(new w.KeyboardEvent('keydown', {key: 'ArrowDown', bubbles: true, cancelable: true}));
+    assert.equal(d.activeElement.dataset.line, '13');
+    await w.glitnirPoll();
+    assert.equal(d.activeElement, tabbable()[0]);
+    assert.equal(d.activeElement.dataset.line, '13');
+    const input = d.getElementById('source-line-number');
+    assert.equal(input.value, '12');
+    input.focus();
+    await w.glitnirPoll();
+    assert.equal(d.activeElement, input, 'refresh keeps the line input mounted while typing');
+    const toggle = d.getElementById('source-hide-comments');
+    toggle.checked = true;
+    toggle.dispatchEvent(new w.Event('change', {bubbles: true}));
+    go(3);
+    assert.match(d.getElementById('source-line-message').textContent, /Line 3 is hidden/);
+    go(200);
+    assert.match(d.getElementById('source-line-message').textContent, /Line 200 is not in this file/);
+    go(13);
+    d.activeElement.click();
+    assert.equal(d.activeElement.id, 'cell-Demo.k_pos');
+  } finally { w.close(); }
 });
 
 test('line indicators switch to Source, focus and highlight the range without losing reading folds', async () => {
@@ -4726,7 +4771,7 @@ test('after a check through a claim, later claims say they were not rechecked', 
     assert.doesNotMatch(pos.textContent, /Not rechecked/);
     assert.match(d.querySelector('#doc .project-covered').textContent, /^The last check covered lines 1–14 only, on request\. Claims after line 14 were not rechecked/);
     assert.ok(d.querySelector('#doc .project-covered').classList.contains('quiet'), 'a requested cut is no warning');
-    assert.deepEqual([...d.querySelectorAll('#subline .stat')].map(s => s.textContent), ['1 kernel checked', '1 contains sorry', '1 not rechecked', 'last check: lines 1–14']);
+    assert.deepEqual([...d.querySelectorAll('#subline .stat')].map(s => s.textContent), ['1 kernel checked', 'through line 14', '1 not rechecked']);
     assert.ok($('banner').classList.contains('quiet'));
     assert.match($('banner-text').textContent, /The last check covered lines 1–14 only\./);
     assert.doesNotMatch($('banner-text').textContent, /Checking stopped/);
@@ -7233,6 +7278,36 @@ test('Explore derivation links branches by goal identity and exposes their tacti
     d.querySelector('[data-act="explore-derivation"]').click();
     assert.match(d.querySelector('.derivation-details').textContent, /exact rightProof/);
   } finally { w.close(); }
+});
+
+test('Derivation details return to the same tactic and distinguish recorded empty goals', async () => {
+  for (const evidence of ['ready', 'partial', 'legacy']) {
+    const snapshot = projectNotebook();
+    const trace = goalTrace(snapshot.sha256, {status: evidence === 'partial' ? 'partial' : 'ready'});
+    trace.nodes = [{...trace.nodes[0], before: ['⊢ True'], before_ids: ['root'], after: [], after_ids: evidence === 'legacy' ? undefined : []}];
+    const w = await renderSnapshot(snapshot, {onProof: () => trace});
+    const d = w.document;
+    const scrolls = [];
+    w.HTMLElement.prototype.scrollIntoView = function(options) { scrolls.push([this.id || this.dataset.act, options.block]); };
+    try {
+      d.querySelector('[data-mode="graph"]').click();
+      d.querySelector('[data-act="explore-derivation"]').click();
+      d.querySelector('#graph-view [data-act="goal"]').click();
+      await new Promise(resolve => setTimeout(resolve, 30));
+      const step = () => d.querySelector('.derivation-step-list [data-act="derivation-step"][aria-pressed="true"]');
+      step().closest('li').querySelector('[data-act="derivation-details"]').click();
+      assert.equal(d.activeElement, d.querySelector('#derivation-details h4'));
+      assert.deepEqual(scrolls.at(-1), ['derivation-details', 'start']);
+      const expected = {
+        ready: /No goals remain in this step’s scope/,
+        partial: /Lean recorded no remaining goals for this step/,
+        legacy: /No goals captured/,
+      };
+      assert.match(d.getElementById('derivation-details').textContent, expected[evidence]);
+      d.querySelector('[data-act="derivation-back"]').click();
+      assert.equal(d.activeElement, step());
+    } finally { w.close(); }
+  }
 });
 
 test('Explore derivation handles a single tactic and records gaps in a partial trace', async () => {
