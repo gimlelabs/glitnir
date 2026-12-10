@@ -2,7 +2,7 @@
 (() => {
   'use strict';
   const workbench = window.glitnirWorkbench;
-  const {$, UI, claim, esc, goalBlocksHTML, goalSourceHTML, lineLinkHTML, projectMode, proofGoalsHTML, sourceClaimRanges} = workbench;
+  const {$, UI, claim, emptyAfterGoalsHTML, esc, goalBlocksHTML, goalSourceHTML, lineLinkHTML, projectMode, proofGoalsHTML, sourceClaimRanges} = workbench;
   const SCOPED_WRAPPERS = new Set(['Lean.Parser.Tactic.case', 'Lean.Parser.Tactic.allGoals']);
   const isBranchMarker = node => node.kind === 'Lean.cdot' && node.text.trimStart().startsWith('·');
   let position, renderedHTML;
@@ -188,7 +188,9 @@
     return output.join('');
   }
 
-  function branchStepsHTML(nodes, sourceOrder, button) {
+  const stepDetailsButton = '<button type="button" class="ghost derivation-compact-action" data-act="derivation-details" aria-controls="derivation-details">Details</button>';
+
+  function branchStepsHTML(nodes, sourceOrder, selected, button) {
     // Recorded parents precede their children. Count branch ancestors without
     // nesting the markup, so long proofs retain one scrollable list.
     const branchDepth = new Map();
@@ -202,7 +204,7 @@
       const body = isBranchMarker(node)
         ? `<${heading} class="derivation-branch-heading">${button(value, 'derivation-branch-button')}</${heading}>`
         : button(value, 'derivation-list-step');
-      return `<li data-branch-depth="${Math.min(depth, 5)}">${body}</li>`;
+      return `<li data-branch-depth="${Math.min(depth, 5)}">${body}${value === selected ? stepDetailsButton : ''}</li>`;
     }).join('');
     return `<ol class="derivation-steps-region derivation-step-list" role="list" aria-label="Tactics in source order">${items}</ol>`;
   }
@@ -242,19 +244,21 @@
       if (unlinked.length) extra = `<section class="derivation-unlinked"><h4>Other tactics in the recording</h4><ul>${unlinked.map(item =>
         `<li>${button(item.step, '')} <span class="small muted">${item.note}</span></li>`).join('')}</ul></section>`;
     } else {
-      browser = branchStepsHTML(nodes, sourceOrder, button);
+      browser = branchStepsHTML(nodes, sourceOrder, step, button);
     }
     const partial = trace.status === 'partial' ? '<p class="note-line" data-tone="amber">Lean reported errors. This recording may be incomplete.</p>' : '';
     const empty = '<p class="small muted">No goals captured.</p>';
+    const after = node.before.length && node.after_ids?.length === 0 ? emptyAfterGoalsHTML(trace.status) : empty;
     return `${partial}<div class="derivation-layout"><div class="derivation-diagram">
       <div class="tabs derivation-layout-toggle" role="group" aria-label="Proof step view"><button type="button" class="secondary" data-act="derivation-layout" data-id="steps" aria-pressed="${!showTree}">Steps</button><button type="button" class="secondary" data-act="derivation-layout" data-id="tree" aria-pressed="${showTree}">Tree</button></div>
-      <p class="small muted derivation-selection"><span role="status">Selected ${stepLabel.toLowerCase()} · line ${node.range.start.line}</span> <button type="button" class="ghost" data-act="derivation-details">Jump to step details</button></p>
+      <p class="small muted derivation-selection"><span role="status">Selected ${stepLabel.toLowerCase()} · line ${node.range.start.line}</span>${showTree ? ` ${stepDetailsButton}` : ''}</p>
       ${browser}</div>
       <section class="derivation-details" id="derivation-details" aria-label="Selected proof step">
         <div class="goal-tactic-heading"><h4 tabindex="-1">${stepLabel}</h4>${goalSourceHTML(trace, node)}</div>
         <pre class="goal-full-tactic"><code>${esc(node.text)}</code></pre>
         <h5>Goals before</h5>${goalBlocksHTML(node.before, empty)}
-        <h5>Goals after</h5>${goalBlocksHTML(node.after, empty)}
+        <h5>Goals after</h5>${goalBlocksHTML(node.after, after)}
+        <button type="button" class="ghost derivation-compact-action" data-act="derivation-back">Back to ${showTree ? 'tree' : 'steps'}</button>
       </section>${extra}</div>`;
   }
 
@@ -277,12 +281,14 @@
     const key = previous?.closest('.goal-results')?.dataset.goalKey;
     const scroll = previous ? [previous.scrollLeft, previous.scrollTop] : null;
     const focused = previous && document.activeElement === previous;
+    const detailsFocused = document.activeElement?.matches('#derivation-details h4');
     root.innerHTML = html;
     renderedHTML = html;
     const next = root.querySelector('.derivation-steps-region');
     if (next && previous?.tagName === next.tagName && key === next.closest('.goal-results')?.dataset.goalKey) {
       [next.scrollLeft, next.scrollTop] = scroll;
       if (focused) next.focus({preventScroll: true});
+      if (detailsFocused) root.querySelector('#derivation-details h4')?.focus({preventScroll: true});
     } else if (next) {
       if (showTree) next.scrollTop = next.scrollHeight;
       const selected = next.querySelector('[data-act="derivation-step"][aria-pressed="true"]');

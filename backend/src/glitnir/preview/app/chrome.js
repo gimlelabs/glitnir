@@ -484,21 +484,28 @@
     $('file-state').title = `Source hash: ${d.sha256}\nSHA-256 of the displayed saved source (not a Git commit)`;
     const count = key => cs.filter(c => c.status === key).length;
     const stat = (n, tone, text) => `<span class="stat"><span class="dot"${tone ? ` data-tone="${tone}"` : ''}></span>${n} ${esc(text)}</span>`;
+    const group = (label, items) => items.length ? `<span class="status-group" role="group" aria-label="${label}"><strong>${label}</strong> ${items.join(' ')}</span>` : '';
     const project = d.preview?.mode === 'project';
-    const statuses = [...new Set(cs.map(c => c.status))];
     const outOfDate = cs.filter(c => c.project && c.project.current === false).length;
     const uncompared = cs.filter(c => c.project && c.project.current === null && !c.project.input_verification_message).length;
     const unverified = cs.filter(c => c.project && c.project.current === null && c.project.input_verification_message).length;
     const notRechecked = cs.filter(c => c.project?.not_rechecked).length;
     const covered = project && requestedCut(d.project_withheld) ? d.project_withheld.through_line : null;
-    const bits = walkthroughUnchecked()
-      ? []
-      : project
-      ? [...statuses.map(k => stat(count(k), statusOf({status: k, project: true}).tone, statusOf({status: k, project: true}).label.toLowerCase())), ...(outOfDate ? [stat(outOfDate, 'amber', 'out of date')] : []), ...(uncompared ? [stat(uncompared, '', 'not compared')] : []),
-        ...(unverified ? [stat(unverified, '', 'unverified')] : []), ...(notRechecked ? [stat(notRechecked, 'muted', 'not rechecked')] : []), ...(covered ? [`<span class="stat project-covered">last check: lines 1–${esc(covered)}</span>`] : [])]
+    const checkedScope = cs.filter(c => !c.project?.not_rechecked);
+    const lastCheck = [...new Set(checkedScope.map(c => c.status))].map(k => {
+      const {tone, label} = statusOf({status: k, project: true});
+      return stat(checkedScope.filter(c => c.status === k).length, tone, label.toLowerCase());
+    });
+    if (covered) lastCheck.push(`<span class="stat project-covered">through line ${esc(covered)}</span>`);
+    if (notRechecked) lastCheck.push(stat(notRechecked, 'muted', 'not rechecked'));
+    const inputVerification = [outOfDate && stat(outOfDate, 'amber', 'out of date'),
+      uncompared && stat(uncompared, '', 'not compared'), unverified && stat(unverified, '', 'unverified')].filter(Boolean);
+    const results = walkthroughUnchecked() ? '' : project
+      ? [group('Last check', lastCheck), group('Input verification', inputVerification)].filter(Boolean).join(' ')
       : [['checked', 'green'], ['refuted', 'red'], ['conditional', 'amber'], ['stale', 'amber'], ['open', ''], ['failed', 'red'], ['unknown', 'amber']]
-        .filter(([k]) => count(k)).map(([k, t]) => stat(count(k), t, LABEL[k].toLowerCase()));
-    $('subline').innerHTML = (bits.length ? bits.join('') : project && !walkthroughUnchecked() && !d.preview.check && !d.checking.length ? '<span class="stat">No check results</span>' : '') + (d.checking.length ? `<span class="stat checking-badge">Checking ${d.checking.length}</span>` : '');
+        .filter(([k]) => count(k)).map(([k, t]) => stat(count(k), t, LABEL[k].toLowerCase())).join(' ');
+    $('subline').innerHTML = (results || (project && !walkthroughUnchecked() && !d.preview.check && !d.checking.length ? '<span class="stat">No check results</span>' : '')) + (d.checking.length ? ` <span class="stat checking-badge">Checking ${d.checking.length}</span>` : '');
+    $('input-verification-detail').hidden = !project || walkthroughUnchecked() || !inputVerification.length;
     const stale = cs.filter(c => c.status === 'stale' && !checking(c.name) && c.record);
     $('banner').hidden = !stale.length;
     $('banner-text').textContent = `${stale.length} result${stale.length > 1 ? 's' : ''} no longer match${stale.length > 1 ? '' : 'es'} the file: ${stale.map(c => c.name).join(', ')}.`;
@@ -1117,9 +1124,17 @@
       case 'derivation-layout': workbench.selectDerivationLayout(b); break;
       case 'derivation-step': workbench.selectDerivationStep(b); break;
       case 'derivation-details': {
-        const heading = $(id || 'derivation-details')?.querySelector('h4');
+        const details = $(id || 'derivation-details');
+        const heading = details?.querySelector('h4');
         heading?.focus({preventScroll: true});
-        heading?.scrollIntoView?.({block: 'nearest'});
+        if (id) heading?.scrollIntoView?.({block: 'nearest'});
+        else details?.scrollIntoView?.({block: 'start'});
+        break;
+      }
+      case 'derivation-back': {
+        const step = $('graph-view').querySelector('[data-act="derivation-step"][aria-pressed="true"]');
+        step?.focus({preventScroll: true});
+        step?.scrollIntoView?.({block: 'nearest'});
         break;
       }
       case 'graph-select': {

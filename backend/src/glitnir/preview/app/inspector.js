@@ -356,9 +356,7 @@
     const pickerTag = 'select';
     const nav = `<div class="goal-navigation" role="group" aria-label="Proof step navigation">${navButton('goal-prev', 'Previous', index - 1, index === 0)}<${pickerTag} data-act="goal-picker" aria-label="Select a proof step" aria-controls="goal-result">${options}</${pickerTag}>${navButton('goal-next', 'Next', index + 1, index === nodes.length)}</div>`;
     const tactic = selected ? `<div class="goal-tactic-details"><div class="goal-tactic-heading"><h6 class="goal-detail-label">Tactic</h6>${goalSourceHTML(trace, selected)}</div><pre class="goal-full-tactic" data-tactic-key="${esc(JSON.stringify([key, selected.id]))}" tabindex="0" role="region" aria-label="Full tactic for step ${index}"><code>${esc(selected.text)}</code></pre></div>` : '';
-    const empty = !selected ? '<p class="small muted">No starting goals were recorded.</p>'
-      : trace.status === 'partial' ? '<p class="small muted">Lean recorded no remaining goals for this step.</p>'
-      : '<p class="goal-complete" data-tone="green">No goals remain in this step’s scope.</p>';
+    const empty = selected ? emptyAfterGoalsHTML(trace.status) : '<p class="small muted">No starting goals were recorded.</p>';
     const result = `<section id="goal-result" class="goal-result${selected ? '' : ' goal-initial'}" aria-labelledby="goal-result-title"><h6 id="goal-result-title" class="goal-result-title">${selected ? `Goals after step ${index}` : 'Starting goals'}</h6>${goalBlocksHTML(selected ? selected.after : nodes[0].before, empty)}</section>`;
     const before = selected ? `<section class="goal-result goal-before" aria-labelledby="goal-before-title"><h6 id="goal-before-title" class="goal-result-title">Goals before step ${index}</h6>${goalBlocksHTML(selected.before, '<p class="small muted">No goals were recorded before this step.</p>')}</section>` : '';
     return (trace.status === 'partial' ? `<div class="note-line goal-note" data-tone="amber">${icon('branch')}<span>Lean reported errors in the file; some steps may be missing.</span></div>` : '')
@@ -424,5 +422,10 @@
     const trace = UI.goals?.previous;
     return UI.goals?.environment === environmentEpoch() && reusable(trace, UI.data?.sha256) ? trace : null;
   }
-  Object.assign(workbench, {proofProgressHTML, cancelGoals, inspectGoals, selectGoalStep, editGoalSource, proofScope, refutationHTML, renderInspector, proofGoalsHTML, goalBlocksHTML, goalSourceHTML, currentGoalTrace});
+  function emptyAfterGoalsHTML(traceStatus) {
+    return traceStatus === 'partial' ? '<p class="small muted">Lean recorded no remaining goals for this step.</p>'
+      : '<p class="goal-complete" data-tone="green">No goals remain in this step’s scope.</p>';
+  }
+
+  Object.assign(workbench, {proofProgressHTML, cancelGoals, inspectGoals, selectGoalStep, editGoalSource, proofScope, refutationHTML, renderInspector, proofGoalsHTML, goalBlocksHTML, emptyAfterGoalsHTML, goalSourceHTML, currentGoalTrace});
 })();

@@ -278,12 +278,18 @@ test('notebook and proof code use the notebook palette under VS Code code styles
       <div class="prose"><code>prose code</code></div>
       <section class="derivation-view">
         <div class="derivation-target"><code>sample</code></div>
+        <div class="derivation-layout">
+        <div class="derivation-diagram">
         <div class="derivation-tree">
           <div class="derivation-inference">
             <button class="secondary derivation-rule" data-act="derivation-step" aria-pressed="true"><span class="small">Step 1</span> <code>exact AReallyLongLeanDeclarationName…</code></button>
             <div class="derivation-conclusion"><code>⊢ 2 + 3 = 5</code></div>
           </div>
           <div class="derivation-gap"><code>⊢ True</code></div>
+        </div>
+        <button type="button" class="ghost derivation-compact-action">Details</button>
+        </div>
+        <section class="derivation-details"><button type="button" class="ghost derivation-compact-action">Back to tree</button></section>
         </div>
         <ul class="derivation-unlinked"><li><button class="secondary"><code>exact</code></button></li></ul>
       </section>
@@ -294,6 +300,18 @@ test('notebook and proof code use the notebook palette under VS Code code styles
     const loaded = client.event('Page.loadEventFired');
     await client.send('Page.navigate', {url: pathToFileURL(file).href});
     await loaded;
+    const layout = async () => {
+      const {result} = await client.send('Runtime.evaluate', {returnByValue: true, expression: `(() => {
+        const diagram = document.querySelector('.derivation-diagram').getBoundingClientRect();
+        const details = document.querySelector('.derivation-details').getBoundingClientRect();
+        return {
+          stacked: details.top >= diagram.bottom,
+          visibleActions: [...document.querySelectorAll('.derivation-compact-action')].filter(button => button.getClientRects().length).length,
+        };
+      })()`});
+      return result.value;
+    };
+    assert.deepEqual(await layout(), {stacked: true, visibleActions: 2});
     for (const theme of ['light', 'dark']) {
       const {result} = await client.send('Runtime.evaluate', {returnByValue: true, expression: `(() => {
         document.documentElement.dataset.theme = ${JSON.stringify(theme)};
@@ -315,6 +333,8 @@ test('notebook and proof code use the notebook palette under VS Code code styles
         assert.equal(padding, '0px', `${theme}: ${label} has no host padding`);
       }
     }
+    await client.send('Emulation.setDeviceMetricsOverride', {width: 1100, height: 640, deviceScaleFactor: 1, mobile: false});
+    assert.deepEqual(await layout(), {stacked: false, visibleActions: 0});
   } finally {
     await stopBrowser(child, closed, client);
     await rm(directory, {recursive: true, force: true, maxRetries: 10, retryDelay: 100});
