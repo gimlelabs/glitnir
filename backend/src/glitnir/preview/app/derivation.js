@@ -196,8 +196,13 @@
     const step = position?.key === key ? position.step : firstStep;
     const node = nodes[step - 1];
     const button = (value, css) => {
-      const tactic = nodes[value - 1].text.trim().split(/\s+/, 1)[0] || 'Tactic';
-      return `<button type="button" class="secondary ${css}" data-act="derivation-step" value="${value}" aria-pressed="${step === value}" aria-controls="derivation-details"><span class="small">Step ${value}</span> <code>${esc(tactic.slice(0, 64))}</code></button>`;
+      const tactic = nodes[value - 1];
+      const firstLine = tactic.text.trim().split('\n', 1)[0].trim();
+      const characters = [...firstLine];
+      const excerpt = characters.length > 36 ? characters.slice(0, 36).join('') + '…' : firstLine;
+      const label = /[\p{L}\p{N}]/u.test(firstLine)
+        ? `<code>${esc(excerpt)}</code>` : `<span class="small muted">Line ${tactic.range.start.line}</span>`;
+      return `<button type="button" class="secondary ${css}" data-act="derivation-step" value="${value}" aria-pressed="${step === value}" aria-controls="derivation-details"><span class="small">Step ${value}</span> ${label}</button>`;
     };
     const extra = unlinked.length ? `<section class="derivation-unlinked"><h4>Other tactics in the recording</h4><ul>${unlinked.map(item =>
       `<li>${button(item.step, '')} <span class="small muted">${item.note}</span></li>`).join('')}</ul></section>` : '';

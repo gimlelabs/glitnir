@@ -279,8 +279,10 @@ test('notebook and proof code use the notebook palette under VS Code code styles
       <section class="derivation-view">
         <div class="derivation-target"><code>sample</code></div>
         <div class="derivation-tree">
-          <button class="secondary derivation-rule" aria-pressed="true"><code>calc</code></button>
-          <div class="derivation-conclusion"><code>⊢ 2 + 3 = 5</code></div>
+          <div class="derivation-inference">
+            <button class="secondary derivation-rule" data-act="derivation-step" aria-pressed="true"><span class="small">Step 1</span> <code>exact AReallyLongLeanDeclarationName…</code></button>
+            <div class="derivation-conclusion"><code>⊢ 2 + 3 = 5</code></div>
+          </div>
           <div class="derivation-gap"><code>⊢ True</code></div>
         </div>
         <ul class="derivation-unlinked"><li><button class="secondary"><code>exact</code></button></li></ul>
@@ -288,6 +290,7 @@ test('notebook and proof code use the notebook palette under VS Code code styles
       <div class="goal-inference"><button class="goal-branch-button" aria-pressed="true"><code>⊢ True</code></button></div>`);
     client = await pageClient(await devtools(child));
     await client.send('Page.enable');
+    await client.send('Emulation.setDeviceMetricsOverride', {width: 320, height: 640, deviceScaleFactor: 1, mobile: false});
     const loaded = client.event('Page.loadEventFired');
     await client.send('Page.navigate', {url: pathToFileURL(file).href});
     await loaded;
@@ -300,9 +303,11 @@ test('notebook and proof code use the notebook palette under VS Code code styles
           return [label.textContent, style.backgroundColor, style.color === getComputedStyle(label.parentElement).color, style.padding];
         });
         const prose = getComputedStyle(document.querySelector('.prose code'));
-        return {styles, prose: [prose.backgroundColor, prose.padding]};
+        const tree = document.querySelector('.derivation-tree');
+        return {styles, prose: [prose.backgroundColor, prose.padding], scrolls: tree.scrollWidth > tree.clientWidth};
       })()`});
       assert.equal(result.value.styles.length, 8);
+      assert.equal(result.value.scrolls, false, 'a long label fits a single-column derivation at 320px');
       assert.deepEqual(result.value.prose, [theme === 'light' ? 'rgb(238, 242, 246)' : 'rgb(24, 32, 42)', '1px 4px']);
       for (const [label, background, matchesParent, padding] of result.value.styles) {
         assert.equal(background, 'rgba(0, 0, 0, 0)', `${theme}: ${label} has no host background`);

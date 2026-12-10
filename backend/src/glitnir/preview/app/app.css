@@ -149,6 +149,8 @@ h1{font:600 30px/1.25 var(--sans);margin:0 0 6px;letter-spacing:-.5px;text-wrap:
 .proof-graph-detail{border:1px solid var(--border);border-radius:8px;padding:14px;background:var(--chrome);font-size:12px;overflow-wrap:anywhere}
 .proof-graph-detail h3{font:600 15px var(--mono);margin:0 0 8px}
 .proof-graph-detail .graph-open{margin:0 0 10px}
+.proof-graph-detail .graph-detail-actions{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+.proof-graph-detail .graph-detail-actions button{margin:0}
 .proof-graph-detail .graph-freshness{margin:6px 0 0}
 .proof-graph-notes{margin:0 0 12px;color:var(--muted);font-size:12px}
 .proof-graph-notes summary{cursor:pointer}
@@ -856,6 +858,10 @@ button.file.help-icon{width:auto;height:auto;border:0;border-radius:3px;padding:
 .derivation-inference { display: grid; justify-items: stretch; min-width: max-content; }
 .derivation-premises { display: flex; align-items: end; justify-content: center; gap: .8rem; }
 .derivation-rule { margin: .35rem .25rem .15rem; justify-self: end; }
+.derivation-view [data-act="derivation-step"] code {
+  display: inline-block; max-inline-size: min(25ch, 50vw); overflow-wrap: anywhere;
+  white-space: normal; text-align: start; vertical-align: middle;
+}
 .derivation-conclusion { border-top: 1px solid currentColor; padding: .35rem .4rem .1rem; text-align: center; }
 .derivation-conclusion code, .derivation-gap code { display: inline-block; max-width: 25ch; overflow-wrap: anywhere; white-space: pre-wrap; }
 .derivation-gap { display: grid; justify-items: center; align-content: end; padding: .25rem; }
