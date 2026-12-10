@@ -7098,6 +7098,29 @@ test('proof steps show the full tactic and compact recording details without fol
   } finally {w.close();}
 });
 
+test('Claim graph opens proof steps for the selected local claim without starting Lean', async () => {
+  const snapshot = projectNotebook();
+  snapshot.project_claims[1].uses = [{name: 'Mathlib.example', module: 'Mathlib', in_notebook: false}];
+  const messages = [];
+  const w = await renderSnapshot(snapshot, {onMessage: message => messages.push(message)});
+  const d = w.document;
+  try {
+    d.querySelector('[data-mode="graph"]').click();
+    d.querySelector('.proof-node[data-graph-id="local:Demo.floor"]').dispatchEvent(new w.MouseEvent('click', {bubbles: true}));
+    const action = d.querySelector('#graph-detail [data-act="graph-proof-steps"]');
+    assert.equal(action?.textContent, 'View proof steps');
+    action.focus();
+    action.click();
+    assert.equal(d.querySelector('[data-act="derivation-claim"]').value, 'Demo.floor');
+    assert.equal(d.activeElement, d.querySelector('[data-act="explore-derivation"]'));
+    assert.ok(!messages.some(message => message.path === '/api/proof/start'));
+    d.querySelector('[data-act="explore-graph"]').click();
+    assert.equal(d.querySelector('[data-act="graph-detail-picker"]').value, 'local:Demo.floor');
+    d.querySelector('.proof-node[data-kind="imported"]').dispatchEvent(new w.MouseEvent('click', {bubbles: true}));
+    assert.equal(d.querySelector('#graph-detail [data-act="graph-proof-steps"]'), null);
+  } finally { w.close(); }
+});
+
 test('Explore derivation links branches by goal identity and exposes their tactic and context', async () => {
   const snapshot = projectNotebook();
   const trace = goalTrace(snapshot.sha256);
@@ -7162,6 +7185,28 @@ test('Explore derivation handles a single tactic and records gaps in a partial t
     } finally { w.close(); }
   }
 
+});
+
+test('Explore derivation shows source excerpts and line labels for recorded tactics', async () => {
+  const snapshot = projectNotebook();
+  const trace = goalTrace(snapshot.sha256);
+  trace.nodes[0].text = 'calc\n  a + b = b + a := Nat.add_comm a b';
+  trace.nodes[1].text = '  ((2 + 0) + 3) + 0 = 2 + 3 := sum_two_zeros 2 3';
+  trace.nodes[2].text = ']';
+  const w = await renderSnapshot(snapshot, {onProof: () => trace});
+  const d = w.document;
+  try {
+    d.querySelector('[data-mode="graph"]').click();
+    d.querySelector('[data-act="explore-derivation"]').click();
+    d.querySelector('#graph-view [data-act="goal"]').click();
+    await new Promise(resolve => setTimeout(resolve, 30));
+    const step = value => d.querySelector(`[data-act="derivation-step"][value="${value}"]`);
+    assert.equal(step(1).querySelector('code').textContent, 'calc');
+    assert.match(step(2).querySelector('code').textContent, /^\(\(2 \+ 0\).*…$/);
+    assert.match(step(3).textContent, /Line 14/);
+    step(2).click();
+    assert.equal(d.querySelector('.derivation-details .goal-full-tactic code').textContent, trace.nodes[1].text);
+  } finally { w.close(); }
 });
 
 test('Explore derivation refines a scoped wrapper and keeps backtracking tactics opaque', async () => {

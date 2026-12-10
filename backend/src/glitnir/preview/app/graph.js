@@ -3,7 +3,7 @@
 (() => {
   'use strict';
   const workbench = window.glitnirWorkbench;
-  const {$, UI, claimLabel, esc, inlineHTML, projectClaims, recorded, sourceClaimRanges, statusOf, title, walkthroughCompatibility} = workbench;
+  const {$, UI, claimLabel, esc, inlineHTML, linkedPath, projectClaims, recorded, sourceClaimRanges, statusOf, title, walkthroughCompatibility} = workbench;
 
   const shortName = name => String(name).split('.').pop();
   const importedTone = status => ({checked: 'green', refuted: 'red', conditional: 'amber', stale: 'amber', failed: 'red', open: 'blue'})[status] || 'muted';
@@ -133,7 +133,7 @@
       const stale = saved?.current === false || (!project && entry?.status === 'stale');
       const freshness = graphFreshness(saved, data);
       add({id: localId(name), name, label: entry ? claimLabel(entry) : shortName(name), kind: 'local', path: null,
-        fullLabel: name, hasSource: sourceTargets.has(name) || sourceRanges.has(name), sourceLine: sourceRange?.claim ? undefined : sourceRange?.start, hasRecord: Boolean(saved) || !project && hasLegacyRecord,
+        fullLabel: name, hasSource: sourceTargets.has(name) || Boolean(sourceRange), hasProofSteps: Boolean(sourceRange), sourceLine: sourceRange?.claim ? undefined : sourceRange?.start, hasRecord: Boolean(saved) || !project && hasLegacyRecord,
         freshness, statusTone: status.tone, tone: freshness ? 'muted' : stale ? 'amber' : status.key === 'unknown' ? 'muted' : status.tone, status: status.label, stale,
         relationsKnown: project ? Array.isArray(saved?.uses) : hasLegacyRecord && Array.isArray(entry?.uses),
         truncated: project ? saved?.uses_truncated === true : entry?.uses_truncated === true, malformed: false});
@@ -406,6 +406,9 @@
         ? `<button type="button" class="secondary graph-open" data-act="graph-node" data-graph-id="${esc(node.id)}">Show in Notebook</button>`
         : '<p class="small muted">No matching declaration in this file.</p>'
       : !staticPage && node.path ? `<button type="button" class="secondary graph-open" data-act="graph-node" data-graph-id="${esc(node.id)}">Open notebook</button>` : '';
+    const actions = !staticPage && node.hasProofSteps && !linkedPath()
+      ? `<div class="graph-detail-actions">${action}<button type="button" class="secondary" data-act="graph-proof-steps">View proof steps</button></div>`
+      : action;
     let uses = nodeList(node.uses, model, staticPage);
     if (!staticPage && !node.uses.length) {
       if (!node.relationsKnown) uses = node.kind === 'imported' ? 'Dependencies aren’t available here' : 'Dependencies haven’t been recorded';
@@ -418,7 +421,7 @@
     const truncated = node.truncated ? '<p class="small warn-text">The saved check recorded only the first uses; more dependencies may exist.</p>' : '';
     const malformed = node.malformed ? '<p class="small warn-text">Some dependency records could not be read.</p>' : '';
     const unavailable = node.unavailable ? `<p class="small muted">${node.unavailable} recorded reference could not be matched in this notebook.</p>` : '';
-    return `<h3 tabindex="-1">${esc(staticPage ? node.fullLabel || node.name : node.label)}</h3>${action}${graphStatusHTML(node, staticPage)}
+    return `<h3 tabindex="-1">${esc(staticPage ? node.fullLabel || node.name : node.label)}</h3>${actions}${graphStatusHTML(node, staticPage)}
       <dl><dt>Uses</dt><dd>${uses}</dd><dt>Used by</dt><dd>${usedBy}</dd></dl>${truncated}${malformed}${unavailable}`;
   }
 

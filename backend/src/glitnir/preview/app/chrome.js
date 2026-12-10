@@ -1105,9 +1105,13 @@
       case 'explore-graph':
       case 'explore-derivation':
       case 'explore-hoare':
+      case 'graph-proof-steps':
         UI.exploreHoare = b.dataset.act === 'explore-hoare';
-        UI.exploreDerivation = b.dataset.act === 'explore-derivation';
+        UI.exploreDerivation = b.dataset.act === 'explore-derivation' || b.dataset.act === 'graph-proof-steps';
         render();
+        if (b.dataset.act === 'graph-proof-steps') {
+          $('explore-tabs').querySelector('[data-act="explore-derivation"]').focus();
+        }
         break;
       case 'hoare-premise': workbench.selectHoarePremise(b); break;
       case 'derivation-step': workbench.selectDerivationStep(b); break;
