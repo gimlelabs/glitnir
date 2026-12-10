@@ -7158,6 +7158,45 @@ test('Explore starts with tactics in source order and keeps the selected step in
   } finally { w.close(); }
 });
 
+test('Explore Steps groups nested branch markers without repeating their tactic text', async () => {
+  const snapshot = projectNotebook();
+  const trace = goalTrace(snapshot.sha256);
+  const template = trace.nodes[0];
+  const node = (id, parent, start, end, kind, text) => ({...template, id, parent, start, end, kind, text});
+  trace.nodes = [
+    node(0, null, 10, 21, 'tactic', 'constructor'),
+    node(1, null, 24, 55, 'Lean.cdot', '· constructor\n    · exact nested'),
+    node(2, 1, 27, 55, 'tactic', 'constructor\n    · exact nested'),
+    node(3, 2, 40, 55, 'Lean.cdot', '· exact nested'),
+    node(4, 3, 43, 55, 'tactic', 'exact nested'),
+    node(5, null, 58, 74, 'Lean.cdot', '· exact sibling'),
+    node(6, 5, 61, 74, 'tactic', 'exact sibling'),
+  ];
+  const w = await renderSnapshot(snapshot, {onProof: () => trace});
+  const d = w.document;
+  try {
+    d.querySelector('[data-mode="graph"]').click();
+    d.querySelector('[data-act="explore-derivation"]').click();
+    d.querySelector('#graph-view [data-act="goal"]').click();
+    await new Promise(resolve => setTimeout(resolve, 30));
+    const list = d.querySelector('.derivation-step-list');
+    const headings = [...list.querySelectorAll('h3, h4')];
+    assert.deepEqual(headings.map(heading => heading.tagName), ['H3', 'H4', 'H3']);
+    assert.deepEqual(headings.map(heading => heading.textContent.trim()), ['· Branch 1', '· Branch 2', '· Branch 3']);
+    assert.deepEqual([...list.querySelectorAll('button code')].map(code => code.textContent), ['constructor', 'constructor', 'exact nested', 'exact sibling']);
+    const nested = list.querySelector('button[value="5"]');
+    assert.equal(nested.closest('li').dataset.branchDepth, '2');
+    nested.click();
+    assert.match(d.querySelector('.derivation-details').textContent, /Step 3.*exact nested/s);
+    d.querySelector('[data-act="derivation-layout"][data-id="tree"]').click();
+    assert.equal(d.querySelector('.derivation-unlinked button[value="5"]').getAttribute('aria-pressed'), 'true');
+    assert.match(d.querySelector('.derivation-details').textContent, /Step 3.*exact nested/s);
+    d.querySelector('[data-act="derivation-layout"][data-id="steps"]').click();
+    d.querySelector('.derivation-branch-heading button[value="4"]').click();
+    assert.match(d.querySelector('.derivation-details').textContent, /Branch 2.*· exact nested/s);
+  } finally { w.close(); }
+});
+
 test('Explore derivation links branches by goal identity and exposes their tactic and context', async () => {
   const snapshot = projectNotebook();
   const trace = goalTrace(snapshot.sha256);

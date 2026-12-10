@@ -856,6 +856,15 @@ button.file.help-icon{width:auto;height:auto;border:0;border-radius:3px;padding:
   display: grid; gap: .3rem; max-height: 70vh; overflow: auto; margin: 0;
   padding: .3rem; list-style: none;
 }
+.derivation-step-list li { min-width: 0; margin-inline-start: calc(var(--branch-depth, 0) * clamp(.4rem, 2vw, .9rem)); }
+.derivation-step-list [data-branch-depth="1"] { --branch-depth: 1; }
+.derivation-step-list [data-branch-depth="2"] { --branch-depth: 2; }
+.derivation-step-list [data-branch-depth="3"] { --branch-depth: 3; }
+.derivation-step-list [data-branch-depth="4"] { --branch-depth: 4; }
+.derivation-step-list [data-branch-depth="5"] { --branch-depth: 5; }
+.derivation-branch-heading { margin: 0; font-size: inherit; }
+.derivation-branch-button { width: 100%; justify-content: flex-start; font-weight: 600; background: var(--chrome); }
+.derivation-branch-button span { margin-inline-end: .3em; }
 .derivation-step-list .derivation-list-step {
   display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline;
   gap: .6rem; width: 100%; text-align: start;
