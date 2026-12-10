@@ -1,10 +1,11 @@
-// Explore renders the saved tactic observations as inference bars.
+// Explore shows saved tactic observations in source order or as inference bars.
 (() => {
   'use strict';
   const workbench = window.glitnirWorkbench;
   const {$, UI, claim, esc, goalBlocksHTML, goalSourceHTML, lineLinkHTML, projectMode, proofGoalsHTML, sourceClaimRanges} = workbench;
   const SCOPED_WRAPPERS = new Set(['Lean.Parser.Tactic.case', 'Lean.Parser.Tactic.allGoals']);
   let position, renderedHTML;
+  let showTree = false;
 
   const hasExploreDerivation = () => projectMode() && !UI.data.walkthrough && sourceClaimRanges(UI.data.cells).size > 0;
 
@@ -191,9 +192,12 @@
     const exact = inRange.filter(node => node.declaration === claim.name);
     const nodes = exact.length ? exact : inRange;
     if (!nodes.length) return '<p class="muted">No tactics were captured for this claim. It may use a term proof.</p>';
-    const {roots, unlinked} = derivation(nodes);
-    const firstStep = roots.find(goal => goal.step)?.step ?? 1;
-    const step = position?.key === key ? position.step : firstStep;
+    // Keep the observation order for reconstructing goals. Use source offsets
+    // only for the reading order and the numbers shown in both views.
+    const sourceOrder = nodes.map((_, index) => index + 1).sort((a, b) => nodes[a - 1].start - nodes[b - 1].start);
+    const stepNumbers = new Map(sourceOrder.map((value, index) => [value, index + 1]));
+    const step = position?.key === key ? position.step : sourceOrder[0];
+    const stepNumber = stepNumbers.get(step);
     const node = nodes[step - 1];
     const button = (value, css) => {
       const tactic = nodes[value - 1];
@@ -202,17 +206,27 @@
       const excerpt = characters.length > 36 ? characters.slice(0, 36).join('') + '…' : firstLine;
       const label = /[\p{L}\p{N}]/u.test(firstLine)
         ? `<code>${esc(excerpt)}</code>` : `<span class="small muted">Line ${tactic.range.start.line}</span>`;
-      return `<button type="button" class="secondary ${css}" data-act="derivation-step" value="${value}" aria-pressed="${step === value}" aria-controls="derivation-details"><span class="small">Step ${value}</span> ${label}</button>`;
+      return `<button type="button" class="secondary ${css}" data-act="derivation-step" value="${value}" aria-pressed="${step === value}" aria-controls="derivation-details"><span class="small">Step ${stepNumbers.get(value)}</span> ${label}</button>`;
     };
-    const extra = unlinked.length ? `<section class="derivation-unlinked"><h4>Other tactics in the recording</h4><ul>${unlinked.map(item =>
-      `<li>${button(item.step, '')} <span class="small muted">${item.note}</span></li>`).join('')}</ul></section>` : '';
+    let browser, extra = '';
+    if (showTree) {
+      const {roots, unlinked} = derivation(nodes);
+      browser = `<p class="small muted">The original goal is at the bottom, with its subgoals above.</p>
+        <div class="derivation-steps-region derivation-tree" tabindex="0" role="region" aria-label="Tactic derivation">${treeHTML(roots, button) || '<p class="muted">No starting goals were captured.</p>'}</div>`;
+      unlinked.sort((a, b) => stepNumbers.get(a.step) - stepNumbers.get(b.step));
+      if (unlinked.length) extra = `<section class="derivation-unlinked"><h4>Other tactics in the recording</h4><ul>${unlinked.map(item =>
+        `<li>${button(item.step, '')} <span class="small muted">${item.note}</span></li>`).join('')}</ul></section>`;
+    } else {
+      browser = `<ol class="derivation-steps-region derivation-step-list" role="list" aria-label="Tactics in source order">${sourceOrder.map(value => `<li>${button(value, 'derivation-list-step')}</li>`).join('')}</ol>`;
+    }
     const partial = trace.status === 'partial' ? '<p class="note-line" data-tone="amber">Lean reported errors. This recording may be incomplete.</p>' : '';
     const empty = '<p class="small muted">No goals captured.</p>';
     return `${partial}<div class="derivation-layout"><div class="derivation-diagram">
-      <p class="small muted derivation-selection"><span role="status">Selected step ${step} · line ${node.range.start.line}</span> <button type="button" class="ghost" data-act="derivation-details">Jump to step details</button></p>
-      <div class="derivation-tree" tabindex="0" role="region" aria-label="Tactic derivation">${treeHTML(roots, button) || '<p class="muted">No starting goals were captured.</p>'}</div></div>
+      <div class="tabs derivation-layout-toggle" role="group" aria-label="Proof step view"><button type="button" class="secondary" data-act="derivation-layout" data-id="steps" aria-pressed="${!showTree}">Steps</button><button type="button" class="secondary" data-act="derivation-layout" data-id="tree" aria-pressed="${showTree}">Tree</button></div>
+      <p class="small muted derivation-selection"><span role="status">Selected step ${stepNumber} · line ${node.range.start.line}</span> <button type="button" class="ghost" data-act="derivation-details">Jump to step details</button></p>
+      ${browser}</div>
       <section class="derivation-details" id="derivation-details" aria-label="Selected tactic">
-        <div class="goal-tactic-heading"><h4 tabindex="-1">Step ${step}</h4>${goalSourceHTML(trace, node)}</div>
+        <div class="goal-tactic-heading"><h4 tabindex="-1">Step ${stepNumber}</h4>${goalSourceHTML(trace, node)}</div>
         <pre class="goal-full-tactic"><code>${esc(node.text)}</code></pre>
         <h5>Goals before</h5>${goalBlocksHTML(node.before, empty)}
         <h5>Goals after</h5>${goalBlocksHTML(node.after, empty)}
@@ -228,24 +242,32 @@
     const picker = cells.size === 1 && cell ? `<div class="derivation-target"><span>Proof of</span><code>${esc(name)}</code></div>`
       : `<label>Choose a theorem or lemma <${pickerTag} data-act="derivation-claim">${cell ? '' : '<option value="" selected disabled>Choose a declaration</option>'}${options}</${pickerTag}></label>`;
     const header = action => `<header><div><h2>Derivation</h2>
-      <p>Read from the original goal at the bottom to its subgoals above. Select a tactic to see its source and goals.</p></div>
+      <p>Select a tactic to see its source and goals.</p></div>
       <div class="derivation-controls">${picker}${action}</div></header>`;
     const body = cell ? proofGoalsHTML(claim(name) || {name}, {start_line: cell.start, end_line: cell.end}, stepsHTML, header)
       : header('') + '<p class="muted">Choose a theorem or lemma in this notebook to see its derivation.</p>';
     const html = `<section class="proof-graph-view derivation-view" aria-label="Derivation">${body}</section>`;
     if (renderedHTML === html && root.querySelector('.derivation-view')) return;
-    const tree = root.querySelector('.derivation-tree');
-    const key = tree?.closest('.goal-results')?.dataset.goalKey;
-    const scroll = tree ? [tree.scrollLeft, tree.scrollTop] : null;
-    const focused = tree && document.activeElement === tree;
+    const previous = root.querySelector('.derivation-steps-region');
+    const key = previous?.closest('.goal-results')?.dataset.goalKey;
+    const scroll = previous ? [previous.scrollLeft, previous.scrollTop] : null;
+    const focused = previous && document.activeElement === previous;
     root.innerHTML = html;
     renderedHTML = html;
-    const next = root.querySelector('.derivation-tree');
-    if (next && key === next.closest('.goal-results')?.dataset.goalKey) {
+    const next = root.querySelector('.derivation-steps-region');
+    if (next && previous?.tagName === next.tagName && key === next.closest('.goal-results')?.dataset.goalKey) {
       [next.scrollLeft, next.scrollTop] = scroll;
       if (focused) next.focus({preventScroll: true});
     } else if (next) {
-      next.scrollTop = next.scrollHeight;
+      if (showTree) next.scrollTop = next.scrollHeight;
+      const selected = next.querySelector('[data-act="derivation-step"][aria-pressed="true"]');
+      if (selected) {
+        // Reveal the step inside its pane without moving the focused toggle.
+        const viewport = next.getBoundingClientRect();
+        const bounds = selected.getBoundingClientRect();
+        next.scrollTop += Math.min(0, bounds.top - viewport.top) + Math.max(0, bounds.bottom - viewport.bottom);
+        next.scrollLeft += Math.min(0, bounds.left - viewport.left) + Math.max(0, bounds.right - viewport.right);
+      }
     }
   }
 
@@ -256,5 +278,10 @@
     workbench.render();
   }
 
-  Object.assign(workbench, {hasExploreDerivation, renderDerivation, selectDerivationStep, selectedHoareClaim, renderHoareProof, selectHoarePremise});
+  function selectDerivationLayout(button) {
+    showTree = button.dataset.id === 'tree';
+    workbench.render();
+  }
+
+  Object.assign(workbench, {hasExploreDerivation, renderDerivation, selectDerivationLayout, selectDerivationStep, selectedHoareClaim, renderHoareProof, selectHoarePremise});
 })();

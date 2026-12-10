@@ -851,6 +851,15 @@ button.file.help-icon{width:auto;height:auto;border:0;border-radius:3px;padding:
 .derivation-view .goal-results { max-height: none; overflow: visible; }
 .derivation-layout { display: grid; grid-template-columns: minmax(0, 2fr) minmax(16rem, 1fr); gap: 1rem; align-items: start; }
 .derivation-diagram, .derivation-details { min-width: 0; }
+.derivation-layout-toggle { margin-bottom: .5rem; }
+.derivation-step-list {
+  display: grid; gap: .3rem; max-height: 70vh; overflow: auto; margin: 0;
+  padding: .3rem; list-style: none;
+}
+.derivation-step-list .derivation-list-step {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline;
+  gap: .6rem; width: 100%; text-align: start;
+}
 .derivation-tree {
   overflow: auto; max-height: 70vh; padding: 1rem; border: 1px solid var(--border);
   border-radius: .45rem; display: grid; justify-items: safe center; gap: 1rem;
@@ -862,6 +871,7 @@ button.file.help-icon{width:auto;height:auto;border:0;border-radius:3px;padding:
   display: inline-block; max-inline-size: min(25ch, 50vw); overflow-wrap: anywhere;
   white-space: normal; text-align: start; vertical-align: middle;
 }
+.derivation-step-list .derivation-list-step code { max-inline-size: 100%; }
 .derivation-conclusion { border-top: 1px solid currentColor; padding: .35rem .4rem .1rem; text-align: center; }
 .derivation-conclusion code, .derivation-gap code { display: inline-block; max-width: 25ch; overflow-wrap: anywhere; white-space: pre-wrap; }
 .derivation-gap { display: grid; justify-items: center; align-content: end; padding: .25rem; }

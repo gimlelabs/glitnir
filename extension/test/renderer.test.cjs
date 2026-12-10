@@ -7121,6 +7121,43 @@ test('Claim graph opens proof steps for the selected local claim without startin
   } finally { w.close(); }
 });
 
+test('Explore starts with tactics in source order and keeps the selected step in the tree', async () => {
+  const snapshot = projectNotebook();
+  const trace = goalTrace(snapshot.sha256);
+  const [split, right, left] = trace.nodes;
+  Object.assign(split, {text: 'constructor', before: ['⊢ P ∧ P'], after: ['⊢ P', '⊢ P'], before_ids: ['root'], after_ids: ['left', 'right']});
+  Object.assign(right, {start: 30, end: 35, text: 'apply helper', before: ['⊢ P', '⊢ P'], after: ['⊢ Q', '⊢ P'], before_ids: ['right', 'left'], after_ids: ['subgoal', 'left'], parent: null});
+  Object.assign(left, {start: 10, end: 15, text: 'exact subgoalProof', before: ['⊢ Q', '⊢ P'], after: ['⊢ P'], before_ids: ['subgoal', 'left'], after_ids: ['left'], parent: null});
+  const messages = [];
+  const w = await renderSnapshot(snapshot, {onProof: () => trace, onMessage: message => messages.push(message)});
+  const d = w.document;
+  try {
+    d.querySelector('[data-mode="graph"]').click();
+    d.querySelector('[data-act="explore-derivation"]').click();
+    d.querySelector('#graph-view [data-act="goal"]').click();
+    await new Promise(resolve => setTimeout(resolve, 30));
+    const proofRequests = () => messages.filter(message => message.path?.startsWith('/api/proof/')).map(message => message.path);
+    assert.deepEqual(proofRequests(), ['/api/proof/trace']);
+    const control = id => d.querySelector(`[data-act="derivation-layout"][data-id="${id}"]`);
+    assert.equal(control('steps')?.getAttribute('aria-pressed'), 'true');
+    assert.equal(d.querySelector('.derivation-tree'), null);
+    const steps = [...d.querySelectorAll('.derivation-step-list [data-act="derivation-step"]')];
+    assert.deepEqual(steps.map(button => button.querySelector('code').textContent), ['constructor', 'exact subgoalProof', 'apply helper']);
+    steps[1].focus();
+    steps[1].click();
+    assert.match(d.querySelector('.derivation-details').textContent, /Step 2.*exact subgoalProof/s);
+    control('tree').focus();
+    control('tree').click();
+    assert.equal(d.activeElement, control('tree'));
+    const tree = d.querySelector('.derivation-tree');
+    assert.equal(tree.querySelectorAll('.derivation-premises .derivation-inference').length, 2);
+    assert.match(tree.querySelector('button[aria-pressed="true"]').textContent, /Step 2.*exact subgoalProof/);
+    control('steps').click();
+    assert.match(d.querySelector('.derivation-step-list button[aria-pressed="true"]').textContent, /Step 2.*exact subgoalProof/);
+    assert.deepEqual(proofRequests(), ['/api/proof/trace'], 'both views reuse the same recording');
+  } finally { w.close(); }
+});
+
 test('Explore derivation links branches by goal identity and exposes their tactic and context', async () => {
   const snapshot = projectNotebook();
   const trace = goalTrace(snapshot.sha256);
@@ -7143,6 +7180,7 @@ test('Explore derivation links branches by goal identity and exposes their tacti
     assert.equal(derivationTab.getAttribute('aria-pressed'), 'true');
     d.querySelector('#graph-view [data-act="goal"]').click();
     await new Promise(r => setTimeout(r, 30));
+    d.querySelector('[data-act="derivation-layout"][data-id="tree"]').click();
     const tree = d.querySelector('.derivation-tree');
     const steps = [...tree.querySelectorAll('[data-act="derivation-step"]')];
     assert.deepEqual(steps.map(button => button.value), ['3', '2', '1']);
@@ -7176,6 +7214,7 @@ test('Explore derivation handles a single tactic and records gaps in a partial t
       d.querySelector('[data-act="explore-derivation"]').click();
       d.querySelector('#graph-view [data-act="goal"]').click();
       await new Promise(r => setTimeout(r, 30));
+      d.querySelector('[data-act="derivation-layout"][data-id="tree"]').click();
       assert.equal(d.querySelectorAll('.derivation-tree [data-act="derivation-step"]').length, 1);
       assert.equal(Boolean(d.querySelector('.derivation-gap')), partial);
       if (partial) {
@@ -7227,6 +7266,7 @@ test('Explore derivation refines a scoped wrapper and keeps backtracking tactics
       d.querySelector('[data-act="explore-derivation"]').click();
       d.querySelector('#graph-view [data-act="goal"]').click();
       await new Promise(r => setTimeout(r, 30));
+      d.querySelector('[data-act="derivation-layout"][data-id="tree"]').click();
       const steps = [...d.querySelectorAll('.derivation-tree [data-act="derivation-step"]')];
       assert.deepEqual(steps.map(button => button.value), wrapper === 'allGoals' ? ['3', '4', '1'] : ['1']);
       assert.match(d.querySelector('.derivation-unlinked').textContent, wrapper === 'allGoals' ? /Enclosing tactic/ : /Goal link unavailable/);
@@ -7258,6 +7298,7 @@ test('Explore keeps a long linear derivation in one column', async () => {
     d.querySelector('[data-act="explore-derivation"]').click();
     d.querySelector('#graph-view [data-act="goal"]').click();
     await new Promise(r => setTimeout(r, 30));
+    d.querySelector('[data-act="derivation-layout"][data-id="tree"]').click();
     const tree = d.querySelector('.derivation-tree');
     assert.equal(tree.querySelectorAll('.derivation-inference').length, 1);
     assert.equal(tree.querySelectorAll('[data-act="derivation-step"]').length, 320);
