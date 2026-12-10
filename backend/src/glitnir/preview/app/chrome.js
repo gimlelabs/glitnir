@@ -1114,6 +1114,7 @@
         }
         break;
       case 'hoare-premise': workbench.selectHoarePremise(b); break;
+      case 'derivation-layout': workbench.selectDerivationLayout(b); break;
       case 'derivation-step': workbench.selectDerivationStep(b); break;
       case 'derivation-details': {
         const heading = $(id || 'derivation-details')?.querySelector('h4');
