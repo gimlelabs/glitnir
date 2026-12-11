@@ -1,0 +1,5 @@
+name = "glitnir_starter"
+defaultTargets = ["Notebook"]
+
+[[lean_lib]]
+name = "Notebook"

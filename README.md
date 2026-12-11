@@ -1,9 +1,10 @@
 # Glitnir
 
-Glitnir is a VS Code extension for reading and checking Lean notebooks.
-A notebook is a `.lean` file with Markdown in `/-! … -/` comments. Open it
-in Glitnir to read the explanation alongside the statements and proofs.
-Try this in `AddingZero.lean`.
+Read, explore and check Lean proofs beside their explanations. A Glitnir notebook
+is a `.lean` file with Markdown in `/-! … -/` comments. You and your coding
+agent can edit the same file.
+
+![Glitnir Explore shows nested proof steps and the selected tactic’s goals](https://raw.githubusercontent.com/gimlelabs/glitnir/main/docs/images/glitnir-proof-steps.png)
 
 ```lean
 /-!
@@ -20,21 +21,33 @@ theorem addingZero (n : Nat) : n + 0 = n := by
 
 ## Install
 
-Glitnir runs in local VS Code on macOS and Linux. It needs Python 3.12 or
-newer. To check a notebook, use Lean 4.36.0.
+Glitnir runs in local VS Code on macOS and Linux with Python 3.12 or newer.
+Checking and recording proof steps require Lean 4.36.0.
+Try the [starter notebook](https://github.com/gimlelabs/glitnir/tree/main/examples/starter)
+if you need a Lean file.
 
-[Install Glitnir from the VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=gimle.glitnirvs). You can also
-install a VSIX from [GitHub Releases](https://github.com/gimlelabs/glitnir/releases).
+1. Install [**Glitnir Notebooks**](https://marketplace.visualstudio.com/items?itemName=gimle.glitnirvs) (`gimle.glitnirvs`).
+2. Open a `.lean` file in a trusted workspace. Run **Glitnir: Set Up Environment**
+   from the Command Palette, then choose **Set Up** to install the matching backend.
+3. Right-click the file in Explorer and choose **Open in Glitnir**.
+
+For manual installation with the VSIX and matching wheel, see the
+[setup guide](https://github.com/gimlelabs/glitnir/blob/main/extension/media/setup.md).
 
 ## Use it
 
-Right-click a `.lean` file and choose **Open in Glitnir**.
+- **Check** records Lean's verdict. **Input verification** reports whether the
+  saved result still applies.
+- In **Explore**, select a claim and choose **View proof steps**. Choose
+  **Show proof steps** if there’s no recording yet. Follow tactics in **Steps**
+  or switch to **Tree** to see how goals branch.
+- Use **Go to line** in **Source** to jump to a line. Press Enter on a line
+  number to open it in **Notebook**.
 
-- **Check** runs Lean and records each claim's verdict. Freshness
-  tells you separately whether the saved result still applies.
-- **Show proof steps** opens the recorded tactic steps and goals for a claim.
-- **Explore** follows claim relationships or a notebook's authored walkthrough.
+Run **Glitnir: Set Up Coding Agent** to install the bundled `glitnir-notebooks`
+skill for Codex or Claude Code.
 
 [User guide](https://github.com/gimlelabs/glitnir/blob/main/docs/guide.md) ·
-[Notebook authoring](https://github.com/gimlelabs/glitnir/blob/main/skills/glitnir-notebooks/SKILL.md) ·
+[Coding agent setup](https://github.com/gimlelabs/glitnir/blob/main/docs/guide.md#coding-agents) ·
+[Release notes](https://github.com/gimlelabs/glitnir/releases/latest) ·
 [Development](https://github.com/gimlelabs/glitnir/blob/main/DEVELOPMENT.md)

@@ -10,6 +10,8 @@ Right-click a `.lean` file in Explorer and choose **Open in Glitnir**, or run
 - **Notebook** renders the explanations and claim cards. Select a claim to open
   its Inspector. Use Contents or **Find a claim** to jump to a statement.
 - **Source** shows the saved Lean file. **Edit in VS Code** opens the source editor.
+  Use **Go to line** to focus a line number. Use the up and down arrow keys to
+  move between visible lines and Enter to open a line in **Notebook**.
 - **Explore** shows recorded claim relationships and any authored proof atlas.
 
 Saving refreshes the preview. **More → Follow live edits** controls whether it
@@ -26,9 +28,9 @@ For Mathlib, run `lake exe cache get` before building.
 
 | Claim status | Meaning |
 | --- | --- |
-| **checked** | The proof uses only Lean's standard axioms. |
-| **admitted** | The proof depends on `sorry`. |
-| **assumptions** | The proof depends on extra axioms. Inspect the list. |
+| **Kernel checked** | The proof uses only Lean's standard axioms. |
+| **Contains sorry** | The proof depends on `sorry`. |
+| **Additional assumptions** | The proof depends on extra axioms. Inspect the list. |
 
 Select a claim and choose **Check lines 1–…** to check through that claim.
 Save your edits before using this action. Later claims retain their prior results,
@@ -41,8 +43,10 @@ Glitnir saves the verdicts in `<Notebook>.glitnir.json`. Its optional
 Keep the notebook and verdicts together in Git. The input map is regenerable
 and can be large. Without it, readers see **Unverified** until they check the file.
 
-Freshness is separate from the verdict. The preview compares inputs in the
-background without rerunning Lean. Each comparison is a sample.
+**Last check** summarizes Lean's saved verdicts. **Input verification** reports
+what Glitnir can establish about whether those verdicts apply to the current
+inputs. The preview compares inputs in the background without rerunning Lean.
+Each comparison is a sample.
 
 | Freshness | Meaning |
 | --- | --- |
@@ -67,7 +71,14 @@ replay program or environment format can invalidate saved results and caches.
 ## Inspecting a proof
 
 Select a claim and choose **Show proof steps** to see its tactics and the goals
-before and after each step. Use **Refresh** to record the proof again. The latest ready or partial recording lives in
+before and after each step. In **Explore → Claim graph**, select a claim and
+choose **View proof steps** to open its **Derivation**. If it has no recording
+yet, choose **Show proof steps** there. **Steps** lists tactics in source order
+with nested branch headings. **Tree** shows how goals branch. Select a tactic
+to see its source and goals. In a narrow **Steps** pane, use **Details** and
+**Back to steps** to move between the tactic and its goals.
+
+Use **Refresh** to record the proof again. The latest ready or partial recording lives in
 `<Notebook>.glitnir-observations.json`. Glitnir compares recorded inputs before
 showing matched goals. Stale goals stay hidden. Loose-file observations are
 historical. Review tactic text, goals and diagnostics for source or local paths
