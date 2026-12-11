@@ -897,6 +897,22 @@
     return exportHTML();
   };
 
+  if (window.glitnirHost?.giveFeedback) {
+    const menu = $('notebook-view-options');
+    const feedback = document.createElement('button');
+    feedback.type = 'button';
+    feedback.id = 'give-feedback';
+    feedback.textContent = 'Give feedback…';
+    feedback.title = 'Open Glitnir issues on GitHub';
+    feedback.onclick = () => {
+      menu.open = false;
+      $('history').open = false;
+      menu.querySelector('summary').focus({preventScroll: true});
+      window.glitnirHost.giveFeedback();
+    };
+    menu.querySelector('.notebook-preferences').before(feedback);
+  }
+
   // ----- keyboard shortcuts ------------------------------------------------------
   // The one list of shortcuts: the help dialog is drawn from it, and the
   // user guide's table (docs/guide.md) must match it (a test compares them).

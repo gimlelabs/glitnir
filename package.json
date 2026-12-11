@@ -46,6 +46,11 @@
   "contributes": {
     "commands": [
       {
+        "command": "glitnir.giveFeedback",
+        "title": "Give feedback…",
+        "category": "Glitnir"
+      },
+      {
         "command": "glitnir.openPreview",
         "title": "Open in Glitnir",
         "category": "Glitnir",

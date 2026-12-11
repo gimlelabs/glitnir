@@ -101,7 +101,10 @@ test('preview tabs deduplicate, restrict dirty-file checks and reject injected r
     },
     commands: {
       registerCommand: (name, fn) => { commands.set(name, fn); return {}; },
-      executeCommand: async (...args) => { editorCommands.push(args); },
+      executeCommand: async (name, ...args) => {
+        editorCommands.push([name, ...args]);
+        return commands.get(name)?.(...args);
+      },
     },
   };
   const load = Module._load;
@@ -184,6 +187,14 @@ test('preview tabs deduplicate, restrict dirty-file checks and reject injected r
     await assert.rejects(panel.receive({type: 'external', href}), /Invalid external link/);
   }
   assert.equal(externalUris.length, 2, 'invalid schemes and malformed links never reach VS Code');
+  const feedback = 'https://github.com/gimlelabs/glitnir/issues/new/choose';
+  const contribution = require('../../package.json').contributes.commands.find(item => item.command === 'glitnir.giveFeedback');
+  assert.equal(contribution?.category, 'Glitnir');
+  assert.equal(contribution?.title, 'Give feedback…');
+  await commands.get('glitnir.giveFeedback')();
+  await panels[0].receive({type: 'giveFeedback', href: 'https://example.com/ignored'});
+  assert.deepEqual(externalUris.slice(2), [feedback, feedback]);
+  assert.deepEqual(editorCommands.at(-1), ['glitnir.giveFeedback']);
   assert.equal(servers[0].requests.length, 0, 'copying never executes or sends the command to the backend');
   documents[0].isDirty = true; events.change();
   assert.deepEqual(panel.messages.at(-1), {type: 'editorState', dirty: true});

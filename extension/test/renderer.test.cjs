@@ -64,6 +64,14 @@ test('the shared renderer loads through the bridge and keeps unsaved checks off 
     for (const name of rendererScripts(media, {bridge: true})) window.eval(readFileSync(path.join(media, name), 'utf8'));
     await new Promise(resolve => setTimeout(resolve, 60));
     assert.equal(window.document.getElementById('title').textContent, 'Example');
+    const more = window.document.getElementById('notebook-view-options');
+    const feedback = more.querySelector('#give-feedback');
+    assert.equal(feedback?.hidden, false);
+    more.open = true;
+    feedback.click();
+    assert.equal(more.open, false);
+    assert.equal(requests.at(-1).type, 'giveFeedback');
+    assert.deepEqual(Object.keys(requests.at(-1)), ['type']);
     assert.match(window.document.getElementById('doc').textContent, /A saved notebook/);
     assert.match(window.document.querySelector('#doc .figure img').src, /^data:image\/svg\+xml;base64,/);
     assert.deepEqual(requests.filter(item => item.path?.startsWith('/asset')).map(item => item.path), [`/asset?path=assets%2Fa.svg&sha256=${'b'.repeat(64)}`]);

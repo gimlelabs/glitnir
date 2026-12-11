@@ -1,0 +1,20 @@
+name: Feature request
+description: Suggest an improvement to Glitnir Notebooks for VS Code.
+body:
+  - type: markdown
+    attributes:
+      value: This issue is public. Share examples using public or synthetic Lean code.
+  - type: textarea
+    id: goal
+    attributes:
+      label: What are you trying to do?
+      description: Describe your workflow and where you get stuck.
+    validations:
+      required: true
+  - type: textarea
+    id: improvement
+    attributes:
+      label: What would make it easier?
+      description: Describe what you would like Glitnir to do.
+    validations:
+      required: true
