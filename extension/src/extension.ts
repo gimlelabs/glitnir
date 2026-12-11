@@ -287,6 +287,10 @@ export function activate(context: vscode.ExtensionContext) {
         }
         return;
       }
+      if (message.type === 'giveFeedback') {
+        await vscode.commands.executeCommand('glitnir.giveFeedback');
+        return;
+      }
       if (message.type === 'external') {
         try {
           if (typeof message.href !== 'string' || message.href.length > 4096 || /\s/.test(message.href)) throw new Error();
@@ -498,6 +502,13 @@ export function activate(context: vscode.ExtensionContext) {
         }
       }
       if (closed) void vscode.window.showInformationMessage('Glitnir environment settings changed. Open the preview again to use them.');
+    }),
+    vscode.commands.registerCommand('glitnir.giveFeedback', async () => {
+      try {
+        const opened = await vscode.env.openExternal(vscode.Uri.parse('https://github.com/gimlelabs/glitnir/issues/new/choose'));
+        if (opened) return;
+      } catch { /* The browser may be unavailable. */ }
+      void vscode.window.showErrorMessage('Could not open GitHub. Visit github.com/gimlelabs/glitnir/issues to give feedback.');
     }),
     vscode.commands.registerCommand('glitnir.setupAgent', async () => {
       try { await setupAgent(context); } catch (error) { void vscode.window.showErrorMessage(String(error)); }
