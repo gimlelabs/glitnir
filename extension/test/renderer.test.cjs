@@ -7745,3 +7745,84 @@ test('offline reading links matched branch goals to claims and source, omitting 
     assert.equal((await exported('export-goals')).querySelector('#derivation'), null);
   } finally { window.close(); }
 });
+
+test('linked graph expands only reachable recorded claims, without navigation or export changes', async () => {
+  const {main, linked} = notebooksWithUses();
+  linked.preview.linked.compared = true;
+  linked.project_claims[0].uses.push({module: 'ThreeState', name: 'base', in_notebook: true});
+  linked.project_claims.push({name: 'base', current: null, uses: []}, {name: 'unrelated', uses: []});
+  const requests = [];
+  const w = await renderSnapshot(main, {onLinked: path => { requests.push(path); return {json: linked}; }});
+  const d = w.document;
+  try {
+    d.querySelector('[data-mode="graph"]').click();
+    const select = id => d.querySelector('.proof-node[data-graph-id="' + id + '"]').dispatchEvent(new w.MouseEvent('click', {bubbles:true}));
+    select('import:Gone:Gone.lemma');
+    assert.equal(d.querySelector('[data-act="graph-expand"]'), null);
+    select('import:ThreeState:settled');
+    assert.deepEqual(requests, []);
+    d.querySelector('[data-act="graph-expand"]').click();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.deepEqual(requests, ['/api/linked?path=ThreeState.lean']);
+    assert.ok(d.querySelector('[data-from="import:ThreeState:first"][data-to="import:ThreeState:settled"]'));
+    assert.ok(d.querySelector('[data-from="import:ThreeState:base"][data-to="import:ThreeState:first"]'));
+    assert.ok(!d.querySelector('[data-graph-id="import:ThreeState:unrelated"]'));
+    assert.ok(!d.body.classList.contains('glitnir-linked-view'));
+    assert.doesNotMatch(w.glitnirWorkbench.proofGraphHTML(w.glitnirWorkbench.UI.data, {staticPage:true}), /ThreeState:first/);
+    select('import:ThreeState:first');
+    assert.equal(d.querySelector('#graph-detail .graph-relation').title, 'ThreeState:base');
+    d.querySelector('[data-act="graph-collapse"]').click();
+    assert.ok(!d.querySelector('[data-graph-id="import:ThreeState:first"]'));
+    assert.equal(d.querySelector('.proof-node.chosen').dataset.graphId, 'import:ThreeState:settled');
+  } finally { w.close(); }
+});
+
+test('linked graph handles unavailable or unrelated records without changing the open notebook', async () => {
+  const {main, linked} = notebooksWithUses();
+  linked.preview.linked.compared = false;
+  const w = await renderSnapshot(main, {onLinked: () => ({json: linked})});
+  const d = w.document;
+  try {
+    d.querySelector('[data-mode="graph"]').click();
+    d.querySelector('.proof-node[data-graph-id="import:ThreeState:settled"]').dispatchEvent(new w.MouseEvent('click', {bubbles:true}));
+    d.querySelector('[data-act="graph-expand"]').click();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.match(d.querySelector('#graph-detail').textContent, /No matching dependency record/);
+    assert.ok(!d.querySelector('[data-graph-id="import:ThreeState:first"]'));
+    assert.ok(d.querySelector('#graph-detail [data-act="graph-node"]'));
+  } finally { w.close(); }
+});
+
+test('linked graph keeps stale and legacy claims distinct and respects keyboard focus', async () => {
+  const {main, linked} = notebooksWithUses();
+  linked.preview.linked.compared = true;
+  linked.project_claims[1].current = false;
+  delete linked.project_claims[0].uses;
+  let finish;
+  const w = await renderSnapshot(main, {onLinked: () => new Promise(resolve => { finish = resolve; })});
+  const d = w.document;
+  try {
+    d.querySelector('[data-mode="graph"]').click();
+    const select = name => d.querySelector('.proof-node[data-graph-id="import:ThreeState:' + name + '"]').dispatchEvent(new w.MouseEvent('click', {bubbles:true}));
+    select('settled');
+    const trigger = d.querySelector('[data-act="graph-expand"]');
+    trigger.focus();
+    trigger.click();
+    assert.equal(d.activeElement.dataset.act, 'graph-expand');
+    d.querySelector('[data-act="graph-detail-picker"]').focus();
+    finish({json: linked});
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(d.activeElement.dataset.act, 'graph-detail-picker');
+    assert.match(d.querySelector('#graph-detail').textContent, /out of date/);
+    select('first');
+    assert.equal(d.querySelector('[data-act="graph-expand"]'), null);
+    assert.match(d.querySelector('#graph-detail').textContent, /Open notebook.*aren’t available/s);
+    d.querySelector('[data-act="graph-collapse"]').click();
+    d.querySelector('[data-act="graph-expand"]').click();
+    d.dispatchEvent(new w.Event('glitnir-environment-changed'));
+    finish({json: linked});
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.ok(!d.querySelector('[data-act="graph-collapse"]'));
+    assert.match(d.querySelector('#graph-detail').textContent, /Show dependencies/);
+  } finally { w.close(); }
+});

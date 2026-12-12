@@ -3,8 +3,8 @@
   'use strict';
   const workbench = window.glitnirWorkbench;
   const {$, API, HOST, LABEL, UI, assetPath, breakableName, cancelCheck, cancelGoals, cancelInspection,
-    cancelView, cellView, checkBusy, checkProject, checking, claim, claimLabel, claims, closeDiagram,
-    currencyNoted, currencyText, decisionAction, diagramAction, editGoalSource, esc, fetch, heldRendering, helpHTML, images,
+    cancelView, cellView, checkBusy, checkProject, checking, claim, claimLabel, claims, closeDiagram, collapseGraph,
+    currencyNoted, currencyText, decisionAction, diagramAction, editGoalSource, esc, expandGraph, fetch, heldRendering, helpHTML, images,
     graphNode, hasExploreDerivation, inlineHTML, inspectGoals, inspectProject, inspecting, inspection, leanOff, linkedPath, load, loadImage,
     markLiveChanges, namespaceScopes, openNotebook, openSource, projectCheckHTML, projectResolutionHTML,
     proofGraphHTML, proofProgressHTML, proofSections, readingFolds, recorded, reduced, renderDiagramDialog, renderDoc, renderInspector,
@@ -1269,6 +1269,8 @@
         break;
       }
       case 'derivation-back': workbench.returnToTactic(); break;
+      case 'graph-expand': void expandGraph(); break;
+      case 'graph-collapse': collapseGraph(); break;
       case 'graph-select': {
         const node = graphNode(b.dataset.graphId);
         if (!node) break;

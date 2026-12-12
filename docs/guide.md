@@ -27,6 +27,12 @@ by section. When there are no recorded links, the list replaces the diagram.
 **Read explanation** jumps to a matching numbered heading when the match is
 unique. A heading match does not establish a proof dependency.
 
+Select an imported claim and choose **Show dependencies** to see how the
+claims imported from that file fit together. Glitnir reads saved links from
+one notebook in the same project. It does not rerun Lean or follow imports
+into a third file. Choose **Collapse** to return to the original graph or
+**Open notebook** to read the proof.
+
 ## Reviewing edits
 
 In a project notebook, read the saved file and choose **Changes → Mark notebook
