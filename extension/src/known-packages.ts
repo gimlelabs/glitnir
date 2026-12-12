@@ -24,14 +24,23 @@ export interface KnownPackage {
   notes: string[];
 }
 
+const solver: KnownExtra = {name: 'z3', prompt: 'Install z3 for decision procedures? (adds the z3-solver package from PyPI)', packages: ['z3-solver']};
+const iteration = 'iterate evidence also needs Python Asgard (gimle-asgard), which is not on PyPI and cannot be installed here; install it into the backend yourself.';
+
 export const KNOWN_PACKAGES: readonly KnownPackage[] = [{
+  label: 'Gimle',
+  description: 'Hedging, Forseti diagrams, simulation evidence and decision procedures',
+  distribution: 'glitnir-gimle',
+  asset: version => `glitnir_gimle-${version}-py3-none-any.whl`,
+  extras: [solver],
+  notes: ['Gimle is privately distributed. Version 0.2.0 includes Forseti.', iteration],
+}, {
   label: 'Forseti',
-  description: 'circuit, model and dynamics diagrams, simulation evidence and decision procedures',
+  description: 'Legacy standalone package for earlier backends',
   distribution: 'glitnir-forseti',
   asset: version => `glitnir_forseti-${version}-py3-none-any.whl`,
-  extras: [{name: 'z3', prompt: 'Install z3 for decision procedures? (adds the z3-solver package from PyPI)', packages: ['z3-solver']}],
-  notes: ['Forseti is privately distributed. Obtain its wheel through your authorized internal channel and choose the local file.',
-    'iterate evidence also needs Python Asgard (gimle-asgard), which is not on PyPI and cannot be installed here; install it into the backend yourself.'],
+  extras: [solver],
+  notes: ['Forseti is privately distributed. Choose a verified local wheel.', iteration],
 }];
 
 /** The registry entry for a distribution, by normalized name. */

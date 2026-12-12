@@ -929,14 +929,14 @@ test('the package picker lists known packages with their installed state, then O
   fresh.state.packagePicks.push(() => undefined);
   await fresh.manager.install();
   const [items] = fresh.state.packageItems;
-  assert.deepEqual(items.map(item => [item.label, item.description]), [['Forseti', 'glitnir-forseti'], ['Other wheel file…', '']]);
-  assert.equal(items[0].detail, 'circuit, model and dynamics diagrams, simulation evidence and decision procedures');
+  assert.deepEqual(items.map(item => [item.label, item.description]), [['Gimle', 'glitnir-gimle'], ['Forseti', 'glitnir-forseti'], ['Other wheel file…', '']]);
+  assert.equal(items[1].detail, 'Legacy standalone package for earlier backends');
   assert.equal(fresh.calls.runs.length + fresh.state.dialogs.length, 0, 'dismissing the picker installs nothing');
   const present = await flow(t, {context: releaseContext(PIN), alsoInstalled: [{name: 'Glitnir_Forseti', version: '0.0.9', entryPoints: ['forseti']}]});
   present.state.packagePicks.push(forsetiPick);
   present.state.picks.push(undefined);
   await present.manager.install();
-  assert.equal(present.state.packageItems[0][0].description, 'installed (0.0.9)');
+  assert.equal(present.state.packageItems[0][1].description, 'installed (0.0.9)');
   assert.deepEqual(present.state.pickItems[0].map(item => [item.label, item.description]), [['Download from this release (recommended)', 'Update 0.0.9 → 0.1.0'], ['Choose downloaded wheel', '']]);
   const same = await flow(t, {context: releaseContext(PIN), alsoInstalled: [{name: 'glitnir-forseti', version: '0.1.0', entryPoints: ['forseti']}]});
   same.state.packagePicks.push(forsetiPick);
@@ -1025,10 +1025,13 @@ test('a downloaded wheel must be the selected package', async t => {
   assert.match(right.calls.runs[0].args.at(-1), /^glitnir-forseti\[z3\] @ file:\/\//, 'the matching downloaded wheel installs with the same questions');
 });
 
-test('the registry is data only: one Forseti entry naming its release asset and allowed extras', () => {
+test('the registry is data only: Gimle and legacy Forseti declare assets and extras', () => {
   const {KNOWN_PACKAGES} = require('../../dist/known-packages');
-  assert.equal(KNOWN_PACKAGES.length, 1);
-  const [forsetiEntry] = KNOWN_PACKAGES;
+  assert.equal(KNOWN_PACKAGES.length, 2);
+  const [gimle, forsetiEntry] = KNOWN_PACKAGES;
+  assert.equal(gimle.distribution, 'glitnir-gimle');
+  assert.equal(gimle.asset('0.2.0'), 'glitnir_gimle-0.2.0-py3-none-any.whl');
+  assert.deepEqual(gimle.extras.map(extra => extra.name), ['z3']);
   assert.equal(forsetiEntry.distribution, 'glitnir-forseti');
   assert.equal(forsetiEntry.asset('0.1.1'), 'glitnir_forseti-0.1.1-py3-none-any.whl');
   assert.deepEqual(forsetiEntry.extras.map(extra => extra.name), ['z3']);
@@ -1053,4 +1056,43 @@ test('a known package\'s downloaded wheel is compared with the VSIX pin and labe
   local.state.modals.push('No', 'Install');
   await local.manager.install();
   assert.match(local.state.modalDetails.at(-1)[1], /Source: glitnir_forseti-0\.1\.0-py3-none-any\.whl, a local wheel, not the release's \(its SHA-256 differs from the one this extension records\)/);
+});
+
+test('combined and standalone providers cannot overwrite each other in either install path', async t => {
+  const legacy = {name: 'glitnir-forseti', version: '0.1.0', entryPoints: ['forseti']};
+  const combined = {name: 'glitnir-gimle', version: '0.2.0', entryPoints: ['gimle', 'forseti']};
+  const f = await flow(t, {alsoInstalled: [legacy]});
+  const dir = 'glitnir_gimle-0.2.0.dist-info';
+  const bytes = await wheel({
+    [dir + '/METADATA']: METADATA.replace('glitnir-forseti', combined.name).replace('Version: 0.1.0', 'Version: 0.2.0'),
+    [dir + '/entry_points.txt']: '[glitnir.providers]\ngimle = glitnir_gimle:providers\nforseti = glitnir_forseti:providers\n',
+  });
+  const file = path.join(path.dirname(f.wheelFile), 'glitnir_gimle-0.2.0-py3-none-any.whl');
+  await fs.writeFile(file, bytes);
+  f.state.packagePicks.push(items => items.find(i => i.label === 'Gimle'));
+  f.state.picks.push(items => items[0]);
+  f.state.dialogs.push([f.file(file)]);
+  await assert.rejects(f.manager.install(), /glitnir-forseti already provides forseti/);
+  const reverse = await flow(t, {alsoInstalled: [combined]});
+  await assert.rejects(reverse.manager.installVerified('/env/bin/python', FORSETI, await forseti(), [], new AbortController().signal, () => {}), /glitnir-gimle already provides forseti/);
+  assert.equal(f.calls.runs.length + reverse.calls.runs.length, 0);
+});
+
+test('the last check catches a concurrent Gimle install while the user confirms Forseti', async t => {
+  const alsoInstalled = [];
+  const f = await flow(t, {alsoInstalled, commands: () => {
+    alsoInstalled.push({name: 'glitnir-gimle', version: '0.2.0', entryPoints: ['gimle', 'forseti']});
+    return {};
+  }});
+  await assert.rejects(f.manager.installVerified('/env/bin/python', FORSETI, await forseti(), [], new AbortController().signal, () => {}), /glitnir-gimle already provides forseti/);
+  assert.equal(f.calls.runs.length, 0);
+});
+
+test('older Gimle or unrelated entry point names do not block standalone Forseti', async t => {
+  const f = await flow(t, {alsoInstalled: [
+    {name: 'glitnir-gimle', version: '0.1.5', entryPoints: ['gimle']},
+    {name: 'other', version: '0.1.0', entryPoints: ['forseti']},
+  ]});
+  await f.manager.installVerified('/env/bin/python', FORSETI, await forseti(), [], new AbortController().signal, () => {});
+  assert.equal(f.calls.runs.length, 1);
 });

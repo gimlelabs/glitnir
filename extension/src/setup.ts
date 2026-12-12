@@ -340,7 +340,7 @@ export class EnvironmentSetup {
       const choice = await vscode.window.showQuickPick([
         ...(canInstall ? [{label: `${SET_UP} (recommended)`, detail: setUpDetail, action: 'download' as const}] : []),
         {label: 'Use detected environment', detail: `Python: ${detected.python}`, action: 'detected' as const},
-        {label: 'Install Extension Package…', detail: 'Add an optional provider package, such as glitnir-forseti, to this backend.', action: 'package' as const},
+        {label: 'Install Extension Package…', detail: 'Add an optional provider package, such as glitnir-gimle, to this backend.', action: 'package' as const},
         {label: MORE_OPTIONS, detail: 'Choose a downloaded backend wheel or another installation, or read the setup guide.', action: 'more' as const},
       ], {title: 'Set Up Glitnir', placeHolder: 'A compatible environment is already installed.'});
       this.check();

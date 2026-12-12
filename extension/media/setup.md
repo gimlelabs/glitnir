@@ -58,10 +58,12 @@ uv pip install --python "$HOME/.local/share/glitnir/venv/bin/python" --reinstall
 
 Set `glitnir.pythonPath` to that environment's `bin/python`.
 
-## The Forseti plugin
+## Gimle and Forseti
 
-If your notebook uses Forseti, obtain and verify its privately distributed
-wheel. Run **Glitnir: Install Extension Package… → Forseti → Choose
+The private Gimle wheel (0.2.0) includes Forseti for Glitnir 1.1.0.
+If you used the standalone Forseti package, start with a fresh backend
+environment to avoid overlapping files. Obtain and verify the private wheel,
+then run **Glitnir: Install Extension Package… → Gimle → Choose
 downloaded wheel**. Add the `z3` extra for decision procedures. For
 `iterate` evidence, install the private `gimle-asgard` wheel into the backend
 Python as well. **Output → Glitnir** shows which Python the preview uses.
