@@ -644,6 +644,18 @@ function words(names: Record<string, string> | undefined, unavailable: Record<st
   return [...(ready.length ? [ready.join(', ')] : []), ...[...reasons].map(([reason, blocked]) => `${blocked.join(', ')} (unavailable: ${reason})`)].join(', ');
 }
 
+function checkProviderInstall(info: WheelInfo, before: ProviderReport, python: string): void {
+  // The combined Gimle wheel and standalone Forseti share Python files.
+  // Entry point labels alone need not be unique across unrelated wheels.
+  const name = normalized(info.name);
+  const other = name === 'glitnir-gimle' ? 'glitnir-forseti' : name === 'glitnir-forseti' ? 'glitnir-gimle' : undefined;
+  if (other && info.entryPoints.includes('forseti') &&
+      before.packages.some(p => normalized(p.name) === other && p.entryPoints.includes('forseti'))) {
+    throw new Error(`${other} already provides forseti. Install ${info.name} in a fresh backend environment to avoid overwriting provider files.`);
+  }
+  checkCommands(info, before.commands ?? missingCommands(python));
+}
+
 /** One line naming what the installed providers now serve. */
 export function describeProviders(report: ProviderReport): string {
   return `views ${words(report.views)}; evidence ${words(report.evidence, report.unavailable?.evidence)}; decisions ${words(report.decisions, report.unavailable?.decisions)}`;
@@ -797,7 +809,7 @@ export class ExtensionPackages {
       const before = await this.report(python, 'packages', signal);
       if (!before.core) throw new Error(`The backend at ${python} has no installed glitnir package metadata.`);
       const {info, wheel} = await prepareWheel(fileName, bytes);
-      checkCommands(info, before.commands ?? missingCommands(python));
+      checkProviderInstall(info, before, python);
       const offered = new Set(info.extras.filter(extra => !extra.unavailable).map(extra => extra.name));
       const extras = requested.filter(extra => offered.has(extra)), dropped = requested.filter(extra => !offered.has(extra));
       const {after} = await this.installInspected(python, before.core, fileName, info, wheel, extras, signal, report);
@@ -812,7 +824,7 @@ export class ExtensionPackages {
     await this.uv();
     this.check();
     const before = await this.report(python, 'packages', this.controller.signal);
-    if (!before.core) throw new Error(`The backend at ${python} has no installed glitnir package metadata. Install extension packages into it manually (see the setup guide's Forseti plugin section).`);
+    if (!before.core) throw new Error(`The backend at ${python} has no installed glitnir package metadata. Install extension packages into it manually (see the setup guide's plugin section).`);
     this.check();
     const known = await this.pickPackage(before);
     if (!known) return;
@@ -821,7 +833,7 @@ export class ExtensionPackages {
     if (!selected) return;
     const {info, wheel: inspected} = await prepareWheel(selected.fileName, selected.bytes);
     if (known !== OTHER && normalized(info.name) !== known.distribution) throw new Error(`Cannot install ${selected.fileName}: it is ${info.name}, not ${known.distribution}.`);
-    checkCommands(info, before.commands ?? missingCommands(python));
+    checkProviderInstall(info, before, python);
     this.check();
     const offered = info.extras.filter(extra => !extra.unavailable), withheld = info.extras.filter(extra => extra.unavailable);
     const notOffered = withheld.map(extra => `${extra.name}: ${extra.unavailable}`);
@@ -949,7 +961,7 @@ export class ExtensionPackages {
       closed = await this.change(python, installArguments(python, wheel, info, extras, constraints), scratch, signal,
         `uv could not install ${info.name}. See Output → Glitnir for its message; PyPI must be reachable for dependencies.`,
         `Run Glitnir: Install Extension Package again, or uninstall it with uv pip uninstall --python ${python} ${info.name}.`,
-        async () => { checkCommands(info, (await this.report(python, 'packages', signal)).commands ?? missingCommands(python)); });
+        async () => { checkProviderInstall(info, await this.report(python, 'packages', signal), python); });
     } finally { await rm(scratch, {recursive: true, force: true}); }
     report('Loading providers');
     const after = await this.report(python, 'providers', signal);

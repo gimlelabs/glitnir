@@ -154,7 +154,7 @@ function releaseNotes(identity, ready, legacy = false) {
     `Validated build: https://github.com/${identity.repository}/actions/runs/${identity.runId}\n\n` +
     'Universal thin VSIX and matching Python backend wheel for local macOS/Linux. Python 3.12+ and Lean 4.36.0 are prerequisites; see INSTALL.md. No Python interpreter, Lean distribution or Mathlib build is included.\n\n' +
     (legacy ? `The optional glitnir-forseti provider wheel (${pluginAsset(identity.version)}) is the one tested with this backend; install it with Glitnir: Install Extension Package… after verifying SHA256SUMS.\n\n`
-      : 'Optional provider packages are installed separately. The Forseti provider is privately distributed; authorized users can select its wheel with Glitnir: Install Extension Package….\n\n') +
+      : 'Optional provider packages are installed separately. Authorized users can select the private Gimle wheel for Gimle and Forseti with Glitnir: Install Extension Package….\n\n') +
     'Verify SHA256SUMS, review the release notes, then publish this existing draft. Keep its tag and assets unchanged; publishing requires no rebuild.\n';
 }
 async function uploadDraft(api, directory, identity) {
