@@ -4,7 +4,7 @@ Read, explore and check Lean proofs beside their explanations. A Glitnir noteboo
 is a `.lean` file with Markdown in `/-! … -/` comments. You and your coding
 agent can edit the same file.
 
-![Glitnir Explore shows nested proof steps and the selected tactic’s goals](https://raw.githubusercontent.com/gimlelabs/glitnir/main/docs/images/glitnir-proof-steps.png)
+![Glitnir shows the branches of an insertion sort proof and the goals of the selected tactic](https://raw.githubusercontent.com/gimlelabs/glitnir/main/docs/images/glitnir-proof-steps.png)
 
 ```lean
 /-!
@@ -41,6 +41,11 @@ For manual installation with the VSIX and matching wheel, see the
 - In **Explore**, select a claim and choose **View proof steps**. Choose
   **Show proof steps** if there’s no recording yet. Follow tactics in **Steps**
   or switch to **Tree** to see how goals branch.
+- In a project notebook, choose **Changes → Mark notebook reviewed**. Compare
+  later edits with that version, even after running **Check** again.
+- Choose **More → Export HTML** to share a notebook offline. In a Lake project,
+  open **Show proof steps** or refresh the recording. When it matches the source
+  and Lean inputs, **More → Export HTML with proof steps** includes the goals.
 - Use **Go to line** in **Source** to jump to a line. Press Enter on a line
   number to open it in **Notebook**.
 
