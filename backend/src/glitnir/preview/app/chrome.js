@@ -1270,7 +1270,7 @@
       }
       case 'derivation-back': workbench.returnToTactic(); break;
       case 'graph-expand': void expandGraph(); break;
-      case 'graph-collapse': collapseGraph(); break;
+      case 'graph-collapse': collapseGraph(b.dataset.id); break;
       case 'graph-select': {
         const node = graphNode(b.dataset.graphId);
         if (!node) break;

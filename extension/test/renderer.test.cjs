@@ -7826,3 +7826,51 @@ test('linked graph keeps stale and legacy claims distinct and respects keyboard 
     assert.match(d.querySelector('#graph-detail').textContent, /Show dependencies/);
   } finally { w.close(); }
 });
+
+test('linked graph keeps multiple modules, joins visible dependencies and collapses independently', async () => {
+  const {main, linked} = notebooksWithUses();
+  linked.preview.linked.compared = true;
+  const ref = {module:'Lib.Other', name:'top', in_notebook:false, path:'Lib/Other.lean'};
+  main.project_claims[1].uses.push(ref);
+  linked.project_claims[1].uses.push({...ref, path:undefined}, {...ref, name:'base'}, {...ref, name:'outside'});
+  const other = structuredClone(linked);
+  other.preview.linked.path = ref.path;
+  other.project_claims = [{name:'top', uses:[{module:'Lib.Other', name:'base', in_notebook:true}]}, {name:'base', uses:[]}];
+  const calls = [];
+  const w = await renderSnapshot(main, {onLinked:path => { calls.push(path); return {json:path.endsWith(encodeURIComponent(ref.path)) ? other : linked}; }});
+  const d = w.document;
+  try {
+    d.querySelector('[data-mode="graph"]').click();
+    d.querySelector('[data-act="graph-full"]').click();
+    const expand = async id => {
+      d.querySelector('.proof-node[data-graph-id="import:' + id + '"]').dispatchEvent(new w.MouseEvent('click', {bubbles:true}));
+      d.querySelector('[data-act="graph-expand"]').click();
+      await new Promise(resolve => setTimeout(resolve, 50));
+    };
+    const edge = name => d.querySelector('[data-from="import:Lib.Other:' + name + '"][data-to="import:ThreeState:settled"]');
+    await expand('ThreeState:settled');
+    assert.ok(edge('top'));
+    assert.equal(edge('base'), null);
+    await expand('Lib.Other:top');
+    assert.ok(edge('base') && edge('top'));
+    assert.equal(d.querySelectorAll('[data-act="graph-collapse"]').length, 2);
+    assert.deepEqual(calls, ['/api/linked?path=ThreeState.lean','/api/linked?path=Lib%2FOther.lean']);
+    assert.ok(!d.querySelector('[data-graph-id="import:Lib.Other:outside"]'));
+    const rows = new Map();
+    for (const n of d.querySelectorAll('.proof-node')) {
+      const [x,y] = n.getAttribute('transform').match(/[\d.]+/g).map(Number);
+      if (!rows.has(y)) rows.set(y, []);
+      assert.ok(rows.get(y).every(prev => Math.abs(x-prev) >= 210));
+      rows.get(y).push(x);
+    }
+    assert.match(d.querySelector('.proof-node[data-graph-id="import:Lib.Other:base"]').textContent, /Other.lean/);
+    const collapse = d.querySelector('[data-act="graph-collapse"][data-id="Lib.Other"]');
+    collapse.focus();
+    collapse.click();
+    assert.equal(d.activeElement.dataset.act, 'graph-expand');
+    assert.equal(d.querySelector('.proof-node.chosen').dataset.graphId, 'import:Lib.Other:top');
+    assert.ok(edge('top') && !edge('base'));
+    assert.equal(d.querySelectorAll('[data-act="graph-collapse"]').length, 1);
+    assert.ok(d.querySelector('.proof-node[data-graph-id="import:ThreeState:first"]'));
+  } finally { w.close(); }
+});

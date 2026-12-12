@@ -15,12 +15,13 @@
   const MAX_GRAPH_NODES = 240;
   const MAX_GRAPH_EDGES = 2400;
 
-  // Only an explicit click reads another file. Keep a single saved snapshot
+  // Only an explicit click reads another file. Keep saved snapshots
   // separate from notebook state, editor history and HTML exports.
+  const expanded = new Map();
   let expansion = null;
-  function clearExpansion() { expansion = null; }
+  function clearExpansion() { expanded.clear(); expansion = null; }
   function invalidateExpansion() {
-    if (!expansion) return;
+    if (!expansion && !expanded.size) return;
     clearExpansion();
     if (UI.mode === 'graph') render();
   }
@@ -50,15 +51,21 @@
     if (expansion !== request) return;
     const restoreFocus = document.activeElement?.dataset.act === 'graph-expand';
     request.loading = false;
+    if (request.claims) {
+      expanded.set(request.module, request);
+      expansion = null;
+    }
     render();
     if (restoreFocus && UI.graphSelected === node.id && request.claims && UI.mode === 'graph') {
       $('graph-detail')?.querySelector('h3')?.focus({preventScroll: true});
     }
   }
 
-  function collapseGraph() {
-    if (expansion) UI.graphSelected = expansion.id;
-    clearExpansion();
+  function collapseGraph(module) {
+    const snapshot = expanded.get(module);
+    if (!snapshot) return;
+    expanded.delete(module);
+    UI.graphSelected = snapshot.id;
     render();
     $('graph-detail')?.querySelector('[data-act="graph-expand"]')?.focus({preventScroll: true});
   }
@@ -105,7 +112,10 @@
     const cyclic = nodes.some(node => reachable(node.id).has(node.id));
     const direct = new Map();
     for (const [user, own] of dependencies) {
-      direct.set(user, cyclic ? [...own] : own.filter(dependency => !own.some(other => other !== dependency && reachable(other).has(dependency))));
+      // A recorded cross-file use matters even if another path reaches it.
+      direct.set(user, cyclic ? [...own] : own.filter(dependency =>
+        (extra.modules?.size && byId.get(user).module !== byId.get(dependency).module) ||
+        !own.some(other => other !== dependency && reachable(other).has(dependency))));
     }
     const edges = [];
     for (const [user, own] of direct) for (const dependency of own) {
@@ -253,37 +263,63 @@
       }
     }
 
-    // Follow only the recorded local edges of this module, within the same
-    // budgets as the original graph. Never chase further files automatically.
+    // First collect reachable claims within each explicitly opened module.
+    // Then join references across modules, independent of expansion order.
     const linked = project && includeSource && data === UI.data && !linkedPath() && !recorded();
-    const active = linked && expansion && expansion.sha === data.sha256 && byId.get(expansion.id)?.path === expansion.path ? expansion : null;
-    if (active?.claims) {
-      const pending = [byId.get(active.id), ...nodes.filter(n => n.kind === 'imported' && n.module === active.module && n.path === active.path)];
-      const seen = new Set();
+    const matches = item => linked && item && item.sha === data.sha256 && byId.get(item.id)?.path === item.path;
+    const active = matches(expansion) ? expansion : null;
+    const modules = new Map([...expanded].filter(([, item]) => matches(item)));
+    if (modules.size) {
+      const pending = nodes.filter(n => n.kind === 'imported' && modules.has(n.module));
       for (const user of pending) {
-        if (seen.has(user.id)) continue;
-        seen.add(user.id);
-        const saved = active.claims.get(user.name);
+        const snapshot = modules.get(user.module);
+        if (snapshot.path !== user.path) continue;
+        const saved = snapshot.claims.get(user.name);
         if (!Array.isArray(saved?.uses)) continue;
         user.relationsKnown = true;
         user.truncated = saved.uses_truncated === true;
         user.stale = saved.current === false;
         user.fromSnapshot = true;
         for (const use of saved.uses) {
-          if (use?.in_notebook !== true || use.module !== active.module || !active.claims.has(use.name)) {
+          if (!use || typeof use.name !== 'string' || typeof use.module !== 'string' || typeof use.in_notebook !== 'boolean') {
+            user.malformed = true; continue;
+          }
+          if (!use.in_notebook) continue;
+          if (dependencyCount >= MAX_GRAPH_EDGES) { omitUse(user); continue; }
+          if (use.module !== user.module || !snapshot.claims.has(use.name)) {
             unavailable.set(user.id, (unavailable.get(user.id) || 0) + 1);
             continue;
           }
-          const id = importId(active.module, use.name);
-          if (dependencyCount >= MAX_GRAPH_EDGES) { omitUse(user); continue; }
+          const id = importId(user.module, use.name);
           let target = byId.get(id);
           if (!target && nodes.length >= MAX_GRAPH_NODES) { omittedNodeIds.add(id); omitUse(user); continue; }
           if (!target) {
-            target = addImported(active.module, use.name, active.path);
+            target = addImported(user.module, use.name, user.path);
             pending.push(target);
           }
           addDependency(user, target);
         }
+      }
+      for (const user of pending) {
+        if (!user.fromSnapshot) continue;
+        for (const use of modules.get(user.module).claims.get(user.name).uses) {
+          if (use?.in_notebook !== false || typeof use.module !== 'string' || typeof use.name !== 'string') continue;
+          // Nested notebooks may not resolve a path relative to their own
+          // folder. Only join an existing project import, never load a file.
+          const target = byId.get(importId(use.module, use.name));
+          if (target?.path && (use.path == null || use.path === target.path)) addDependency(user, target);
+          else unavailable.set(user.id, (unavailable.get(user.id) || 0) + 1);
+        }
+      }
+      const palette = [...new Set(nodes.filter(n => n.kind === 'imported').map(n => n.module))].sort();
+      const names = palette.map(shortName);
+      for (const node of nodes) {
+        if (node.kind !== 'imported') continue;
+        const index = palette.indexOf(node.module);
+        node.group = index % 4;
+        const base = names[index];
+        const file = names.indexOf(base) === names.lastIndexOf(base) ? base + '.lean' : node.path || node.module;
+        node.fileLabel = file.length <= 24 ? file : file.slice(0, 9) + '…' + file.slice(-14);
       }
       // Only shorten labels that stay unambiguous in the expanded graph.
       const counts = new Map();
@@ -296,7 +332,7 @@
         node.compactLabel = counts.get(name) === 1 ? name : node.fullLabel;
       }
     }
-    return finalizeGraph(nodes, byId, dependencies, unavailable, {linked, active, omittedNodes: omittedNodeIds.size, omittedEdges, walkthrough: false});
+    return finalizeGraph(nodes, byId, dependencies, unavailable, {linked, active, modules, omittedNodes: omittedNodeIds.size, omittedEdges, walkthrough: false});
   }
 
   const walkthroughId = id => `walkthrough:${id}`;
@@ -433,10 +469,35 @@
     const width = Math.max(focused ? 220 : 760, widest * 220), rowHeight = 112, top = 54;
     const topLevel = Math.max(0, ...rows.keys()), positions = new Map();
     for (const [level, row] of rows) {
-      const gap = width / (focused ? row.length : row.length + 1);
-      row.forEach((id, index) => positions.set(id, {x: gap * (index + (focused ? .5 : 1)), y: top + (topLevel - level) * rowHeight}));
+      const gap = Math.max(220, width / (focused ? row.length : row.length + 1));
+      row.forEach((id, index) => positions.set(id, {x: width / 2 + gap * (index - (row.length - 1) / 2), y: top + (topLevel - level) * rowHeight}));
     }
-    return {positions, width, height: top + (topLevel + 1) * rowHeight};
+    return {positions, rows, depth, width, height: top + (topLevel + 1) * rowHeight};
+  }
+
+  // Cross-file edges can skip several rows. Pass through the gap nearest
+  // the straight line on each skipped row, curving only between cards.
+  function linkedEdgePath(layout, edge, start, end, boxWidth, boxHeight) {
+    const {positions, rows, depth} = layout;
+    const from = positions.get(edge.from), to = positions.get(edge.to);
+    let path = `M${from.x},${start}`, x = from.x, y = start;
+    for (let level = depth.get(edge.from) + 1; level < depth.get(edge.to); level++) {
+      const row = rows.get(level);
+      const centre = positions.get(row[0]).y;
+      const ideal = from.x + (to.x - from.x) * (centre - from.y) / (to.y - from.y);
+      let gap = ideal;
+      for (const id of row) {
+        const card = positions.get(id).x;
+        const clearance = boxWidth / 2 + 10;
+        if (Math.abs(card - ideal) < clearance) gap = card + (ideal < card ? -clearance : clearance);
+      }
+      const mid = (y + centre + boxHeight / 2) / 2;
+      path += ` C${x},${mid} ${gap},${mid} ${gap},${centre + boxHeight / 2} V${centre - boxHeight / 2}`;
+      x = gap;
+      y = centre - boxHeight / 2;
+    }
+    const mid = (y + end) / 2;
+    return path + ` C${x},${mid} ${to.x},${mid} ${to.x},${end + 6}`;
   }
 
   const nodeList = (ids, model, staticPage) => ids.length ? ids.map(id => {
@@ -546,7 +607,7 @@
         : '<p class="small muted">No matching declaration in this file.</p>'
       : !staticPage && node.path ? `<button type="button" class="secondary graph-open" data-act="graph-node" data-graph-id="${esc(node.id)}">Open notebook</button>` : '';
     const request = model.active?.id === node.id ? model.active : null;
-    const loaded = model.active?.claims && node.module === model.active.module && node.path === model.active.path;
+    const loaded = node.kind === 'imported' && model.modules?.get(node.module)?.path === node.path;
     const expand = model.linked && node.kind === 'imported' && node.path && !loaded
       ? `<button type="button" class="secondary" data-act="graph-expand"${model.active?.loading ? ' aria-disabled="true"' : ''}>${request?.loading ? 'Loading…' : 'Show dependencies'}</button>` : '';
     const actions = expand ? `<div class="graph-detail-actions">${expand}${action}</div>`
@@ -564,9 +625,10 @@
       : nodeList(node.usedBy, model, staticPage);
     const truncated = node.truncated ? '<p class="small warn-text">The saved check recorded only the first uses; more dependencies may exist.</p>' : '';
     const malformed = node.malformed ? '<p class="small warn-text">Some dependency records could not be read.</p>' : '';
-    const unavailable = node.unavailable ? `<p class="small muted">${node.unavailable} recorded reference could not be matched in this notebook.</p>` : '';
+    const unavailable = node.unavailable ? `<p class="small muted">${node.unavailable} recorded reference${node.unavailable === 1 ? '' : 's'} outside this graph.</p>` : '';
+    const origin = loaded ? `<p class="small muted">${esc(node.path)} · Not rechecked</p>` : '';
     const feedback = request?.error ? `<p role="alert" class="small warn-text">${esc(request.error)}</p>` : '';
-    return `<h3 tabindex="-1">${esc(staticPage ? node.fullLabel || node.name : node?.compactLabel || node.label)}</h3>${actions}${feedback}${graphStatusHTML(node, staticPage)}
+    return `<h3 tabindex="-1">${esc(staticPage ? node.fullLabel || node.name : node?.compactLabel || node.label)}</h3>${origin}${actions}${feedback}${graphStatusHTML(node, staticPage)}
       <dl><dt>Uses</dt><dd>${uses}</dd><dt>Used by</dt><dd>${usedBy}</dd></dl>${truncated}${malformed}${unavailable}`;
   }
 
@@ -586,8 +648,11 @@
       const from = layout.positions.get(edge.from), to = layout.positions.get(edge.to);
       const start = from.y - boxHeight / 2, end = to.y + boxHeight / 2, mid = (start + end) / 2;
       // Bend close to the destination on edges that skip a row.
-      const bend = (staticPage || model.active?.claims) && start - end > 112 ? end + 48 : mid;
-      return `<path class="proof-edge${edge.from === selected || edge.to === selected ? ' related' : ''}${edge.appendix ? ' appendix-edge' : ''}" data-from="${esc(edge.from)}" data-to="${esc(edge.to)}" d="M${from.x},${start}${bend !== mid ? ' V' + bend : ''} C${from.x},${bend} ${to.x},${bend} ${to.x},${end + 6}" marker-end="url(#${marker})"/>`;
+      const bend = staticPage && start - end > 112 ? end + 48 : mid;
+      const route = model.modules?.size && start - end > 112
+        ? linkedEdgePath(layout, edge, start, end, boxWidth, boxHeight)
+        : `M${from.x},${start}${bend !== mid ? ' V' + bend : ''} C${from.x},${bend} ${to.x},${bend} ${to.x},${end + 6}`;
+      return `<path class="proof-edge${edge.from === selected || edge.to === selected ? ' related' : ''}${edge.appendix ? ' appendix-edge' : ''}" data-from="${esc(edge.from)}" data-to="${esc(edge.to)}" d="${route}" marker-end="url(#${marker})"/>`;
     }).join('');
     const nodes = canvas.nodes.map(node => {
       const point = layout.positions.get(node.id), chosen = node.id === selected ? ' chosen' : '';
@@ -601,15 +666,15 @@
       const staticMeta = node.kind === 'walkthrough' ? `${node.statementKind} · ${status}` : status + freshness;
       let meta = status;
       if (staticPage) meta = node.kind === 'imported' ? 'Imported · ' + status : staticMeta;
-      else if (node.stale) meta = 'Saved result out of date';
+      else if (node.stale) meta = node.fileLabel ? node.fileLabel.slice(0, 16) + ' · Stale' : 'Saved result out of date';
       else if (node.freshness) meta = node.freshness.label;
-      else if (node.kind === 'imported') meta = node.fromSnapshot ? shortName(node.module) + '.lean' : 'Imported';
+      else if (node.kind === 'imported') meta = node.fileLabel || 'Imported';
       const display = node?.compactLabel || node.label;
-      const limit = model.active?.claims ? 22 : 27;
+      const limit = model.modules?.size ? 22 : 27;
       const kindClass = node.kind === 'walkthrough' ? ` walkthrough-node statement-${node.statementKind}` : '';
-      const group = `<g class="proof-node${kindClass}${chosen}" data-graph-name="${esc(graphName)}" data-kind="${node.kind}"${node.statementKind ? ` data-statement-kind="${esc(node.statementKind)}"` : ''} data-tone="${esc(node.tone)}" transform="translate(${point.x},${point.y})"${attrs}>
+      const group = `<g class="proof-node${kindClass}${chosen}" ${node.group != null ? `data-group="${node.group}" ` : ''}data-graph-name="${esc(graphName)}" data-kind="${node.kind}"${node.statementKind ? ` data-statement-kind="${esc(node.statementKind)}"` : ''} data-tone="${esc(node.tone)}" transform="translate(${point.x},${point.y})"${attrs}>
         <rect x="${-boxWidth / 2}" y="${-boxHeight / 2}" width="${boxWidth}" height="${boxHeight}" rx="8"/><circle class="proof-node-status" cx="${-boxWidth / 2 + 15}" cy="0" r="5"/>
-        <title>${esc(fullLabel)} — ${esc(status + freshness)}</title><text class="proof-node-label" x="${model.active?.claims ? 9 : 0}" text-anchor="middle" y="-3">${esc(display.length > limit ? display.slice(0, limit - 1) + '…' : display)}</text><text class="proof-node-meta" text-anchor="middle" y="15">${esc(meta)}</text></g>`;
+        <title>${esc(fullLabel)} — ${esc(status + freshness)}</title><text class="proof-node-label" x="${model.modules?.size ? 9 : 0}" text-anchor="middle" y="-3">${esc(display.length > limit ? display.slice(0, limit - 1) + '…' : display)}</text><text class="proof-node-meta" text-anchor="middle" y="15">${esc(meta)}</text></g>`;
       return staticPage ? staticLink(node, group, `${accessibleKind}${fullLabel}, ${status}${freshness}`) : group;
     }).join('');
     const unknown = canvas.nodes.filter(node => !node.relationsKnown && (staticPage || node.kind !== 'imported')).map(node => node.label);
@@ -625,7 +690,8 @@
     const statementKinds = model.walkthrough ? [...new Set(model.nodes.map(node => node.statementKind))] : [];
     const legend = statementKinds.length ? `<div class="walkthrough-legend" aria-label="Statement kinds">${statementKinds.map(kind => `<span><i class="statement-swatch statement-${kind}" aria-hidden="true"></i>${esc(kind)}</span>`).join('')}</div>` : '';
     const toolbar = staticPage ? '' : `<div class="proof-graph-toolbar" role="group" aria-label="Graph zoom"><button type="button" class="secondary" data-act="graph-zoom-out" aria-label="Zoom out">−</button><button type="button" class="secondary" data-act="graph-zoom-in" aria-label="Zoom in">+</button><button type="button" class="secondary" data-act="graph-fit" aria-pressed="${fit}">Fit graph</button><button type="button" class="secondary" data-act="graph-reset">Reset zoom</button></div>`;
-    const linkedNote = model.active?.claims ? `<div class="graph-linked small" role="status"><span>Saved dependencies from <strong>${esc(model.active.path)}</strong> · Not rechecked</span><button type="button" class="secondary" data-act="graph-collapse">Collapse</button></div>` : '';
+    const linkedNote = model.modules?.size ? `<div class="graph-linked small"><span>Saved dependencies · Not rechecked</span>${[...model.modules.values()].map(item =>
+      `<button type="button" class="secondary" data-group="${model.byId.get(item.id).group}" data-act="graph-collapse" data-id="${esc(item.module)}" aria-label="Collapse ${esc(item.path)}">${esc(item.path)} <span aria-hidden="true">×</span></button>`).join('')}</div>` : '';
     const detailOptions = model.nodes.map(node => `<option value="${esc(node.id)}"${node.id === selected ? ' selected' : ''}>${esc(node?.compactLabel || node.fullLabel || node.name)}</option>`).join('');
     const picker = '<se' + `lect data-act="graph-detail-picker">${detailOptions}</se` + 'lect>';
     const pickerLabel = model.walkthrough ? 'Choose a statement' : 'Choose a claim';
