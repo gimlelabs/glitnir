@@ -172,7 +172,7 @@ Each notebook keeps its own choices until the preview closes.
 
 ## Extension packages
 
-For the optional Forseti provider, see [setup](../extension/media/setup.md#the-forseti-plugin).
+For the optional Gimle and Forseti providers, see [setup](../extension/media/setup.md#gimle-and-forseti).
 `-- @view` draws a model, `-- @evidence` runs a simulation, and `-- @decide`
 proposes a block Glitnir checks before **Accept** inserts it. Drawings and
 simulations leave proof verdicts unchanged. In a Lake project, matching inputs
