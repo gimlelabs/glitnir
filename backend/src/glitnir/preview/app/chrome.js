@@ -626,6 +626,8 @@
       $('banner-text').textContent = [...attention, scope, linked || recorded() ? notice : fallback].filter(Boolean).join(' ');
       $('banner').hidden = !$('banner-text').textContent;
     } else { $('project-context').textContent = ''; $('banner').classList.remove('quiet', 'recorded'); $('banner').dataset.state = ''; }
+    $('export-goals').hidden = linked || !workbench.currentGoalTrace()?.nodes.length;
+    $('export-goals').disabled = Boolean(UI.exporting);
     $('export-html').disabled = linked || Boolean(UI.exporting);
     $('export-html').title = linked ? `Go back to ${UI.main?.file || 'the notebook'} to export it` : '';
     $('preview-footer').textContent = project ? 'Checks are explicit and describe a captured saved file and its dependencies. Results are shown separately from source.' : 'Statuses describe saved files checked by sandboxed Lean.';
@@ -891,11 +893,40 @@
 
   }
 
+  // Each source cell can expand to several cards. Prefer the narrow
+  // ranges on their source links, then fall back to the cell's first part.
+  function linkExportSource(content, source, cells) {
+    const targets = new Map();
+    for (const part of content.querySelectorAll('[data-export-start]')) {
+      const start = Number(part.dataset.exportStart);
+      if (targets.has(start)) continue;
+      part.id ||= 'part-' + start;
+      targets.set(start, part.id);
+    }
+    const lines = new Map([...source.querySelectorAll('tr')].map(row => [row.id, row.querySelector('.ln a')]));
+    function point(start, end, id) {
+      for (let line = start; line <= end; line++) {
+        const link = lines.get('source-L' + line);
+        if (!link) continue;
+        if (id) link.setAttribute('href', '#' + id);
+        else if (link.getAttribute('href') === '#document-view') link.title = link.ariaLabel = 'Back to notebook';
+      }
+    }
+    for (const cell of cells) point(cell.start, cell.end, targets.get(cell.start));
+    for (const link of content.querySelectorAll('.source-link[data-start]')) {
+      const part = link.closest('.cell');
+      if (!part) continue;
+      const {start, end} = link.dataset;
+      part.id ||= 'part-' + start;
+      point(Number(start), Number(end), part.id);
+    }
+  }
+
   // Export from the saved snapshot, never an editor draft or the selected tab.
-  async function exportHTML() {
+  async function exportHTML(includeGoals) {
     if (!UI.data || UI.exporting || linkedPath()) return;
     UI.exporting = true;
-    $('export-html').disabled = true;
+    $('export-goals').disabled = $('export-html').disabled = true;
     try {
       if (!window.katex) throw new Error('The math renderer is still loading. Reopen the preview and try again.');
       // Embed every image the snapshot shows, so the page works offline. A
@@ -916,10 +947,18 @@
       renderedTitle.innerHTML = inlineHTML(exportTitle);
       const content = document.createElement('div');
       const scopes = namespaceScopes(snapshot.cells);
-      content.innerHTML = proofGraphHTML(snapshot, {staticPage: true}) + withheldBannerHTML(snapshot) + snapshot.cells.map(cell => cellView(cell, true, scopes)).join('');
+      content.innerHTML = proofGraphHTML(snapshot, {staticPage: true}) + withheldBannerHTML(snapshot);
+      const trace = includeGoals && workbench.currentGoalTrace();
+      for (const cell of snapshot.cells) {
+        const previous = content.lastElementChild;
+        content.insertAdjacentHTML('beforeend', cellView(cell, true, scopes));
+        const first = previous ? previous.nextElementSibling : content.firstElementChild;
+        if (first) first.dataset.exportStart = cell.start;
+      }
       const source = document.createElement('section');
       source.innerHTML = sourceViewHTML(true);
       proofSections(content, true);
+      linkExportSource(content, source, snapshot.cells);
       if (snapshot.preview?.check?.status === 'checked_snapshot') content.insertAdjacentHTML('beforeend', projectCheckHTML(snapshot.preview.check, snapshot.sha256));
       if (content.querySelector('.view-wait')) throw new Error('Wait for the diagrams to finish drawing, then export again.');
       if (content.querySelector('.image-wait')) throw new Error('An image is still loading. Export again in a moment.');
@@ -932,7 +971,10 @@
       const modules = [...new Set((snapshot.references || []).map(item => item.module).filter(module => /^[A-Za-z_][A-Za-z0-9_]*$/.test(module)))].sort();
       const target = HOST?.prepareHTMLExport ? await HOST.prepareHTMLExport(modules) : {saved: true, siblings: []};
       if (!target.saved) return;
-      const html = await window.glitnirExport({content, source, title: exportTitle, renderedTitle, file: snapshot.file, sha256: snapshot.sha256, preview: snapshot.preview, css, availableExports: target.siblings || []});
+      const html = await window.glitnirExport({content, source, title: exportTitle, renderedTitle, file: snapshot.file, sha256: snapshot.sha256, preview: snapshot.preview, results: snapshot.project_claims, withheld: snapshot.project_withheld,
+        trace: trace && trace === workbench.currentGoalTrace() && snapshot.sha256 === UI.data?.sha256 && snapshot.file === UI.data.file
+          ? {status: trace.status, nodes: workbench.readingSteps(trace.nodes)} : null,
+        css, availableExports: target.siblings || []});
       if (window.glitnirHost) await window.glitnirHost.saveHTML(html, target.token);
       else {
         const url = URL.createObjectURL(new Blob([html], {type: 'text/html;charset=utf-8'}));
@@ -940,15 +982,17 @@
         document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
       }
     } catch (error) { UI.notice = `Export failed: ${error.message || error}`; render(); }
-    finally { UI.exporting = false; $('export-html').disabled = false; }
+    finally { UI.exporting = false; $('export-goals').disabled = $('export-html').disabled = false; }
   }
 
-  $('export-html').onclick = () => {
+  $('export-html').onclick = () => exportFromMenu(false);
+  $('export-goals').onclick = () => exportFromMenu(true);
+  function exportFromMenu(includeGoals) {
     $('notebook-view-options').open = false;
     $('history').open = false;
     $('notebook-view-options').querySelector('summary').focus({preventScroll: true});
-    return exportHTML();
-  };
+    return exportHTML(includeGoals);
+  }
 
   if (window.glitnirHost?.giveFeedback) {
     const menu = $('notebook-view-options');

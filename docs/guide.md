@@ -182,7 +182,10 @@ check the saved file and run it again.
 ## Export and history
 
 **More → Export HTML** writes a self-contained snapshot with its saved Lean
-source and the results available at export time. It omits recorded goals.
+source and the results available at export time. To include a Derivation, open
+**Show proof steps** first, then choose **More → Export HTML with proof steps**.
+This includes recorded tactics and goals for all claims with matching source
+and Lean inputs. Review the goals before sharing. The offline copy cannot recheck them.
 Export linked notebooks first and into the same folder to preserve their links.
 **More → History** shows recent Git commits and diffs.
 

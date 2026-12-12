@@ -474,10 +474,14 @@
     const canvas = showFocus ? focusedGraph(model, selected) : model;
     const layout = graphLayout(canvas, showFocus), boxWidth = 188, boxHeight = 50;
     const marker = staticPage ? 'proof-arrow-static' : 'proof-arrow';
+    const staticLink = (node, label, description = node.fullLabel || node.name) => node.kind !== 'imported' && node.name && (node.hasRecord || node.hasSource)
+      ? `<a href="#cell-${esc(node.name)}" aria-label="${esc(description)}. Open in Notebook">${label}</a>` : label;
     const paths = canvas.edges.map(edge => {
       const from = layout.positions.get(edge.from), to = layout.positions.get(edge.to);
       const start = from.y - boxHeight / 2, end = to.y + boxHeight / 2, mid = (start + end) / 2;
-      return `<path class="proof-edge${edge.from === selected || edge.to === selected ? ' related' : ''}${edge.appendix ? ' appendix-edge' : ''}" data-from="${esc(edge.from)}" data-to="${esc(edge.to)}" d="M${from.x},${start} C${from.x},${mid} ${to.x},${mid} ${to.x},${end + 6}" marker-end="url(#${marker})"/>`;
+      // Bend close to the destination on edges that skip a row.
+      const bend = staticPage && start - end > 112 ? end + 48 : mid;
+      return `<path class="proof-edge${edge.from === selected || edge.to === selected ? ' related' : ''}${edge.appendix ? ' appendix-edge' : ''}" data-from="${esc(edge.from)}" data-to="${esc(edge.to)}" d="M${from.x},${start}${bend !== mid ? ' V' + bend : ''} C${from.x},${bend} ${to.x},${bend} ${to.x},${end + 6}" marker-end="url(#${marker})"/>`;
     }).join('');
     const nodes = canvas.nodes.map(node => {
       const point = layout.positions.get(node.id), chosen = node.id === selected ? ' chosen' : '';
@@ -498,7 +502,7 @@
       const group = `<g class="proof-node${kindClass}${chosen}" data-graph-name="${esc(graphName)}" data-kind="${node.kind}"${node.statementKind ? ` data-statement-kind="${esc(node.statementKind)}"` : ''} data-tone="${esc(node.tone)}" transform="translate(${point.x},${point.y})"${attrs}>
         <rect x="${-boxWidth / 2}" y="${-boxHeight / 2}" width="${boxWidth}" height="${boxHeight}" rx="8"/><circle class="proof-node-status" cx="${-boxWidth / 2 + 15}" cy="0" r="5"/>
         <title>${esc(fullLabel)} — ${esc(status + freshness)}</title><text class="proof-node-label" text-anchor="middle" y="-3">${esc(node.label.length > 27 ? node.label.slice(0, 26) + '…' : node.label)}</text><text class="proof-node-meta" text-anchor="middle" y="15">${esc(meta)}</text></g>`;
-      return staticPage && node.kind === 'walkthrough' && node.name && node.hasRecord ? `<a href="#cell-${esc(node.name)}" aria-label="${esc(nodeLabel)}">${group}</a>` : group;
+      return staticPage ? staticLink(node, group, `${accessibleKind}${fullLabel}, ${status}${freshness}`) : group;
     }).join('');
     const unknown = canvas.nodes.filter(node => !node.relationsKnown && (staticPage || node.kind !== 'imported')).map(node => node.label);
     const malformed = model.nodes.filter(node => node.malformed).map(node => node.label);
@@ -518,7 +522,11 @@
     const pickerLabel = model.walkthrough ? 'Choose a statement' : 'Choose a claim';
     const detail = staticPage ? '' : `<aside class="proof-graph-detail" id="graph-detail" aria-label="Selected details" aria-live="polite"><label class="proof-graph-detail-picker">${pickerLabel}${picker}</label>${graphDetailHTML(model.byId.get(selected), model, false)}</aside>`;
     const staticDetails = staticPage && model.walkthrough ? `<div class="walkthrough-static-details">${model.nodes.map(node => `<section id="walkthrough-detail-${esc(node.outlineId)}">${graphDetailHTML(node, model, true)}</section>`).join('')}</div>` : '';
-    const svgRole = staticPage && !model.walkthrough ? ' role="img"' : ' role="group"';
+    const dependencies = staticPage && !model.walkthrough ? '<ul class="export-dependencies">' + model.nodes.map(node => {
+      const uses = node.uses.map(id => model.byId.get(id)).filter(Boolean);
+      const links = uses.map(other => staticLink(other, esc(other.label)));
+      return `<li>${staticLink(node, esc(node.label))} <small>${esc(recordedGraphStatus(node) + (node.stale && node.status !== 'Out of date' ? ' · Out of date' : ''))}</small>${links.length ? '<div>Uses ' + links.join(', ') + '</div>' : ''}</li>`;
+    }).join('') + '</ul>' : '';
     const svgWidth = !staticPage && fit && !showFocus ? '100%' : Math.round(layout.width * (!staticPage && fit ? 1 : zoom));
     const scopeLabel = model.walkthrough ? 'Selected statement' : 'Selected claim';
     const scope = staticPage ? '' : `<div class="proof-graph-scope" role="group" aria-label="Graph scope"><button type="button" class="secondary" data-act="graph-focus" aria-pressed="${showFocus}">${scopeLabel}</button><button type="button" class="secondary" data-act="graph-full" aria-pressed="${!showFocus}">Full graph</button></div>`;
@@ -527,6 +535,7 @@
     const heading = model.walkthrough ? model.title : staticPage ? 'Recorded proof graph' : 'Claim graph';
     const arrowGuide = model.walkthrough
       ? 'Arrows show relationships mapped from the paper. Badges show saved Lean results.'
+      : staticPage ? 'Follow a link to read the proof in the notebook.'
       : 'Arrows point from a supporting statement to the statement that uses it.';
     const description = listOnly ? 'No dependency links recorded. Choose a statement to inspect it.' : showFocus ? `Shows the selection and its direct connections. ${arrowGuide}` : arrowGuide;
     const overview = model.walkthrough && model.overview ? `<p>${inlineHTML(model.overview)}</p>` : '';
@@ -535,7 +544,7 @@
     const diagnostics = explanation + malformedNote + truncatedNote + cyclicNote + bounded + outlineProblems;
     const notes = !staticPage && diagnostics ? `<details class="proof-graph-notes" data-fold-key="graph-notes"><summary>${incomplete ? 'Some links are unavailable' : 'About this graph'}</summary>${diagnostics}</details>` : '';
     return `<section class="proof-graph-view${staticPage ? ' proof-graph-export' : ''}${model.walkthrough ? ' walkthrough-map' : ''}" aria-label="${esc(label)}"><header><div><h2>${esc(heading)}</h2>${overview}<p>${description}</p>${legend}</div>${scope}</header>
-      ${compatibility}${notes}<div class="proof-graph-layout">${detail}${staticPage ? '' : '<div class="proof-graph-stage">'}${directory ? (listOnly ? directoryHTML(data, model, selected) : '<details class="graph-index"><summary>Browse by section</summary>' + directoryHTML(data, model, selected) + '</details>') : ''}${listOnly ? '' : toolbar}<div class="proof-graph-canvas"${listOnly ? ' hidden' : ''}${staticPage ? '' : ` data-scope="${showFocus ? 'focused' : 'full'}" data-fit="${fit}"`}><svg class="proof-map" width="${svgWidth}" viewBox="0 0 ${layout.width} ${layout.height}"${svgRole} aria-label="Statement dependencies"><defs><marker id="${marker}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z"/></marker></defs>${paths}${nodes}</svg></div>${staticPage ? '' : '</div>'}</div>${staticPage ? diagnostics : ''}${staticDetails}${staticPage ? '<p class="small muted">Static copy of the saved graph; it does not check or update results.</p>' : ''}${staticPage ? workbench.atlasStaticHTML?.(data) || '' : ''}</section>`;
+      ${compatibility}${notes}<div class="proof-graph-layout">${detail}${staticPage ? '' : '<div class="proof-graph-stage">'}${directory ? (listOnly ? directoryHTML(data, model, selected) : '<details class="graph-index"><summary>Browse by section</summary>' + directoryHTML(data, model, selected) + '</details>') : ''}${listOnly ? '' : toolbar}<div class="proof-graph-canvas"${listOnly ? ' hidden' : ''}${staticPage ? '' : ` data-scope="${showFocus ? 'focused' : 'full'}" data-fit="${fit}"`}><svg class="proof-map" width="${svgWidth}" viewBox="0 0 ${layout.width} ${layout.height}" role="group" aria-label="Statement dependencies"><defs><marker id="${marker}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z"/></marker></defs>${paths}${nodes}</svg></div>${staticPage ? '' : '</div>'}</div>${staticPage ? diagnostics : ''}${dependencies}${staticDetails}${staticPage ? '<p class="small muted">Static copy of the saved graph; it does not check or update results.</p>' : ''}${staticPage ? workbench.atlasStaticHTML?.(data) || '' : ''}</section>`;
   }
 
   function renderProofGraph({openClaimGraph = false, openExplore = false} = {}) {

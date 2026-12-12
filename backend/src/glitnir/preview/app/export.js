@@ -2,7 +2,87 @@
 // No notebook data or scripts are bootstrapped into the exported HTML.
 (() => {
   'use strict';
-  window.glitnirExport = async ({content, source, title, renderedTitle, file, sha256, preview, css, availableExports = []}) => {
+  function add(parent, tag, text, className) {
+    const element = parent.ownerDocument.createElement(tag);
+    if (text) element.textContent = text;
+    if (className) element.className = className;
+    parent.append(element);
+    return element;
+  }
+
+  function jump(parent, target, label, className) {
+    const link = add(parent, 'a', label, className);
+    link.setAttribute('href', '#' + target.id);
+    return link;
+  }
+
+  function outline(body) {
+    const layout = add(body.parentNode, 'div', '', 'export-layout');
+    const nav = add(layout, 'nav', '', 'export-outline');
+    nav.setAttribute('aria-label', 'Contents');
+    add(nav, 'h2', 'Contents');
+    layout.append(body);
+    let count = 0;
+    for (const item of body.querySelectorAll('.prose h2,.section-title,.card-header dfn code,[id^="cell-"]')) {
+      const card = item.closest('[id^="cell-"]');
+      if (card && item !== card) continue;
+      const name = card?.querySelector('dfn code')?.textContent || card?.id.slice(5);
+      const target = card || (item.matches('code') && item.closest('.cell')) || item;
+      target.id ||= 'section-' + (++count);
+      jump(nav, target, name || item.textContent, card || item.matches('code') ? 'entry' : 'group');
+    }
+    if (!nav.querySelector('a')) nav.remove();
+  }
+
+  // Only render observations matched by the live inspector. Never serialize
+  // the trace, its environment, diagnostics or internal proof identifiers.
+  function derivation(page, trace) {
+    if (!trace) return null;
+    const pane = page.createElement('section');
+    pane.id = 'derivation';
+    add(pane, 'h2', 'Derivation');
+    const warning = trace.status === 'partial' ? 'Partial recording. ' : '';
+    add(pane, 'p', warning + 'Historical goals from Lean. Open a tactic to compare its goals. This copy cannot recheck them.');
+    const groups = new Map();
+    for (const node of trace.nodes) {
+      const card = page.getElementById('cell-' + node.declaration);
+      const line = page.getElementById('source-L' + node.range.start.line);
+      if (!card || !line) continue;
+      if (!groups.has(card)) groups.set(card, []);
+      groups.get(card).push({node, line});
+    }
+    let index = 0;
+    for (const [card, steps] of groups) {
+      const section = add(pane, 'section', '', 'export-proof');
+      section.id = 'derivation-' + (++index);
+      jump(add(section, 'h3'), card, card.querySelector('dfn code')?.textContent || card.id.slice(5));
+      jump(card, section, 'View derivation →', 'inspect');
+      const parents = new Map();
+      for (const {node} of steps) {
+        const parent = parents.get(node.parent);
+        parents.set(node.id, node.kind === 'Lean.cdot' && node.text.trimStart().startsWith('·') ? node.id : parent);
+      }
+      const branches = new Map();
+      let branch = 0;
+      for (const {node, line} of steps.sort((a, b) => a.node.start - b.node.start)) {
+        const container = branches.get(parents.get(node.parent)) || section;
+        const marker = parents.get(node.id) === node.id;
+        const detail = add(container, 'details', '', marker ? 'export-branch' : 'export-step');
+        if (marker) branches.set(node.id, detail);
+        const first = node.text.trim().split('\n', 1)[0];
+        const label = marker ? 'Branch ' + (++branch) : first || 'Tactic';
+        add(detail, 'summary', label);
+        jump(detail, line, 'Go to line ' + node.range.start.line);
+        for (const [title, goals] of [['Before', node.before], ['After', node.after]]) {
+          add(detail, 'h4', title);
+          add(detail, 'pre', goals.join('\n\n') || 'No goals recorded.');
+        }
+      }
+    }
+    return groups.size ? pane : null;
+  }
+
+  window.glitnirExport = async ({content, source, title, renderedTitle, file, sha256, preview, results = [], withheld, trace, css, availableExports = []}) => {
     const page = document.implementation.createHTMLDocument(title);
     page.documentElement.lang = 'en';
     // A shared document keeps the light palette, regardless of editor or OS theme.
@@ -29,7 +109,21 @@
     const words = recorded ? `${preview.notice || 'Saved results, shown as recorded.'} This static page does not check or update results.`
       : preview?.mode === 'project' ? 'Saved source and any historical compiled observations shown below. This static page does not check or update results.' : 'Statuses describe recorded Lean observations at export time; this page does not re-check them.';
     snapshot.textContent = `Static snapshot of ${file} · exported ${new Date().toISOString()} · source SHA-256 ${sha256}. ${words}`;
-    heading.append(snapshot);
+    const brand = add(heading, 'div', '', 'export-brand');
+    add(brand, 'strong', '∀  Glitnir');
+    add(brand, 'span', file);
+    heading.prepend(brand);
+    const status = add(heading, 'div', '', 'export-status');
+    if (!withheld && results.length && results.every(result => result.status === 'checked' && !result.not_rechecked)) {
+      status.append(results.length + (results.length === 1 ? ' proof' : ' proofs') + ' passed the last kernel check · ');
+    }
+    if (withheld) add(status, 'strong', 'Some results withheld · ');
+    if (results.some(result => result.current === false)) add(status, 'strong', 'Outdated results · ');
+    if (results.some(result => result.current === null)) add(status, 'strong', 'Inputs unverified · ');
+    status.append(recorded ? words : 'Offline copy');
+    const metadata = add(heading, 'details');
+    add(metadata, 'summary', 'Export details');
+    metadata.append(snapshot);
     const tabs = page.createElement('nav'); tabs.className = 'export-tabs'; tabs.setAttribute('aria-label', 'Notebook views');
     tabs.innerHTML = `<a class="document-tab" id="document-tab" href="#document-view">Notebook</a>${source ? '<a class="source-tab" id="source-tab" href="#source-view">Source</a>' : ''}`;
     app.append(tabs);
@@ -48,7 +142,7 @@
     // Offline pages cannot compare recorded goals with current Lean inputs.
     // Keep authored prose, but remove observations from the exported document.
     all('.explanation-local,.explanation-goals').forEach(el => el.remove());
-    for (const state of all('.explanation-state')) state.textContent = 'Authored explanation · Lean context omitted from this export';
+    for (const state of all('.explanation-state')) state.textContent = trace ? 'Authored explanation' : 'Authored explanation · Lean context omitted from this export';
 
     // Drop actions with their contextual instructions, keeping claim references.
     for (const image of all('img[data-act="image-expand"]')) {
@@ -67,6 +161,7 @@
       if (details.matches('.proof-section,.atlas-argument')) { details.open = true; continue; }
       if (details.matches('.def-lean,.export-source,.import-header')) { details.open = false; continue; }
       const section = page.createElement('section'); section.className = details.className + ' export-fold';
+      if (details.id) section.id = details.id;
       section.append(...details.childNodes); details.replaceWith(section);
     }
     for (const summary of all('summary')) {
@@ -116,6 +211,32 @@
         if (el.namespaceURI === 'http://www.w3.org/2000/svg' && ['href', 'xlink:href'].includes(attr.name) && !attr.value.startsWith('#')) el.removeAttribute(attr.name);
       }
     }
+    for (const el of all('.statement-expansion,.check-result')) {
+      const fold = page.createElement('details');
+      fold.className = 'extra';
+      add(fold, 'summary', el.matches('.check-result') ? 'Last checked snapshot' : 'Unfolded statement');
+      el.before(fold);
+      fold.append(el);
+    }
+    const graph = body.querySelector('.proof-graph-export');
+    if (graph) {
+      graph.id = 'claim-graph';
+      for (const link of graph.querySelectorAll('a[href^="#cell-"]')) {
+        if (!page.getElementById(link.getAttribute('href').slice(1))) link.replaceWith(...link.childNodes);
+      }
+      if (!graph.querySelector('.proof-node,.atlas-argument,.warn-text,.walkthrough-compatibility')) graph.remove();
+    }
+    const proof = derivation(page, trace);
+    for (const pane of [graph?.isConnected && graph, proof]) {
+      if (!pane) continue;
+      pane.classList.add('export-pane', 'alternate-pane');
+      const tab = jump(tabs, pane, pane === graph ? 'Claim graph' : 'Derivation');
+      tab.id = pane.id + '-tab';
+      pane.setAttribute('aria-labelledby', tab.id);
+      if (sourceBody) tabs.querySelector('.source-tab').before(tab);
+      main.before(pane);
+    }
+    outline(body);
     const footer = page.createElement('footer'); footer.className = 'footer';
     footer.textContent = 'Exported from Glitnir. Evidence and figures are not proof.'; app.append(footer);
     return '<!doctype html>\n' + page.documentElement.outerHTML;

@@ -35,7 +35,9 @@ test('static export retains maths, claims and images offline without workbench c
     try {
       const d = page.window.document;
       assert.equal(d.title, '</title><script>bad</script>');
-      assert.equal(d.querySelectorAll('script,button,input,textarea,select,iframe,form,details').length, 0);
+      assert.equal(d.querySelectorAll('script,button,input,textarea,select,iframe,form,.document-pane details').length, 0);
+      assert.equal(d.querySelectorAll('details').length, 1);
+      assert.equal(d.querySelector('.heading details summary').textContent, 'Export details');
       assert.equal(d.querySelectorAll('[data-act],[onclick],[onerror]').length, 0);
       assert.ok(d.querySelector('.katex'));
       assert.match(d.body.textContent, /Whole page/);

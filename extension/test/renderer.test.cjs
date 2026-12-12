@@ -4484,10 +4484,15 @@ test('static export includes an inert recorded proof graph', async () => {
     const graph = page.querySelector('.proof-graph-export');
     assert.ok(graph);
     assert.match(graph.textContent, /Recorded proof graph/);
+    assert.match(graph.textContent, /Follow a link to read the proof/);
     assert.deepEqual([...graph.querySelectorAll('.proof-node text.proof-node-label')].map(node => node.textContent), ['k_pos', 'floor', 'ThreeState:settled', 'ThreeState:missing', 'Gone:lemma']);
     assert.equal(graph.querySelectorAll('button,script').length, 0);
     assert.equal(graph.querySelector('[data-graph-id]'), null);
-    assert.equal(graph.querySelector('.proof-map').getAttribute('role'), 'img');
+    assert.equal(graph.querySelector('.proof-map').getAttribute('role'), 'group');
+    assert.ok(graph.querySelector('svg a[href="#cell-Demo.k_pos"]'));
+    assert.ok(graph.querySelector('.export-dependencies a[href="#cell-Demo.floor"]'));
+    assert.equal(page.querySelector('.export-tabs a[href="#claim-graph"]').hash, '#' + graph.id);
+    assert.equal(page.querySelector('#derivation'), null);
     assert.notEqual(graph.querySelector('.proof-map').getAttribute('width'), '100%');
     assert.match(graph.textContent, /recorded only the first uses for Demo\.floor/);
     assert.match(graph.textContent, /Static copy.*does not check or update/s);
@@ -7704,4 +7709,39 @@ test('review compares the changed statement, removed dependency and escaped sour
     assert.equal(dialog.querySelectorAll('.change-removed').length, 0);
     assert.equal(dialog.querySelectorAll('.change-added').length, 30);
   } finally { w.close(); }
+});
+
+test('offline reading links matched branch goals to claims and source, omitting stale observations', async () => {
+  const snapshot = projectNotebook();
+  const trace = goalTrace(snapshot.sha256);
+  Object.assign(trace.nodes[1], {kind: 'Lean.cdot', text: '· positivity', before: ['⊢ <script>unsafe</script>']});
+  const window = await renderSnapshot(snapshot, {katex: true, onProof: () => trace});
+  const exported = async (id = 'export-html') => {
+    let html;
+    window.glitnirHost.saveHTML = async value => { html = value; };
+    await window.document.getElementById(id).onclick();
+    return new JSDOM(html).window.document;
+  };
+  try {
+    window.document.querySelector('#insp [data-act="goal"]').click();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal((await exported()).querySelector('#derivation'), null);
+    assert.equal(window.document.getElementById('export-goals').hidden, false);
+    const page = await exported('export-goals');
+    assert.ok(page.querySelector('.export-outline a[href="#cell-Demo.k_pos"]'));
+    assert.ok(page.querySelector('details .snapshot'));
+    assert.ok(page.querySelector('#derivation .export-branch details a[href="#source-L14"]'));
+    assert.match(page.querySelector('#derivation').textContent, /⊢ <script>unsafe/);
+    assert.equal(page.querySelector('script'), null);
+    assert.doesNotMatch(page.body.textContent, /unused variable/);
+    assert.ok(page.querySelector('[id="cell-Demo.k_pos"] a[href="#derivation-1"]'));
+    const definition = page.querySelector('#source-L10 a').hash.slice(1);
+    assert.equal(page.getElementById(definition).querySelector('dfn code').textContent, 'k');
+    assert.notEqual(page.querySelector('#source-L7 a').hash, '#' + definition);
+    const target = page.querySelector('#source-L1 a').hash.slice(1);
+    assert.notEqual(target, 'document-view');
+    assert.ok(page.getElementById(target));
+    window.dispatchEvent(new window.MessageEvent('message', {data: {type: 'environmentChanged'}}));
+    assert.equal((await exported('export-goals')).querySelector('#derivation'), null);
+  } finally { window.close(); }
 });
