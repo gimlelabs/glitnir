@@ -106,7 +106,7 @@
       const node = nodes[index], nested = children.get(node.id);
       // Refine a wrapper only when all direct children can be replayed inside
       // its scope and the resulting goal IDs match its recorded exit.
-      const refinement = nested && SCOPED_WRAPPERS.has(node.kind) && nestedFragment(node, nested, fragments);
+      const refinement = nested && (SCOPED_WRAPPERS.has(node.kind) || isBranchMarker(node)) && nestedFragment(node, nested, fragments);
       if (refinement) {
         fragments.set(node.id, refinement);
         expanded.add(index + 1);
@@ -140,9 +140,9 @@
     }
     const unlinked = nodes.flatMap((_, index) => {
       const step = index + 1;
-      return linked.has(step) ? [] : [{step, note: expanded.has(step) ? 'Enclosing tactic' : 'Goal link unavailable'}];
+      return linked.has(step) || (expanded.has(step) && isBranchMarker(nodes[index])) ? [] : [{step, note: expanded.has(step) ? 'Enclosing tactic' : 'Goal link unavailable'}];
     });
-    return {roots, unlinked};
+    return {roots, unlinked, expanded};
   }
 
   function target(text) {
@@ -209,18 +209,74 @@
     return `<ol class="derivation-steps-region derivation-step-list" role="list" aria-label="Tactics in source order">${items}</ol>`;
   }
 
+  // Keep the raw recording for source navigation. Discard only nested syntax
+  // tokens whose enclosing tactic already describes the full transition.
+  function readingSteps(nodes) {
+    const parents = new Map(nodes.map(node => [node.id, node]));
+    return nodes.filter(node => {
+      const parent = parents.get(node.parent);
+      if (!parent || node.start < parent.start || node.end > parent.end) return true;
+      if (JSON.stringify(node.after_ids) !== JSON.stringify(parent.after_ids) ||
+          JSON.stringify(node.after) !== JSON.stringify(parent.after)) return true;
+      if (parent.kind === 'Lean.Parser.Tactic.rwSeq' && node.kind === '«]»' && node.text === ']') return false;
+      return !(parent.kind === 'Lean.Parser.Tactic.intro' && node.kind === 'ident');
+    });
+  }
+
+  function goalDelta(node) {
+    const change = transition(node);
+    if (!change || !change.premises.length) return '';
+    const parts = text => {
+      const lines = text.split('\n'), at = lines.findIndex(line => line.startsWith('⊢'));
+      if (at < 0 || lines.slice(0, at).some(line => /^\s/.test(line))) return null;
+      const context = lines.slice(0, at);
+      if (context[0]?.startsWith('case ')) context.shift();
+      return {context, target: lines.slice(at).join('\n')};
+    };
+    const prior = parts(node.before[0]);
+    if (!prior) return '';
+    const priorLines = new Set(prior.context);
+    const rows = change.premises.map(({text}, index) => {
+      const next = parts(text);
+      if (!next) return '';
+      const lines = next.context.filter(line => !priorLines.has(line)).map(line => '+ ' + line);
+      const kept = new Set(next.context);
+      for (const line of prior.context) if (!kept.has(line)) lines.push('− ' + line);
+      if (next.target !== prior.target) lines.push('− ' + prior.target, '+ ' + next.target);
+      if (!lines.length) return '';
+      return '<div><strong>' + (change.premises.length > 1 ? 'Case ' + (index + 1) : 'Context and target') +
+        '</strong><pre>' + esc(lines.join('\n')) + '</pre></div>';
+    });
+    if (rows.some(row => !row)) return '';
+    return '<section class="goal-delta"><h5>' + (rows.length > 1 ? 'Split into ' + rows.length + ' goals' : 'What changed') +
+      '</h5>' + rows.join('') + '</section>';
+  }
+
   function stepsHTML(claim, trace, key, range) {
     const inRange = trace.nodes.filter(node => node.range.start.line >= range.start_line && node.range.start.line <= range.end_line);
     const exact = inRange.filter(node => node.declaration === claim.name);
-    const nodes = exact.length ? exact : inRange;
+    const nodes = readingSteps(exact.length ? exact : inRange);
     if (!nodes.length) return '<p class="muted">No tactics were captured for this claim. It may use a term proof.</p>';
     // Keep the observation order for reconstructing goals. Use source offsets
     // only for the reading order and the numbers shown in both views.
     const sourceOrder = nodes.map((_, index) => index + 1).sort((a, b) => nodes[a - 1].start - nodes[b - 1].start);
     let branchNumber = 0, tacticNumber = 0;
     const stepLabels = new Map(sourceOrder.map(value => [value, isBranchMarker(nodes[value - 1]) ? `Branch ${++branchNumber}` : `Step ${++tacticNumber}`]));
-    const step = position?.key === key ? position.step : sourceOrder[0];
+    const tree = showTree ? derivation(nodes) : null;
+    let step = position?.key === key && nodes[position.step - 1] ? position.step : sourceOrder[0];
+    if (tree?.expanded.has(step) && isBranchMarker(nodes[step - 1])) {
+      step = sourceOrder.slice(sourceOrder.indexOf(step) + 1).find(i => !isBranchMarker(nodes[i - 1])) || step;
+    }
     const stepLabel = stepLabels.get(step);
+    const adjacent = direction => {
+      let i = sourceOrder.indexOf(step) + direction;
+      while (sourceOrder[i] && isBranchMarker(nodes[sourceOrder[i] - 1])) i += direction;
+      return sourceOrder[i];
+    };
+    const walk = (direction, label) => {
+      const value = adjacent(direction);
+      return `<button type="button" class="secondary" data-walk="${direction < 0 ? 'previous' : 'next'}" value="${value || 0}" ${value ? '' : 'disabled'}>${label}</button>`;
+    };
     const node = nodes[step - 1];
     const button = (value, css) => {
       const tactic = nodes[value - 1];
@@ -232,11 +288,11 @@
       const content = isBranchMarker(tactic)
         ? `<span aria-hidden="true">·</span> ${stepLabels.get(value)}`
         : `<span class="small">${stepLabels.get(value)}</span> ${label}`;
-      return `<button type="button" class="secondary ${css}" data-act="derivation-step" value="${value}" aria-pressed="${step === value}" aria-controls="derivation-details">${content}</button>`;
+      return `<button type="button" class="secondary ${css}" data-act="derivation-step" value="${value}" aria-description="${esc(target(tactic.before[0] || ''))}" aria-pressed="${step === value}" aria-controls="derivation-details">${content}</button>`;
     };
     let browser, extra = '';
     if (showTree) {
-      const {roots, unlinked} = derivation(nodes);
+      const {roots, unlinked} = tree;
       browser = `<p class="small muted">The original goal is at the bottom, with its subgoals above.</p>
         <div class="derivation-steps-region derivation-tree" tabindex="0" role="region" aria-label="Tactic derivation">${treeHTML(roots, button) || '<p class="muted">No starting goals were captured.</p>'}</div>`;
       const sourceIndex = new Map(sourceOrder.map((value, index) => [value, index]));
@@ -249,15 +305,27 @@
     const partial = trace.status === 'partial' ? '<p class="note-line" data-tone="amber">Lean reported errors. This recording may be incomplete.</p>' : '';
     const empty = '<p class="small muted">No goals captured.</p>';
     const after = node.before.length && node.after_ids?.length === 0 ? emptyAfterGoalsHTML(trace.status) : empty;
+    const delta = goalDelta(node);
+    const line = node.range.start.line;
+    const source = UI.data.cells.find(cell => cell.start <= line && cell.end >= line);
+    const nearby = source?.text.split('\n').flatMap((text, index) => {
+      const n = source.start + index;
+      if (Math.abs(n - line) > 2) return [];
+      const row = esc(n + '  ' + text);
+      return [n === line ? '<mark>' + row + '</mark>' : row];
+    }).join('\n');
     return `${partial}<div class="derivation-layout"><div class="derivation-diagram">
       <div class="tabs derivation-layout-toggle" role="group" aria-label="Proof step view"><button type="button" class="secondary" data-act="derivation-layout" data-id="steps" aria-pressed="${!showTree}">Steps</button><button type="button" class="secondary" data-act="derivation-layout" data-id="tree" aria-pressed="${showTree}">Tree</button></div>
       <p class="small muted derivation-selection"><span role="status">Selected ${stepLabel.toLowerCase()} · line ${node.range.start.line}</span>${showTree ? ` ${stepDetailsButton}` : ''}</p>
       ${browser}</div>
       <section class="derivation-details" id="derivation-details" aria-label="Selected proof step">
+        <div class="walk-buttons">${walk(-1, '← Previous step')}${walk(1, 'Next step →')}</div>
         <div class="goal-tactic-heading"><h4 tabindex="-1">${stepLabel}</h4>${goalSourceHTML(trace, node)}</div>
         <pre class="goal-full-tactic"><code>${esc(node.text)}</code></pre>
+        ${nearby ? '<details class="step-source"><summary>Surrounding source</summary><pre>' + nearby + '</pre></details>' : ''}
+        ${delta}${delta ? '<details><summary>Full Lean goals and context</summary>' : ''}
         <h5>Goals before</h5>${goalBlocksHTML(node.before, empty)}
-        <h5>Goals after</h5>${goalBlocksHTML(node.after, after)}
+        <h5>Goals after</h5>${goalBlocksHTML(node.after, after)}${delta ? '</details>' : ''}
         <button type="button" class="ghost derivation-compact-action" data-act="derivation-back">Back to ${showTree ? 'tree' : 'steps'}</button>
       </section>${extra}</div>`;
   }
@@ -309,10 +377,32 @@
     workbench.render();
   }
 
+  function walkStep(button) {
+    if (!button || button.disabled) return;
+    const direction = button.dataset.walk;
+    selectDerivationStep(button);
+    const root = $('graph-view');
+    const active = root.querySelector('[data-act="derivation-step"][aria-pressed="true"]');
+    active?.scrollIntoView?.({block: 'nearest', inline: 'nearest'});
+    const next = root.querySelector(`[data-walk="${direction}"]:enabled`) || root.querySelector('[data-walk]:enabled');
+    next?.focus({preventScroll: true});
+  }
+  document.addEventListener('click', event => {
+    const button = event.target.closest?.('[data-walk]');
+    if (button) walkStep(button);
+  });
+  document.addEventListener('keydown', event => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+        !event.target.closest?.('[data-walk], [data-act="derivation-step"]')) return;
+    if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+    event.preventDefault();
+    walkStep($('graph-view').querySelector(event.key === 'ArrowLeft' ? '[data-walk="previous"]' : '[data-walk="next"]'));
+  });
+
   function selectDerivationLayout(button) {
     showTree = button.dataset.id === 'tree';
     workbench.render();
   }
 
-  Object.assign(workbench, {hasExploreDerivation, renderDerivation, selectDerivationLayout, selectDerivationStep, selectedHoareClaim, renderHoareProof, selectHoarePremise});
+  Object.assign(workbench, {readingSteps, hasExploreDerivation, renderDerivation, selectDerivationLayout, selectDerivationStep, selectedHoareClaim, renderHoareProof, selectHoarePremise});
 })();

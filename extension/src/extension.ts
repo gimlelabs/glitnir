@@ -11,6 +11,7 @@ import {BackendUpgrade} from './backend-upgrade';
 import {setupAgent} from './agent-setup';
 import {sourceCell, sourceTactic, cellAtLine} from './navigation';
 import {validationCommand} from './validation-command';
+import {markReviewed, ReviewPoint, reviewSource} from './review';
 import {GitHistory} from './git-history';
 import {acceptDecision} from './accept-decision';
 
@@ -246,6 +247,32 @@ export function activate(context: vscode.ExtensionContext) {
           if (previews.get(key) === preview) void vscode.window.showErrorMessage(String(error));
         }
         await replyToLeanJobRequest(message.id, status, {cancelled});
+        return;
+      }
+      if (message.type === 'reviewPoint' && Number.isSafeInteger(message.id)) {
+        const storageKey = 'review.v1.' + uri.toString();
+        try {
+          if (!vscode.workspace.isTrusted) throw new Error('Workspace trust is required.');
+          const action = message.body?.action;
+          const response = await backend.request('/api/notebook');
+          if (response.status !== 200 || response.json?.error || dirty() || response.json.sha256 !== message.body?.sha256) {
+            throw new Error('Save Lean edits and reopen Changes after the notebook refreshes.');
+          }
+          if (!vscode.workspace.isTrusted || previews.get(key) !== preview) throw new Error('Review unavailable.');
+          const current = reviewSource(response.json);
+          const previous = context.workspaceState.get<ReviewPoint>(storageKey);
+          const token = createHash('sha256').update(JSON.stringify([current, previous?.history])).digest('hex');
+          let json: object = {};
+          if (action === 'read') {
+            json = {current, previous, token};
+          } else if (action === 'save' || action === 'clear') {
+            if (token !== message.body.token) throw new Error('Notebook or review point changed. Reopen Changes before confirming.');
+            await context.workspaceState.update(storageKey, action === 'save' ? markReviewed(current, previous) : undefined);
+          } else throw new Error('Unknown review action.');
+          await panel.webview.postMessage({type: 'response', id: message.id, status: 200, json});
+        } catch (error) {
+          await panel.webview.postMessage({type: 'response', id: message.id, status: 409, json: {error: String(error)}});
+        }
         return;
       }
       if (message.type === 'atlasPosition') {

@@ -232,3 +232,129 @@
   }, true);
   update();
 })();
+
+// Compare the saved source with an explicit human review point. The check
+// queue above remains independent, including when every proof passes.
+(() => {
+  if (!window.glitnirHost?.reviewPoint) return;
+  const $ = id => document.getElementById(id);
+  const open = document.createElement('button');
+  open.type = 'button';
+  open.className = 'secondary';
+  open.id = 'review-changes';
+  open.textContent = 'Changes';
+  open.hidden = true;
+  $('reading-tools').append(open);
+  const dialog = document.createElement('dialog');
+  dialog.id = 'changes-dialog';
+  dialog.setAttribute('aria-labelledby', 'changes-title');
+  dialog.innerHTML = '<header><h2 id="changes-title">Changes since review</h2><button class="secondary">Close</button></header><div id="change-list"></div>';
+  document.body.append(dialog);
+  dialog.querySelector('button').onclick = () => dialog.close();
+  dialog.onkeydown = event => event.stopPropagation();
+
+  function reviewSnapshot(snapshot) {
+    const {sourceClaimRanges, commands, cellEntries, declarationParts} = window.glitnirWorkbench;
+    const records = new Map(snapshot.project_claims.map(record => [record.name, record]));
+    const claims = new Map();
+    const lines = new Map();
+    for (const cell of snapshot.cells) {
+      for (const [line, text] of cellEntries(cell)) lines.set(line, text);
+    }
+    const source = [...lines.values()].join('\n');
+    for (const [name, range] of sourceClaimRanges(snapshot.cells)) {
+      const text = Array.from({length:range.end - range.start + 1}, (_, i) => lines.get(range.start + i)).join('\n');
+      const bodies = commands(cellEntries({start:range.start, text})).filter(command => command.body.length);
+      const parts = bodies.length === 1 ? declarationParts(bodies[0]) : {};
+      const record = records.get(name);
+      const assumptions = record?.axioms?.map(a => a.name).sort();
+      const dependencies = record?.uses?.map(use => use.name).sort();
+      claims.set(name, {text, ...parts, assumptions, dependencies, status:record?.status, current:record?.current,
+        typeHash:record?.type_sha256, kernel:record?.kernel_statement, shortened:record?.kernel_statement_shortened,
+        truncated:record?.uses_truncated, skipped:record?.not_rechecked});
+      for (let n = range.start; n <= range.end; n++) lines.delete(n);
+    }
+    return {claims, source, rest:[...lines.values()].join('\n'), sha:snapshot.sha256};
+  }
+
+  function reviewChanges(before, after) {
+    const changes = [];
+    for (const name of new Set([...before.claims.keys(), ...after.claims.keys()])) {
+      const old = before.claims.get(name), next = after.claims.get(name);
+      const reasons = [];
+      if (!old || !next) reasons.push(old ? 'Removed claim' : 'New claim');
+      else {
+        if (old.head !== next.head) reasons.push('Statement changed');
+        if (old.value !== next.value) reasons.push('Proof changed');
+        if (!reasons.length && old.text !== next.text) reasons.push('Source or documentation changed');
+        for (const field of ['assumptions', 'dependencies']) {
+          if (JSON.stringify(old[field]) !== JSON.stringify(next[field])) reasons.push('Recorded ' + field + ' changed');
+        }
+        if (old.head === next.head && (old.typeHash !== next.typeHash || old.kernel !== next.kernel)) reasons.push('Recorded statement changed');
+        if (old.truncated !== next.truncated) reasons.push('Dependency coverage changed');
+        if (old.status !== next.status || old.skipped !== next.skipped) reasons.push('Last check changed');
+      }
+      if (reasons.length) changes.push({name, reason:reasons.join(' · '), old, next});
+    }
+    if (before.rest !== after.rest) changes.push({name:'Other notebook text', reason:'Context, definitions or prose changed', old:{text:before.rest}, next:{text:after.rest}});
+    if (before.sha !== after.sha && (!changes.length || JSON.stringify([...before.claims.keys()]) !== JSON.stringify([...after.claims.keys()]))) changes.push({name:'Notebook', reason:'Saved source changed', old:{text:before.source}, next:{text:after.source}});
+    return changes;
+  }
+
+  function comparison(change) {
+    const {esc} = window.glitnirWorkbench;
+    const left = change.old?.text.split('\n') || [], right = change.next?.text.split('\n') || [];
+    let start = 0, tail = 0;
+    const limit = Math.min(left.length, right.length);
+    while (start < limit && left[start] === right[start]) start++;
+    while (tail < limit - start && left.at(-1 - tail) === right.at(-1 - tail)) tail++;
+    const column = (title, entry) => {
+      if (!entry) return '<div><strong>' + title + '</strong><p>Absent</p></div>';
+      const status = entry.status ? 'Last check: ' + entry.status + (entry.skipped ? ' · not rechecked' : entry.current === true ? '' : ' · currency unconfirmed') : 'No saved check';
+      const kernel = entry.kernel ? '<p>Recorded kernel statement' + (entry.shortened ? ' (shortened)' : '') + '</p><pre>' + esc(entry.kernel) + '</pre>' : '';
+      const fields = ['assumptions','dependencies'].map(key =>
+        '<p>Recorded ' + key + ': ' + esc(entry[key]?.join(', ') || (entry[key] ? 'none' : 'unavailable')) + '</p>').join('');
+      const code = entry.text.split('\n').map((line, i, lines) => i >= start && i < lines.length - tail
+        ? '<mark>' + esc(line) + '</mark>' : esc(line)).join('\n');
+      return '<div><strong>' + title + '</strong><pre>' + code + '</pre>' +
+        (entry.head !== undefined || entry.status ? '<p>' + esc(status) + '</p>' + kernel + fields + (entry.truncated ? '<p>Dependency list shortened</p>' : '') : '') + '</div>';
+    };
+    return '<details><summary>' + esc(change.name) + ' · ' + esc(change.reason) + '</summary><div class="change-columns">' +
+      column('Reviewed', change.old) + column('Saved', change.next) + '</div></details>';
+  }
+
+  let version = 0;
+  async function load(action = 'read', token) {
+    const request = ++version;
+    const list = $('change-list');
+    list.textContent = 'Loading saved notebook…';
+    try {
+      const {current, previous, token:identity} = await window.glitnirHost.reviewPoint(action, token);
+      if (request !== version || !dialog.open) return;
+      if (action !== 'read') return load();
+      const {esc} = window.glitnirWorkbench;
+      const changes = previous && reviewChanges(reviewSnapshot(previous.source), reviewSnapshot(current));
+      const history = previous?.history.map(item => '<li>' + esc(new Date(item.at).toLocaleString()) + ' · ' + esc(item.sha256.slice(0,12)) + '</li>').join('');
+      list.innerHTML = '<p>Review saved edits by anyone, including agents. Labels are source comparisons. Check still determines proof status.</p>' +
+        (previous ? '<p>Since ' + esc(new Date(previous.history[0].at).toLocaleString()) + '</p>' +
+          (changes.length ? changes.map(comparison).join('') : '<p>No changes detected.</p>') +
+          '<details><summary>Review history</summary><ol>' + history + '</ol></details>' :
+          '<p>No review point yet. Read the notebook, then mark the saved version reviewed.</p>') +
+        '<p>Stores one copy of the saved source and claim data in local VS Code workspace storage, plus the last 20 review dates and hashes.</p>' +
+        '<button class="primary" id="mark-reviewed">Mark notebook reviewed</button> ' +
+        (previous ? '<button class="secondary" id="forget-review">Clear review history</button>' : '');
+      $('mark-reviewed').onclick = () => load('save', identity);
+      if (previous) $('forget-review').onclick = () => {
+        $('forget-review').textContent = 'Confirm clearing local history';
+        $('forget-review').onclick = () => load('clear', identity);
+      };
+    } catch (error) {
+      if (request === version) list.textContent = String(error);
+    }
+  }
+  open.onclick = () => { dialog.showModal(); void load(); };
+  document.addEventListener('glitnir-snapshot', event => {
+    Object.assign(window.glitnirWorkbench, {reviewSnapshot, reviewChanges});
+    open.hidden = event.detail?.preview?.mode !== 'project';
+  });
+})();

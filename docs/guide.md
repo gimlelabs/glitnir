@@ -18,6 +18,29 @@ Saving refreshes the preview. **More → Follow live edits** controls whether it
 scrolls to changes. **Needs review** lists claims that need attention. Use
 **Previous** and **Next** to visit them.
 
+**Reading mode** hides Contents and the Inspector. Use the arrows beside it
+to revisit claims. In Contents, search by section title or Lean name.
+Hover over a linked claim in a card to preview its statement.
+
+In **Explore → Claim graph**, larger notebooks have a searchable list grouped
+by section. When there are no recorded links, the list replaces the diagram.
+**Read explanation** jumps to a matching numbered heading when the match is
+unique. A heading match does not establish a proof dependency.
+
+## Reviewing edits
+
+In a project notebook, read the saved file and choose **Changes → Mark notebook
+reviewed**. After you or an agent saves edits, reopen **Changes** to compare
+claims with that version. Expand a row to compare source, assumptions and
+recorded dependencies. **Check** never replaces your review point.
+
+The labels describe source differences and saved Lean results. They cannot
+tell who edited a proof or establish that two statements are equivalent.
+Inspect the full source for changes in notation, imports or definitions.
+Review points are local to the VS Code workspace and file. Glitnir retains
+one source copy with claim data (up to 1 MB) and up to 20 dates and hashes.
+**Clear review history** removes both.
+
 ## Checking
 
 Choose **Check**. In VS Code, Glitnir saves edits to the open notebook first.
@@ -75,7 +98,11 @@ before and after each step. In **Explore → Claim graph**, select a claim and
 choose **View proof steps** to open its **Derivation**. If it has no recording
 yet, choose **Show proof steps** there. **Steps** lists tactics in source order
 with nested branch headings. **Tree** shows how goals branch. Select a tactic
-to see its source and goals. In a narrow **Steps** pane, use **Details** and
+to see its source and goals. Use **Previous step** and **Next step**, or
+the left and right arrow keys on a tactic, to walk through the proof.
+**Surrounding source** highlights its line. For supported transitions,
+Glitnir summarizes changes in the printed goals. Expand **Full Lean goals
+and context** for the complete recording. In a narrow **Steps** pane, use **Details** and
 **Back to steps** to move between the tactic and its goals.
 
 Use **Refresh** to record the proof again. The latest ready or partial recording lives in

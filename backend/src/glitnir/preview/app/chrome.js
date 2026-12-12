@@ -275,6 +275,20 @@
     }
   });
 
+  function filterOutline() {
+    const query = $('outline-query').value.trim().toLowerCase();
+    for (const item of [...$('outline').querySelectorAll('li')].reverse()) {
+      const button = item.querySelector(':scope > button[data-act]');
+      const match = (button.textContent + ' ' + button.title).toLowerCase().includes(query);
+      item.hidden = !match && !item.querySelector('li:not([hidden])');
+      const children = item.querySelector(':scope > ol');
+      if (children && query) {
+        children.hidden = false;
+        item.querySelector('.outline-toggle').hidden = true;
+      }
+    }
+  }
+  $('outline-query').oninput = () => $('outline-query').value ? filterOutline() : renderOutline();
   function renderOutline() {
     readOutlineLayout();
     const outline = $('outline'), rail = outline.closest('.rail');
@@ -354,6 +368,19 @@
       return `<li class="${entry.children.length ? 'outline-branch ' : ''}${entry.section ? 'outline-section' : 'outline-declaration'}" data-outline-kind="${entry.kind}">${toggle}<button type="button" ${action} aria-current="${Boolean(current)}" title="${esc(entry.name || entry.label)}">${content}${dot}</button>${entry.children.length ? `<ol id="${esc(childrenId)}"${folded ? ' hidden' : ''}>${html(entry.children)}</ol>` : ''}</li>`;
     }).join('');
     outline.innerHTML = html(roots);
+    filterOutline();
+    const previews = new Map();
+    for (const entry of declarations) {
+      if (!entry.name) continue;
+      const statement = $(entry.id)?.querySelector('.claim-statement');
+      if (!statement) continue;
+      const preview = statement.cloneNode(true);
+      for (const math of preview.querySelectorAll('.katex-html')) math.remove();
+      previews.set(entry.name, entry.name + ' · ' + preview.textContent.trim().slice(0, 360));
+    }
+    for (const link of $('doc').querySelectorAll('[data-act="goto"]')) {
+      if (previews.has(link.dataset.id)) link.title = previews.get(link.dataset.id);
+    }
     // Keep the shared cache's full root set, including on standalone chrome updates.
     typesetMath($('doc'), $('insp'), $('title'), outline, $('graph-view'));
     if (focused) [...outline.querySelectorAll('button')].find(b => focused.outlineToggle ? b.dataset.outlineToggle === focused.outlineToggle : b.dataset.act === focused.act && b.dataset.id === focused.id)?.focus({preventScroll: true});
@@ -505,6 +532,11 @@
       : [['checked', 'green'], ['refuted', 'red'], ['conditional', 'amber'], ['stale', 'amber'], ['open', ''], ['failed', 'red'], ['unknown', 'amber']]
         .filter(([k]) => count(k)).map(([k, t]) => stat(count(k), t, LABEL[k].toLowerCase())).join(' ');
     $('subline').innerHTML = (results || (project && !walkthroughUnchecked() && !d.preview.check && !d.checking.length ? '<span class="stat">No check results</span>' : '')) + (d.checking.length ? ` <span class="stat checking-badge">Checking ${d.checking.length}</span>` : '');
+    if (project && unverified && unverified === cs.length && cs.every(c => c.status === 'checked')
+        && !notRechecked && !covered && !walkthroughUnchecked() && !d.checking.length
+        && d.preview.freshness?.status !== 'checking' && d.preview.check?.status !== 'running') {
+      $('subline').innerHTML = `<span class="stat">${unverified} kernel checked at last check · current inputs unverified</span>`;
+    }
     $('input-verification-detail').hidden = !project || walkthroughUnchecked() || !inputVerification.length;
     const stale = cs.filter(c => c.status === 'stale' && !checking(c.name) && c.record);
     $('banner').hidden = !stale.length;
@@ -625,11 +657,31 @@
     }
     const notebookView = UI.mode === 'doc';
     document.body.dataset.view = UI.mode;
-    $('workspace').classList.toggle('focused-view', !notebookView);
-    document.querySelector('.rail').hidden = !notebookView;
-    document.querySelector('.inspector').hidden = !notebookView || !UI.panel;
+    const reading = notebookView && UI.readingMode === true;
+    $('reading-tools').hidden = !notebookView;
+    $('reading-mode').setAttribute('aria-pressed', String(reading));
+    $('reading-mode').textContent = reading ? 'Exit reading mode' : 'Reading mode';
+    $('workspace').classList.toggle('reading-mode', reading);
+    $('workspace').classList.toggle('focused-view', !notebookView || reading);
+    if (visits.key !== readingNotebookKey()) {
+      visits = {key: readingNotebookKey(), items: [], index: -1};
+      if ($('outline-query').value) { $('outline-query').value = ''; renderOutline(); }
+    }
+    if (visits.sha !== d.sha256) {
+      const index = visits.index;
+      const known = new Set([...cs.map(c => c.name), ...sourceClaimRanges(d.cells).keys()]);
+      visits.items = visits.items.filter((name, i) => {
+        if (!known.has(name) && i <= index) visits.index--;
+        return known.has(name);
+      });
+      visits.sha = d.sha256;
+    }
+    $('claim-back').disabled = visits.index <= 0;
+    $('claim-forward').disabled = visits.index >= visits.items.length - 1;
+    document.querySelector('.rail').hidden = !notebookView || reading;
+    document.querySelector('.inspector').hidden = !notebookView || reading || !UI.panel;
     $('workspace').classList.toggle('no-panel', !UI.panel);
-    $('panel-show').hidden = !notebookView || UI.panel;
+    $('panel-show').hidden = !notebookView || reading || UI.panel;
     const graphAvailable = Boolean(cs.length || sourceClaimRanges(d.cells).size);
     $('claim-graph-shortcut').hidden = !graphAvailable;
     $('claim-graph-mobile').hidden = !notebookView || !graphAvailable;
@@ -724,7 +776,7 @@
     const sourceControl = UI.mode === 'source' && document.activeElement?.matches('#source [data-act]') ? {...document.activeElement.dataset} : null;
     const sourceFocus = UI.mode === 'source' && document.activeElement?.hasAttribute('data-source-line') ? document.activeElement.id : null;
     const activeGraphControl = UI.mode === 'graph' ? document.activeElement?.closest?.('#graph-view [data-act]') : null;
-    const graphFocus = activeGraphControl ? {...activeGraphControl.dataset, value: activeGraphControl.value} : null;
+    const graphFocus = activeGraphControl ? { ...activeGraphControl.dataset, directory: !!activeGraphControl.closest('.claim-directory'), value: activeGraphControl.value} : null;
     const graphHeading = UI.mode === 'graph' && document.activeElement?.matches('#graph-detail h3');
     const graphLink = UI.mode === 'graph' && document.activeElement?.matches('#graph-detail a[href]') ? document.activeElement.getAttribute('href') : null;
     const graphCanvas = $('graph-view').querySelector('.proof-graph-canvas');
@@ -748,6 +800,7 @@
       if (UI.mode === 'doc') {
         $('doc').dataset.readingNotebook = readingNotebookKey();
         renderDoc();
+        $('doc').dataset.sourceHash = UI.data.sha256;
       }
       else if (UI.mode === 'source') renderSource();
       else renderProofGraph({openClaimGraph, openExplore});
@@ -779,7 +832,7 @@
       if (atlasFocus.search && control) control.setSelectionRange(...atlasFocus.selection);
     }
     if (graphFocus && UI.mode === 'graph') {
-      const control = [...$('graph-view').querySelectorAll('[data-act]')].find(el => el.dataset.act === graphFocus.act && el.dataset.graphId === graphFocus.graphId && el.dataset.graphDetail === graphFocus.graphDetail && el.dataset.id === graphFocus.id && (graphFocus.act !== 'derivation-step' || el.value === graphFocus.value));
+      const control = [...$('graph-view').querySelectorAll('[data-act]')].find(el => !!el.closest('.claim-directory') === graphFocus.directory && el.dataset.act === graphFocus.act && el.dataset.graphId === graphFocus.graphId && el.dataset.graphDetail === graphFocus.graphDetail && el.dataset.id === graphFocus.id && (graphFocus.act !== 'derivation-step' || el.value === graphFocus.value));
       const cancel = UI.exploreDerivation && graphFocus.act === 'goal' ? $('proof-run-activity').querySelector('[data-act="goal-cancel"]') : null;
       (control || cancel)?.focus({preventScroll: true});
     }
@@ -975,7 +1028,27 @@
     UI.graphFit = false;
     render();
   }
-  function select(name, scroll, openInspector = false, focusTarget = false) {
+  let visits = {items: [], index: -1};
+  $('reading-mode').onclick = () => { UI.readingMode = !UI.readingMode; render(); };
+  function revisit(offset) {
+    const name = visits.items[visits.index + offset];
+    if (!name) return;
+    visits.index += offset;
+    select(name, true, false, true, true);
+  }
+  $('claim-back').onclick = () => revisit(-1);
+  $('claim-forward').onclick = () => revisit(1);
+  function visit(name) {
+    if (name === UI.selected) return;
+    const items = visits.items.slice(0, visits.index + 1);
+    if (UI.selected && items.at(-1) !== UI.selected) items.push(UI.selected);
+    items.push(name);
+    visits.items = items.slice(-100);
+    visits.index = visits.items.length - 1;
+  }
+  function select(name, scroll, openInspector = false, focusTarget = false, replay = false) {
+    if (!replay && UI.mode === 'doc') visit(name);
+    if (UI.readingMode) openInspector = false;
     if (openInspector) UI.panel = true;
     UI.outlineTarget = null; revealOutline = true;
     UI.sourceCell = null;
@@ -1033,7 +1106,11 @@
     UI.documentLine = valid ? {line, sha} : null;
     UI.mode = 'doc';
     const cell = valid && UI.data.cells.find(c => c.start <= line && line <= c.end);
-    if (cell) { UI.sourceCell = {index: cell.index, sha256: sha}; if (cell.kind === 'claim') UI.selected = cell.id; else if (cell.claim && claim(cell.claim)) UI.selected = cell.claim; }
+    if (cell) {
+      UI.sourceCell = {index: cell.index, sha256: sha};
+      const selected = cell.kind === 'claim' ? cell.id : claim(cell.claim)?.name;
+      if (selected) { visit(selected); UI.selected = selected; }
+    }
     render();
     const target = valid && documentTarget(line);
     if (target) { revealSection(target); target.focus({preventScroll: true}); target.scrollIntoView({behavior: reduced() ? 'auto' : 'smooth', block: 'center'}); }
@@ -1167,7 +1244,7 @@
         if (!node) break;
         UI.graphSelected = node.id;
         if (node.sourceLine) {
-          if (node.kind === 'local') { UI.selected = node.name; UI.panel = true; }
+          if (node.kind === 'local') { visit(node.name); UI.selected = node.name; UI.panel = true; }
           showDocument(node.sourceLine, UI.data.sha256);
           break;
         }
@@ -1261,7 +1338,7 @@
     if (!$('header-status').contains(e.target)) $('header-status').open = false;
   });
   document.addEventListener('keydown', e => {
-    if (projectDetails.open) return;
+    if (projectDetails.open || $('changes-dialog')?.open) return;
     if (e.key === 'Escape') {
       if (e.target.closest('#lean-jobs-drawer,#lean-jobs') && !$('lean-jobs-drawer').hidden) {
         toggleLeanJobs(false);

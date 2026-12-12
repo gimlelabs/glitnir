@@ -53,3 +53,11 @@
 .glitnir-linked-view #open-source { display: none; }
 
 /* Linked notebooks are read inside another notebook’s host-bound preview. */
+
+#changes-dialog { width:min(72rem,94vw); max-height:85vh; overflow:auto; background:var(--paper); color:var(--ink); border:1px solid var(--border); border-radius:10px; padding:0 20px 20px }
+#changes-dialog::backdrop { background:#0007 }
+#changes-dialog header { position:sticky; top:0; display:flex; background:var(--paper); justify-content:space-between; align-items:center }
+#changes-dialog summary { padding:12px 0; border-top:1px solid var(--border); color:var(--blue); cursor:pointer; overflow-wrap:anywhere }
+.change-columns { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,22rem),1fr)); gap:12px; overflow-wrap:anywhere }
+.change-columns pre { background:var(--chrome); white-space:pre-wrap; padding:10px; font-size:13px }
+body.glitnir-linked-view #review-changes { display:none }

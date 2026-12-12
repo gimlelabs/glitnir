@@ -925,3 +925,21 @@ button.file.help-icon{width:auto;height:auto;border:0;border-radius:3px;padding:
 /* Reading depth changes only opt-in sections; exact Lean folds stay independent. */
 .reading-depth{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:12px 0 20px;font:12px var(--sans)}
 .reading-depth button[aria-pressed="true"]{background:var(--blue);color:var(--on-accent);border-color:var(--blue)}
+
+.walk-buttons { display:flex; flex-wrap:wrap; gap:6px; justify-content:space-between; margin-bottom:12px }
+.goal-delta { border-left:3px solid var(--blue); padding:1px 12px; background:var(--blue-soft); margin:12px 0 }
+.goal-delta pre { white-space:pre-wrap; overflow-wrap:anywhere; margin:4px 0 12px }
+.derivation-details summary { color:var(--blue); cursor:pointer }
+.derivation-view:focus-within .derivation-compact-action { display:inline-flex }
+#outline-query,.claim-directory input { width:100%; min-width:0; border:1px solid var(--border); padding:6px; border-radius:5px; background:var(--paper); color:inherit; margin-bottom:8px }
+#reading-tools { display:flex; gap:5px }
+#reading-mode[aria-pressed=true] { color:var(--blue); background:var(--blue-soft) }
+.workspace.reading-mode .doc-inner { max-width:76ch; margin:auto; font-size:1.12em; line-height:1.75 }
+.claim-directory { padding:14px; max-height:60vh; overflow:auto }
+.claim-directory summary { font-weight:600; margin:10px 0; cursor:pointer }
+.claim-directory button { display:block; padding:6px 12px; text-align:left; overflow-wrap:anywhere; color:var(--blue) }
+.claim-directory button[aria-pressed=true] { background:var(--blue-soft) }
+.step-source pre { overflow:auto; padding:6px; background:var(--chrome) }
+.step-source mark,#changes-dialog mark { color:var(--ink); background:var(--blue-soft); font-weight:600 }
+.graph-index { padding:8px 12px }
+.graph-index > summary { cursor:pointer; color:var(--blue) }

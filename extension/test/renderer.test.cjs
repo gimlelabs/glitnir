@@ -7572,3 +7572,75 @@ test('Jobs opens a durable notebook request without offering Stop', async () => 
     assert.ok(messages.some(message => message.type === 'openNotebookRequest' && message.id === id));
   } finally {w.close();}
 });
+
+test('proof reader expands bullet scopes, groups rewrite tokens and walks through changed goals', async () => {
+  const snapshot = projectNotebook(), trace = goalTrace(snapshot.sha256);
+  const [split, branch, rw] = trace.nodes;
+  Object.assign(split, {before:['⊢ P'], after:['case pos\nh : Q\n⊢ P','case neg\nh : ¬Q\n⊢ P'], before_ids:['a'], after_ids:['b','c']});
+  Object.assign(branch, {kind:'Lean.cdot', text:'· rw [h]', before:split.after, before_ids:['b','c'], after:['⊢ P'], after_ids:['c']});
+  Object.assign(rw, {kind:'Lean.Parser.Tactic.rwSeq', text:'rw [h]', before:['⊢ P'], before_ids:['b'], after_ids:[]});
+  trace.nodes.push({...rw, id:3, parent:2, kind:'«]»', text:']'});
+  const w = await renderSnapshot(snapshot, {onProof:()=>trace});
+  const d = w.document;
+  try {
+    d.querySelector('[data-mode="graph"]').click();
+    d.querySelector('[data-act="explore-derivation"]').click();
+    d.querySelector('#graph-view [data-act="goal"]').click();
+    await new Promise(resolve => setTimeout(resolve, 40));
+    assert.equal(d.querySelectorAll('.derivation-step-list [data-act="derivation-step"]').length, 3);
+    assert.match(d.querySelector('.goal-delta').textContent, /h : ¬Q/);
+    d.querySelector('[data-walk="next"]').click();
+    assert.match(d.querySelector('.derivation-details h4').textContent, /Step 2/);
+    d.querySelector('[data-act="derivation-layout"][data-id="tree"]').click();
+    assert.equal(d.querySelectorAll('.derivation-tree [data-act="derivation-step"]').length, 2);
+    assert.doesNotMatch(d.querySelector('.derivation-view').textContent, /Goal link unavailable/);
+  } finally { w.close(); }
+});
+
+test('reading tools search the outline, navigate claims and list isolated nodes', async () => {
+  const snapshot = projectNotebook();
+  snapshot.project_claims = [];
+  for (let i=0;i<8;i++) snapshot.cells.push({...snapshot.cells[3],claim:'Demo.extra'+i,index:6+i,start:19+i,end:19+i,text:'theorem extra'+i+' : True := by trivial\n'});
+  const w = await renderSnapshot(snapshot), d=w.document;
+  try {
+    d.querySelector('#reading-mode').click();
+    assert.ok(d.querySelector('#workspace').classList.contains('reading-mode'));
+    d.querySelector('#reading-mode').click();
+    const search=d.querySelector('#outline-query');
+    search.value='extra7';
+    search.dispatchEvent(new w.Event('input'));
+    assert.equal(d.querySelectorAll('#outline .outline-declaration:not([hidden])').length,1);
+    d.querySelector('[data-mode="graph"]').click();
+    d.querySelector('[data-act="graph-full"]').click();
+    assert.ok(d.querySelector('.claim-directory'));
+  } finally { w.close(); }
+});
+
+test('human review distinguishes a changed statement even after successful verification', async () => {
+  const snapshot=projectNotebook();
+  const w=await renderSnapshot(snapshot);
+  try {
+    const {reviewSnapshot, reviewChanges}=w.glitnirWorkbench;
+    const before=reviewSnapshot(snapshot);
+    snapshot.cells[3].text=snapshot.cells[3].text.replace('0 < k','0 ≤ k');
+    snapshot.cells[4].text=snapshot.cells[4].text.replace('sorry','exact sq_nonneg x');
+    snapshot.project_claims[0].axioms=[];
+    const changes=reviewChanges(before,reviewSnapshot(snapshot));
+    assert.match(changes[0].reason,/Statement/);
+    assert.match(changes[0].reason,/assumptions/i);
+    assert.match(changes[1].reason,/Proof/);
+  } finally { w.close(); }
+});
+
+test('review storage retains only the latest source and bounded metadata', () => {
+  const {markReviewed, reviewSource} = require('../../dist/review.js');
+  const snapshot = projectNotebook();
+  const source = reviewSource(snapshot);
+  assert.equal(source.preview, undefined);
+  let point;
+  for (let i=0; i<24; i++) point = markReviewed(source, point);
+  assert.equal(point.history.length, 20);
+  assert.deepEqual(Object.keys(point.history[0]), ['at', 'sha256']);
+  assert.throws(() => markReviewed({...source, sha256:'invalid'}));
+  assert.throws(() => markReviewed({...source, cells:[{text:'x'.repeat(1000001)}]}));
+});
