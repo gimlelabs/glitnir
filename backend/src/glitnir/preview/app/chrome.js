@@ -1224,12 +1224,7 @@
         else details?.scrollIntoView?.({block: 'start'});
         break;
       }
-      case 'derivation-back': {
-        const step = $('graph-view').querySelector('[data-act="derivation-step"][aria-pressed="true"]');
-        step?.focus({preventScroll: true});
-        step?.scrollIntoView?.({block: 'nearest'});
-        break;
-      }
+      case 'derivation-back': workbench.returnToTactic(); break;
       case 'graph-select': {
         const node = graphNode(b.dataset.graphId);
         if (!node) break;

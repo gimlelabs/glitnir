@@ -301,26 +301,72 @@
     return changes;
   }
 
-  function comparison(change) {
+  // Keep the entire saved text visible. Align identical lines within small
+  // edits so two changes don't mark the intervening proof as rewritten.
+  function changedLines(left, right) {
+    const removed = new Set(), added = new Set();
+    let i = 0, j = 0;
+    let endLeft = left.length, endRight = right.length;
+    while (endLeft && endRight && left[endLeft - 1] === right[endRight - 1]) {
+      endLeft--;
+      endRight--;
+    }
+    while (i < endLeft || j < endRight) {
+      if (i === endLeft) { added.add(j++); continue; }
+      if (j === endRight) { removed.add(i++); continue; }
+      if (left[i] === right[j]) { i++; j++; continue; }
+      const ahead = (lines, start, end, line) => {
+        for (let n = 1; n <= 24 && start + n < end; n++) {
+          if (lines[start + n] === line) return n;
+        }
+        return Infinity;
+      };
+      const skipLeft = ahead(left, i, endLeft, right[j]), skipRight = ahead(right, j, endRight, left[i]);
+      if (skipLeft <= skipRight) removed.add(i++);
+      if (skipRight <= skipLeft) added.add(j++);
+    }
+    return {removed, added};
+  }
+
+  function comparison(change, expanded) {
     const {esc} = window.glitnirWorkbench;
     const left = change.old?.text.split('\n') || [], right = change.next?.text.split('\n') || [];
-    let start = 0, tail = 0;
-    const limit = Math.min(left.length, right.length);
-    while (start < limit && left[start] === right[start]) start++;
-    while (tail < limit - start && left.at(-1 - tail) === right.at(-1 - tail)) tail++;
-    const column = (title, entry) => {
-      if (!entry) return '<div><strong>' + title + '</strong><p>Absent</p></div>';
-      const status = entry.status ? 'Last check: ' + entry.status + (entry.skipped ? ' · not rechecked' : entry.current === true ? '' : ' · currency unconfirmed') : 'No saved check';
-      const kernel = entry.kernel ? '<p>Recorded kernel statement' + (entry.shortened ? ' (shortened)' : '') + '</p><pre>' + esc(entry.kernel) + '</pre>' : '';
-      const fields = ['assumptions','dependencies'].map(key =>
-        '<p>Recorded ' + key + ': ' + esc(entry[key]?.join(', ') || (entry[key] ? 'none' : 'unavailable')) + '</p>').join('');
-      const code = entry.text.split('\n').map((line, i, lines) => i >= start && i < lines.length - tail
-        ? '<mark>' + esc(line) + '</mark>' : esc(line)).join('\n');
-      return '<div><strong>' + title + '</strong><pre>' + code + '</pre>' +
-        (entry.head !== undefined || entry.status ? '<p>' + esc(status) + '</p>' + kernel + fields + (entry.truncated ? '<p>Dependency list shortened</p>' : '') : '') + '</div>';
+    const {removed, added} = changedLines(left, right);
+    const column = (title, lines, edits, side) => {
+      const code = lines.map((line, i) => edits.has(i)
+        ? '<span class="change-' + side + '">' + (side === 'removed' ? '− ' : '+ ') + esc(line) + '</span>'
+        : '<span>  ' + esc(line) + '</span>').join('');
+      return '<section><h4>' + title + '</h4>' + (lines.length ? '<pre>' + code + '</pre>' : '<p>Absent</p>') + '</section>';
     };
-    return '<details><summary>' + esc(change.name) + ' · ' + esc(change.reason) + '</summary><div class="change-columns">' +
-      column('Reviewed', change.old) + column('Saved', change.next) + '</div></details>';
+    const evidence = entry => {
+      if (!entry) return '<div>Absent</div>';
+      const status = entry.status ? entry.status + (entry.skipped ? ' · not rechecked' : entry.current === true ? '' :
+        entry.current === false ? ' · out of date' : ' · inputs unverified') : 'No saved check';
+      const kernel = entry.kernel ? '<p>Kernel statement' + (entry.shortened ? ' (shortened)' : '') + '</p><pre>' + esc(entry.kernel) + '</pre>' : '';
+      const fields = ['assumptions','dependencies'].map(key =>
+        '<dt>' + key + '</dt><dd>' + esc(entry[key]?.join(', ') || (entry[key] ? 'None' : 'Unavailable')) + '</dd>').join('');
+      return '<div><dl><dt>Last check</dt><dd>' + esc(status) + '</dd>' + fields + '</dl>' +
+        (entry.truncated ? '<p>Dependency list shortened</p>' : '') + kernel + '</div>';
+    };
+    const tags = change.reason.split(' · ').map(reason => '<span>' + esc(reason.replace(/^Recorded (dependencies|assumptions)/, '$1').replace(/ changed$/, '')) + '</span>').join('');
+    const differences = [];
+    for (const field of ['dependencies', 'assumptions']) {
+      const before = change.old?.[field], after = change.next?.[field];
+      if (!before || !after || (field === 'dependencies' && (change.old.truncated || change.next.truncated))) continue;
+      const previous = new Set(before), current = new Set(after);
+      const label = field === 'dependencies' ? 'dependency' : 'assumption';
+      for (const name of previous) if (!current.has(name)) differences.push('− Recorded ' + label + ' · ' + esc(name));
+      for (const name of current) if (!previous.has(name)) differences.push('+ Recorded ' + label + ' · ' + esc(name));
+    }
+    const freshness = entry => !entry?.status ? 'No saved check' : entry.skipped ? 'Not rechecked' :
+      entry.current === false ? 'Out of date' : entry.current === true ? 'Current' : 'Inputs unverified';
+    const records = change.old?.status || change.next?.status
+      ? '<div class="change-evidence"><p class="muted">Reviewed · ' + freshness(change.old) + ' &nbsp; / &nbsp; Saved · ' + freshness(change.next) + '</p>' + differences.map(item => '<p>' + item + '</p>').join('') +
+        '<details><summary>Recorded Lean results</summary><div class="change-columns"><section><h4>Reviewed</h4>' + evidence(change.old) +
+        '</section><section><h4>Saved</h4>' + evidence(change.next) + '</section></div></details></div>' : '';
+    return '<details class="change-card"' + (expanded ? ' open' : '') + '><summary><strong>' + esc(change.name) +
+      '</strong><span class="change-tags">' + tags + '</span></summary><div class="change-columns">' +
+      column('Reviewed', left, removed, 'removed') + column('Saved', right, added, 'added') + '</div>' + records + '</details>';
   }
 
   let version = 0;
@@ -335,14 +381,14 @@
       const {esc} = window.glitnirWorkbench;
       const changes = previous && reviewChanges(reviewSnapshot(previous.source), reviewSnapshot(current));
       const history = previous?.history.map(item => '<li>' + esc(new Date(item.at).toLocaleString()) + ' · ' + esc(item.sha256.slice(0,12)) + '</li>').join('');
-      list.innerHTML = '<p>Review saved edits by anyone, including agents. Labels are source comparisons. Check still determines proof status.</p>' +
-        (previous ? '<p>Since ' + esc(new Date(previous.history[0].at).toLocaleString()) + '</p>' +
-          (changes.length ? changes.map(comparison).join('') : '<p>No changes detected.</p>') +
-          '<details><summary>Review history</summary><ol>' + history + '</ol></details>' :
-          '<p>No review point yet. Read the notebook, then mark the saved version reviewed.</p>') +
-        '<p>Stores one copy of the saved source and claim data in local VS Code workspace storage, plus the last 20 review dates and hashes.</p>' +
-        '<button class="primary" id="mark-reviewed">Mark notebook reviewed</button> ' +
-        (previous ? '<button class="secondary" id="forget-review">Clear review history</button>' : '');
+      const storage = 'One saved source copy and its claim data stay in this VS Code workspace, with the last 20 review dates and hashes.';
+      list.innerHTML = (previous ? '<p class="review-date">Compared with your review on ' + esc(new Date(previous.history[0].at).toLocaleString()) +
+          ' · ' + changes.length + (changes.length === 1 ? ' change' : ' changes') + '</p>' +
+          (changes.length ? changes.map(change => comparison(change, changes.length === 1)).join('') : '<p>No changes detected.</p>') :
+          '<p>Read the saved notebook, then mark it reviewed to compare future edits.</p><p>' + storage + '</p>') +
+        '<footer><button class="primary" id="mark-reviewed">Mark notebook reviewed</button><span>Reviewing leaves Lean checks unchanged.</span></footer>' +
+        (previous ? '<details class="review-history"><summary>Review history</summary><ol>' + history + '</ol><p>' + storage +
+          '</p><button class="secondary" id="forget-review">Clear review history</button></details>' : '');
       $('mark-reviewed').onclick = () => load('save', identity);
       if (previous) $('forget-review').onclick = () => {
         $('forget-review').textContent = 'Confirm clearing local history';

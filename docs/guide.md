@@ -32,7 +32,9 @@ unique. A heading match does not establish a proof dependency.
 In a project notebook, read the saved file and choose **Changes → Mark notebook
 reviewed**. After you or an agent saves edits, reopen **Changes** to compare
 claims with that version. Expand a row to compare source, assumptions and
-recorded dependencies. **Check** never replaces your review point.
+recorded dependencies. Minus and plus signs show removed and added lines.
+Expand **Recorded Lean results** to compare assumptions and check status.
+**Check** never replaces your review point.
 
 The labels describe source differences and saved Lean results. They cannot
 tell who edited a proof or establish that two statements are equivalent.
@@ -97,7 +99,10 @@ Select a claim and choose **Show proof steps** to see its tactics and the goals
 before and after each step. In **Explore → Claim graph**, select a claim and
 choose **View proof steps** to open its **Derivation**. If it has no recording
 yet, choose **Show proof steps** there. **Steps** lists tactics in source order
-with nested branch headings. **Tree** shows how goals branch. Select a tactic
+with nested branch headings. In **Tree**, select a case heading to fold or
+reopen its branch. **Fit tree** shows the whole proof. Use **−** and **+** to
+zoom or select the percentage to reset. **Expand all** reopens every case.
+Select a tactic
 to see its source and goals. Use **Previous step** and **Next step**, or
 the left and right arrow keys on a tactic, to walk through the proof.
 **Surrounding source** highlights its line. For supported transitions,

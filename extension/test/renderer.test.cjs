@@ -7644,3 +7644,64 @@ test('review storage retains only the latest source and bounded metadata', () =>
   assert.throws(() => markReviewed({...source, sha256:'invalid'}));
   assert.throws(() => markReviewed({...source, cells:[{text:'x'.repeat(1000001)}]}));
 });
+
+test('tree controls fold individual paths, reveal the next tactic and retain zoom', async () => {
+  const snapshot = projectNotebook(), trace = goalTrace(snapshot.sha256);
+  const [split, left, right] = trace.nodes;
+  Object.assign(split, {before:['⊢ P ∧ Q'], after:['⊢ P', '⊢ Q'], before_ids:['root'], after_ids:['l', 'r']});
+  Object.assign(left, {before:['⊢ P'], after:[], before_ids:['l'], after_ids:[]});
+  Object.assign(right, {parent:null, before:['⊢ Q'], after:[], before_ids:['r'], after_ids:[]});
+  const w = await renderSnapshot(snapshot, {onProof:()=>trace}), d = w.document;
+  try {
+    d.querySelector('[data-mode="graph"]').click();
+    d.querySelector('[data-act="explore-derivation"]').click();
+    d.querySelector('#graph-view [data-act="goal"]').click();
+    await new Promise(resolve => setTimeout(resolve, 40));
+    d.querySelector('[data-act="derivation-layout"][data-id="tree"]').click();
+    const branches = () => [...d.querySelectorAll('.tree-branch')];
+    assert.equal(branches().length, 2);
+    branches()[0].querySelector('summary').click();
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.deepEqual(branches().map(branch => branch.open), [false, true]);
+    d.querySelector('[data-tree="out"]').click();
+    d.querySelector('[data-walk="next"]').click();
+    assert.equal(branches()[0].open, true);
+    branches()[0].querySelector('summary').click();
+    d.querySelector('[data-act="derivation-back"]').click();
+    assert.equal(branches()[0].open, true);
+    assert.equal(d.activeElement.value, '2');
+    assert.equal(d.querySelector('.tree-scale').textContent, '80%');
+    d.querySelector('[data-tree="fit"]').click();
+    assert.equal(d.querySelector('[data-tree="fit"]').getAttribute('aria-pressed'), 'true');
+    d.querySelector('[data-tree="reset"]').click();
+    assert.equal(d.querySelector('.tree-scale').textContent, '100%');
+  } finally { w.close(); }
+});
+
+test('review compares the changed statement, removed dependency and escaped source', async () => {
+  const previous = projectNotebook(), current = projectNotebook();
+  previous.project_claims[0].uses = [{name:'Demo.bound'}];
+  current.project_claims[0].uses = [];
+  current.cells[3].text = current.cells[3].text.replace('0 < k', '0 ≤ k').replace('norm_num', 'exact <script>');
+  const w = await renderSnapshot(current), d = w.document;
+  try {
+    w.glitnirHost.reviewPoint = async () => ({current, previous:{source:previous, history:[{at:'2026-01-01', sha256:previous.sha256}]}});
+    const dialog = d.getElementById('changes-dialog');
+    dialog.showModal = () => { dialog.open = true; };
+    d.getElementById('review-changes').click();
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.match(dialog.querySelector('.change-tags').textContent, /Statement/);
+    assert.match(dialog.querySelector('.change-removed').textContent, /0 < k/);
+    assert.match(dialog.querySelector('.change-added').textContent, /0 ≤ k/);
+    assert.match(dialog.querySelector('.change-evidence').textContent, /Demo.bound/);
+    assert.equal(dialog.querySelector('script'), null);
+    assert.match(dialog.textContent, /exact <script>/);
+    current.cells[3].end += 30;
+    for (const cell of current.cells.slice(4)) { cell.start += 30; cell.end += 30; }
+    current.cells[3].text = previous.cells[3].text.replace('  unfold', '  -- extra\n'.repeat(30) + '  unfold');
+    d.getElementById('review-changes').click();
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(dialog.querySelectorAll('.change-removed').length, 0);
+    assert.equal(dialog.querySelectorAll('.change-added').length, 30);
+  } finally { w.close(); }
+});
