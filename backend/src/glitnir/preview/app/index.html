@@ -35,6 +35,7 @@
           </details>
           <button type="button" id="inspect-project" hidden aria-haspopup="dialog" title="Show the Lake project’s Lean toolchain and local dependencies">Project details</button>
           <button type="button" id="export-html">Export HTML</button>
+          <button type="button" id="export-goals" hidden title="Include recorded tactics and goals for all matching claims. Review Lean context before sharing.">Export HTML with proof steps</button>
           <div class="notebook-preferences">
             <div class="menu-label">Notebook</div>
             <label class="live-follow-control"><input type="checkbox" id="live-follow"> Follow live edits</label>
@@ -81,6 +82,11 @@
     <div class="location" id="location" hidden></div>
     <div class="heading-row">
       <h1 id="title">Loading…</h1>
+      <nav id="reading-tools" aria-label="Reading tools">
+        <button type="button" class="secondary" id="claim-back" aria-label="Previous visited claim" disabled>←</button>
+        <button type="button" class="secondary" id="claim-forward" aria-label="Next visited claim" disabled>→</button>
+        <button type="button" class="secondary" id="reading-mode" aria-pressed="false">Reading mode</button>
+      </nav>
       <nav id="explore-tabs" class="seg explore-tabs" aria-label="Explore views" hidden>
         <button type="button" data-act="explore-graph" aria-pressed="true">Claim graph</button>
         <button type="button" data-act="explore-derivation" aria-pressed="false">Derivation</button>
@@ -97,6 +103,7 @@
         <h4 class="label">Contents</h4>
         <span id="claim-graph-shortcut" hidden></span>
       </div>
+      <input type="search" id="outline-query" aria-label="Search contents" placeholder="Find a section or claim" aria-controls="outline">
       <ol id="outline"></ol>
     </nav>
 

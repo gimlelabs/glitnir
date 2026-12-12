@@ -1,20 +1,57 @@
 :root{color-scheme:light}
 /* Static pages are documents: no fixed panes, selection or hover affordances. */
-/* Pages read in a full browser window, not a side pane: a 974px column plus
-   32px padding on either side and borders, centred on wider screens. */
-.static-notebook .app{max-width:1040px}
 .static-notebook .document{border:0;overflow:visible;padding:0}
-.static-notebook .doc-inner{max-width:none;padding:24px 32px}
-.static-notebook .heading{padding:24px 32px;border-bottom:1px solid var(--border)}
 .static-notebook .snapshot{color:var(--muted);overflow-wrap:anywhere;font-size:12px}
 /* Saved results shown as recorded: said in the heading, as the banner says it. */
 .static-notebook .snapshot.recorded{border-left:3px solid var(--blue);padding-left:9px}
-.static-notebook .export-tabs{display:flex;gap:8px;padding:12px 32px;border-bottom:1px solid var(--border);background:var(--chrome)}
-.static-notebook .export-tabs a{padding:5px 10px;border:1px solid var(--border);border-radius:7px;color:var(--ink);text-decoration:none;background:var(--paper)}
-.static-notebook .export-tabs a:hover,.static-notebook .export-tabs a:focus{border-color:var(--blue);color:var(--blue)}
-.static-notebook .export-tabs .document-tab{border-color:var(--blue);color:var(--blue);background:var(--blue-soft)}
-.static-notebook .app:has(.source-pane:target) .export-tabs .document-tab,.static-notebook .app:has(.source-pane :target) .export-tabs .document-tab{border-color:var(--border);color:var(--ink);background:var(--paper)}
-.static-notebook .app:has(.source-pane:target) .export-tabs .source-tab,.static-notebook .app:has(.source-pane :target) .export-tabs .source-tab{border-color:var(--blue);color:var(--blue);background:var(--blue-soft)}
+body.static-notebook{background:#f3f6f9;padding:24px 16px}
+.static-notebook .app{max-width:1120px;box-shadow:0 6px 24px #24364e08}
+.static-notebook .heading{padding:24px 32px 22px;position:relative}
+.export-brand,.export-status{display:flex;flex-wrap:wrap;align-items:center;font:13px/1.6 var(--sans);color:var(--muted)}
+.export-brand strong{color:var(--blue);font-size:15px}.export-brand span{font:12px var(--mono);border-left:1px solid var(--border);padding-left:12px;margin-left:12px}
+.static-notebook .heading h1{margin:16px 0 10px;font-size:clamp(26px,3vw,36px);line-height:1.16}
+.export-status{display:block}.export-status strong{color:var(--amber);font-weight:600}
+.heading details{margin-top:8px}.heading summary{width:fit-content;color:var(--blue);cursor:pointer}
+.static-notebook .export-tabs{padding:0 24px;background:white;gap:6px;flex-wrap:wrap}
+.static-notebook .export-tabs a{border:0;border-bottom:3px solid transparent;border-radius:0;font:600 14px/1.6 var(--sans);padding:10px 12px;color:var(--muted);text-decoration:none}
+/* Native fragments select the view, including links deep inside a proof or source. */
+.app:not(:has(.alternate-pane:target,.alternate-pane :target,.source-pane:target,.source-pane :target)) #document-tab,
+.app:has(.source-pane:target,.source-pane :target) #source-tab,
+.app:has(#claim-graph:target,#claim-graph :target) #claim-graph-tab,
+.app:has(#derivation:target,#derivation :target) #derivation-tab{color:var(--blue);border-color:var(--blue)}
+.static-notebook .alternate-pane{display:none;margin:24px 32px}
+.alternate-pane:is(:target,:has(:target)){display:block}
+.alternate-pane:is(:target,:has(:target))~.document-pane{display:none}
+.static-notebook .export-pane{scroll-margin-top:260px}
+.export-layout:has(.export-outline){display:grid;grid-template-columns:255px minmax(0,1fr)}
+.static-notebook .export-tabs a:hover{text-decoration:underline}
+.export-dependencies{display:none}
+.static-notebook .proof-map a{cursor:pointer}
+.static-notebook .proof-map a:is(:hover,:focus) rect{stroke:var(--blue);stroke-width:2}
+.static-notebook .proof-map .proof-node-status{display:none}
+.export-proof{margin:24px 0;overflow-wrap:anywhere}
+.export-proof:target{border-left:3px solid var(--blue);padding-left:12px;scroll-margin-top:16px}
+.export-proof details{border:1px solid var(--border);border-radius:8px;margin:6px 0;padding:10px 14px}
+.export-proof summary{cursor:pointer;color:var(--blue);font:14px/1.5 var(--mono)}
+.export-proof summary:hover{text-decoration:underline}
+.export-proof summary+ a{display:inline-block;margin:10px 0}
+.export-proof h4{margin:6px 0}
+.export-proof pre{background:var(--sunk);padding:10px;white-space:pre-wrap;overflow-wrap:anywhere}
+.export-branch{background:var(--chrome)}
+.export-branch>summary{font:600 14px var(--sans)}
+.export-step{background:var(--paper)}
+.export-outline{border-right:1px solid var(--border);padding:32px 20px;align-self:start;position:sticky;top:0;max-height:100vh;overflow:auto}
+.export-outline h2{color:var(--muted);font:650 11px var(--sans);letter-spacing:.13em;text-transform:uppercase;margin:0 0 18px}
+.export-outline a{display:block;padding:5px 0;overflow-wrap:anywhere;text-decoration:none}
+.export-outline .group{color:var(--ink);font:600 14px var(--sans);margin-top:13px}
+.export-outline .entry{color:var(--blue);font:12.5px/1.4 var(--mono);padding-left:10px;border-left:1px solid var(--border)}
+.export-outline a:hover{text-decoration:underline}
+.static-notebook .doc-inner{min-width:0;padding:26px 40px}
+.static-notebook .prose p{font:17px/1.75 var(--sans);margin:0 0 1em}
+.static-notebook .prose code{font-size:.87em;overflow-wrap:anywhere}
+.static-notebook .cell:target{outline:2px solid var(--blue);outline-offset:3px;scroll-margin:20px}
+.static-notebook .extra{padding:12px 16px;color:var(--muted)}.extra summary{cursor:pointer;color:var(--blue)}
+.static-notebook .inspect{display:block;margin:10px 16px}
 .static-notebook .source-pane{display:none;padding:24px 32px}
 .static-notebook .source-pane:target,.static-notebook .source-pane:has(:target){display:block}
 .static-notebook .source-pane:target~.document-pane,.static-notebook .source-pane:has(:target)~.document-pane{display:none}
@@ -33,3 +70,18 @@
 .static-notebook .cell+.cell{margin-top:20px}
 .static-notebook .export-source{padding:12px 14px;background:var(--sunk);border-top:1px solid var(--rule)}
 .static-notebook .export-source .box-head{padding:0 0 8px}
+@media(max-width:850px){
+  body.static-notebook{padding:0}
+  .export-layout:has(.export-outline){display:block}
+  .export-outline,.proof-graph-export:has(.export-dependencies) .proof-graph-layout{display:none}
+  .export-dependencies{display:block;list-style:none;padding:0;overflow-wrap:anywhere}
+  .export-dependencies li{padding:12px 0;border-bottom:1px solid var(--border)}
+  .export-dependencies small{display:block;color:var(--muted)}
+  .static-notebook .doc-inner,.static-notebook .heading{padding:18px}
+  .static-notebook .export-tabs{padding:0 8px;gap:0;justify-content:space-around}
+  .static-notebook .export-tabs a{font-size:12px;padding:10px 4px}
+  .static-notebook .alternate-pane{margin:14px}
+  .static-notebook .prose p{font-size:16px}
+  .export-proof details{padding:9px}
+}
+.static-notebook :is(.export-proof,.export-dependencies) a,.static-notebook a.inspect{color:var(--blue);text-underline-offset:3px}

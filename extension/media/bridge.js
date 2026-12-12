@@ -74,6 +74,11 @@
       const reply = await request('', {body: id}, 'stopLeanJob');
       return reply.json?.cancelled === true;
     },
+    async reviewPoint(action, token) {
+      const reply = await request('', {body: {action, token, sha256: window.glitnirWorkbench.UI.data.sha256}}, 'reviewPoint');
+      if (reply.status !== 200) throw new Error(reply.json?.error || 'Review point unavailable.');
+      return reply.json;
+    },
     async gitHistory() {
       const reply = await request('', {}, 'gitHistory');
       if (reply.status !== 200) throw new Error(reply.json?.error || 'Git history is unavailable.');

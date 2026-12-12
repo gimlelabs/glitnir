@@ -4484,10 +4484,15 @@ test('static export includes an inert recorded proof graph', async () => {
     const graph = page.querySelector('.proof-graph-export');
     assert.ok(graph);
     assert.match(graph.textContent, /Recorded proof graph/);
+    assert.match(graph.textContent, /Follow a link to read the proof/);
     assert.deepEqual([...graph.querySelectorAll('.proof-node text.proof-node-label')].map(node => node.textContent), ['k_pos', 'floor', 'ThreeState:settled', 'ThreeState:missing', 'Gone:lemma']);
     assert.equal(graph.querySelectorAll('button,script').length, 0);
     assert.equal(graph.querySelector('[data-graph-id]'), null);
-    assert.equal(graph.querySelector('.proof-map').getAttribute('role'), 'img');
+    assert.equal(graph.querySelector('.proof-map').getAttribute('role'), 'group');
+    assert.ok(graph.querySelector('svg a[href="#cell-Demo.k_pos"]'));
+    assert.ok(graph.querySelector('.export-dependencies a[href="#cell-Demo.floor"]'));
+    assert.equal(page.querySelector('.export-tabs a[href="#claim-graph"]').hash, '#' + graph.id);
+    assert.equal(page.querySelector('#derivation'), null);
     assert.notEqual(graph.querySelector('.proof-map').getAttribute('width'), '100%');
     assert.match(graph.textContent, /recorded only the first uses for Demo\.floor/);
     assert.match(graph.textContent, /Static copy.*does not check or update/s);
@@ -7571,4 +7576,172 @@ test('Jobs opens a durable notebook request without offering Stop', async () => 
     drawer.querySelector('[data-act="notebook-request"]').click();
     assert.ok(messages.some(message => message.type === 'openNotebookRequest' && message.id === id));
   } finally {w.close();}
+});
+
+test('proof reader expands bullet scopes, groups rewrite tokens and walks through changed goals', async () => {
+  const snapshot = projectNotebook(), trace = goalTrace(snapshot.sha256);
+  const [split, branch, rw] = trace.nodes;
+  Object.assign(split, {before:['⊢ P'], after:['case pos\nh : Q\n⊢ P','case neg\nh : ¬Q\n⊢ P'], before_ids:['a'], after_ids:['b','c']});
+  Object.assign(branch, {kind:'Lean.cdot', text:'· rw [h]', before:split.after, before_ids:['b','c'], after:['⊢ P'], after_ids:['c']});
+  Object.assign(rw, {kind:'Lean.Parser.Tactic.rwSeq', text:'rw [h]', before:['⊢ P'], before_ids:['b'], after_ids:[]});
+  trace.nodes.push({...rw, id:3, parent:2, kind:'«]»', text:']'});
+  const w = await renderSnapshot(snapshot, {onProof:()=>trace});
+  const d = w.document;
+  try {
+    d.querySelector('[data-mode="graph"]').click();
+    d.querySelector('[data-act="explore-derivation"]').click();
+    d.querySelector('#graph-view [data-act="goal"]').click();
+    await new Promise(resolve => setTimeout(resolve, 40));
+    assert.equal(d.querySelectorAll('.derivation-step-list [data-act="derivation-step"]').length, 3);
+    assert.match(d.querySelector('.goal-delta').textContent, /h : ¬Q/);
+    d.querySelector('[data-walk="next"]').click();
+    assert.match(d.querySelector('.derivation-details h4').textContent, /Step 2/);
+    d.querySelector('[data-act="derivation-layout"][data-id="tree"]').click();
+    assert.equal(d.querySelectorAll('.derivation-tree [data-act="derivation-step"]').length, 2);
+    assert.doesNotMatch(d.querySelector('.derivation-view').textContent, /Goal link unavailable/);
+  } finally { w.close(); }
+});
+
+test('reading tools search the outline, navigate claims and list isolated nodes', async () => {
+  const snapshot = projectNotebook();
+  snapshot.project_claims = [];
+  for (let i=0;i<8;i++) snapshot.cells.push({...snapshot.cells[3],claim:'Demo.extra'+i,index:6+i,start:19+i,end:19+i,text:'theorem extra'+i+' : True := by trivial\n'});
+  const w = await renderSnapshot(snapshot), d=w.document;
+  try {
+    d.querySelector('#reading-mode').click();
+    assert.ok(d.querySelector('#workspace').classList.contains('reading-mode'));
+    d.querySelector('#reading-mode').click();
+    const search=d.querySelector('#outline-query');
+    search.value='extra7';
+    search.dispatchEvent(new w.Event('input'));
+    assert.equal(d.querySelectorAll('#outline .outline-declaration:not([hidden])').length,1);
+    d.querySelector('[data-mode="graph"]').click();
+    d.querySelector('[data-act="graph-full"]').click();
+    assert.ok(d.querySelector('.claim-directory'));
+  } finally { w.close(); }
+});
+
+test('human review distinguishes a changed statement even after successful verification', async () => {
+  const snapshot=projectNotebook();
+  const w=await renderSnapshot(snapshot);
+  try {
+    const {reviewSnapshot, reviewChanges}=w.glitnirWorkbench;
+    const before=reviewSnapshot(snapshot);
+    snapshot.cells[3].text=snapshot.cells[3].text.replace('0 < k','0 ≤ k');
+    snapshot.cells[4].text=snapshot.cells[4].text.replace('sorry','exact sq_nonneg x');
+    snapshot.project_claims[0].axioms=[];
+    const changes=reviewChanges(before,reviewSnapshot(snapshot));
+    assert.match(changes[0].reason,/Statement/);
+    assert.match(changes[0].reason,/assumptions/i);
+    assert.match(changes[1].reason,/Proof/);
+  } finally { w.close(); }
+});
+
+test('review storage retains only the latest source and bounded metadata', () => {
+  const {markReviewed, reviewSource} = require('../../dist/review.js');
+  const snapshot = projectNotebook();
+  const source = reviewSource(snapshot);
+  assert.equal(source.preview, undefined);
+  let point;
+  for (let i=0; i<24; i++) point = markReviewed(source, point);
+  assert.equal(point.history.length, 20);
+  assert.deepEqual(Object.keys(point.history[0]), ['at', 'sha256']);
+  assert.throws(() => markReviewed({...source, sha256:'invalid'}));
+  assert.throws(() => markReviewed({...source, cells:[{text:'x'.repeat(1000001)}]}));
+});
+
+test('tree controls fold individual paths, reveal the next tactic and retain zoom', async () => {
+  const snapshot = projectNotebook(), trace = goalTrace(snapshot.sha256);
+  const [split, left, right] = trace.nodes;
+  Object.assign(split, {before:['⊢ P ∧ Q'], after:['⊢ P', '⊢ Q'], before_ids:['root'], after_ids:['l', 'r']});
+  Object.assign(left, {before:['⊢ P'], after:[], before_ids:['l'], after_ids:[]});
+  Object.assign(right, {parent:null, before:['⊢ Q'], after:[], before_ids:['r'], after_ids:[]});
+  const w = await renderSnapshot(snapshot, {onProof:()=>trace}), d = w.document;
+  try {
+    d.querySelector('[data-mode="graph"]').click();
+    d.querySelector('[data-act="explore-derivation"]').click();
+    d.querySelector('#graph-view [data-act="goal"]').click();
+    await new Promise(resolve => setTimeout(resolve, 40));
+    d.querySelector('[data-act="derivation-layout"][data-id="tree"]').click();
+    const branches = () => [...d.querySelectorAll('.tree-branch')];
+    assert.equal(branches().length, 2);
+    branches()[0].querySelector('summary').click();
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.deepEqual(branches().map(branch => branch.open), [false, true]);
+    d.querySelector('[data-tree="out"]').click();
+    d.querySelector('[data-walk="next"]').click();
+    assert.equal(branches()[0].open, true);
+    branches()[0].querySelector('summary').click();
+    d.querySelector('[data-act="derivation-back"]').click();
+    assert.equal(branches()[0].open, true);
+    assert.equal(d.activeElement.value, '2');
+    assert.equal(d.querySelector('.tree-scale').textContent, '80%');
+    d.querySelector('[data-tree="fit"]').click();
+    assert.equal(d.querySelector('[data-tree="fit"]').getAttribute('aria-pressed'), 'true');
+    d.querySelector('[data-tree="reset"]').click();
+    assert.equal(d.querySelector('.tree-scale').textContent, '100%');
+  } finally { w.close(); }
+});
+
+test('review compares the changed statement, removed dependency and escaped source', async () => {
+  const previous = projectNotebook(), current = projectNotebook();
+  previous.project_claims[0].uses = [{name:'Demo.bound'}];
+  current.project_claims[0].uses = [];
+  current.cells[3].text = current.cells[3].text.replace('0 < k', '0 ≤ k').replace('norm_num', 'exact <script>');
+  const w = await renderSnapshot(current), d = w.document;
+  try {
+    w.glitnirHost.reviewPoint = async () => ({current, previous:{source:previous, history:[{at:'2026-01-01', sha256:previous.sha256}]}});
+    const dialog = d.getElementById('changes-dialog');
+    dialog.showModal = () => { dialog.open = true; };
+    d.getElementById('review-changes').click();
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.match(dialog.querySelector('.change-tags').textContent, /Statement/);
+    assert.match(dialog.querySelector('.change-removed').textContent, /0 < k/);
+    assert.match(dialog.querySelector('.change-added').textContent, /0 ≤ k/);
+    assert.match(dialog.querySelector('.change-evidence').textContent, /Demo.bound/);
+    assert.equal(dialog.querySelector('script'), null);
+    assert.match(dialog.textContent, /exact <script>/);
+    current.cells[3].end += 30;
+    for (const cell of current.cells.slice(4)) { cell.start += 30; cell.end += 30; }
+    current.cells[3].text = previous.cells[3].text.replace('  unfold', '  -- extra\n'.repeat(30) + '  unfold');
+    d.getElementById('review-changes').click();
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(dialog.querySelectorAll('.change-removed').length, 0);
+    assert.equal(dialog.querySelectorAll('.change-added').length, 30);
+  } finally { w.close(); }
+});
+
+test('offline reading links matched branch goals to claims and source, omitting stale observations', async () => {
+  const snapshot = projectNotebook();
+  const trace = goalTrace(snapshot.sha256);
+  Object.assign(trace.nodes[1], {kind: 'Lean.cdot', text: '· positivity', before: ['⊢ <script>unsafe</script>']});
+  const window = await renderSnapshot(snapshot, {katex: true, onProof: () => trace});
+  const exported = async (id = 'export-html') => {
+    let html;
+    window.glitnirHost.saveHTML = async value => { html = value; };
+    await window.document.getElementById(id).onclick();
+    return new JSDOM(html).window.document;
+  };
+  try {
+    window.document.querySelector('#insp [data-act="goal"]').click();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal((await exported()).querySelector('#derivation'), null);
+    assert.equal(window.document.getElementById('export-goals').hidden, false);
+    const page = await exported('export-goals');
+    assert.ok(page.querySelector('.export-outline a[href="#cell-Demo.k_pos"]'));
+    assert.ok(page.querySelector('details .snapshot'));
+    assert.ok(page.querySelector('#derivation .export-branch details a[href="#source-L14"]'));
+    assert.match(page.querySelector('#derivation').textContent, /⊢ <script>unsafe/);
+    assert.equal(page.querySelector('script'), null);
+    assert.doesNotMatch(page.body.textContent, /unused variable/);
+    assert.ok(page.querySelector('[id="cell-Demo.k_pos"] a[href="#derivation-1"]'));
+    const definition = page.querySelector('#source-L10 a').hash.slice(1);
+    assert.equal(page.getElementById(definition).querySelector('dfn code').textContent, 'k');
+    assert.notEqual(page.querySelector('#source-L7 a').hash, '#' + definition);
+    const target = page.querySelector('#source-L1 a').hash.slice(1);
+    assert.notEqual(target, 'document-view');
+    assert.ok(page.getElementById(target));
+    window.dispatchEvent(new window.MessageEvent('message', {data: {type: 'environmentChanged'}}));
+    assert.equal((await exported('export-goals')).querySelector('#derivation'), null);
+  } finally { window.close(); }
 });

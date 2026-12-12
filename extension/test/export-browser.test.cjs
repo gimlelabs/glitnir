@@ -81,7 +81,7 @@ test('offline export switches views and follows source and sibling fragments in 
     const exportScript = readFileSync(path.resolve(__dirname, '../../backend/src/glitnir/preview/app/export.js'), 'utf8');
     dom.window.eval(exportScript);
     const content = dom.window.document.createElement('div');
-    content.innerHTML = '<section id="cell-first"><p>DOCUMENT_ONLY_MARKER</p><a class="lines" href="#source-L2" data-act="source-lines">L2</a></section>'
+    content.innerHTML = '<section id="cell-first"><p class="prose">DOCUMENT_ONLY_MARKER <code>PaperStatements.Theorem_21a_threeSum_to_convolution</code></p><a class="lines" href="#source-L2" data-act="source-lines">L2</a></section>'
       + '<a class="use-link" data-claim="Other.claim" href="/?notebook=Other">Other claim</a>'
       + '<a class="notebook-reference" href="/?reference=Missing">Missing notebook</a>';
     const source = dom.window.document.createElement('section');
@@ -113,6 +113,8 @@ test('offline export switches views and follows source and sibling fragments in 
       const source = document.querySelector('.source-pane'), documentPane = document.querySelector('.document-pane');
       return [getComputedStyle(documentPane).display, getComputedStyle(source).display, location.hash];
     })()`), ['block', 'none', '']);
+    await client.send('Emulation.setDeviceMetricsOverride', {width: 320, height: 640, deviceScaleFactor: 1, mobile: false});
+    assert.ok(await evaluate(`document.querySelector('.prose code').getBoundingClientRect().right <= innerWidth`), 'long Lean names wrap on phones');
     await evaluate(`document.querySelector('.export-tabs a[href="#source-view"]').click()`);
     assert.deepEqual(await evaluate(`[getComputedStyle(document.querySelector('.document-pane')).display, getComputedStyle(document.querySelector('.source-pane')).display, location.hash]`), ['none', 'block', '#source-view']);
     await evaluate(`document.querySelector('#source-L2 a').click()`);

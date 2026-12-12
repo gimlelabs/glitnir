@@ -329,7 +329,7 @@
 
   function goalStepsHTML(c, trace, key, range) {
     const {start_line: start, end_line: end} = range;
-    const nodes = trace.nodes.filter(n => n.range.start.line >= start && n.range.start.line <= end);
+    const nodes = workbench.readingSteps(trace.nodes.filter(n => n.range.start.line >= start && n.range.start.line <= end));
     const messages = [...(trace.errors || []), ...(trace.warnings || [])];
     const messagesHTML = messages.length ? `<section class="goal-messages" aria-label="Lean messages for the file"><h6 class="goal-detail-label">Lean messages for the file · ${messages.length}</h6><pre>${esc(messages.join('\n\n'))}</pre></section>` : '';
     const version = leanVersion(trace.environment?.toolchain);
