@@ -4272,7 +4272,7 @@ test('Explore distinguishes empty dependency records from missing observations',
     shortcut.click();
     assert.equal(d.querySelector('[data-act="graph-focus"]').textContent, 'Selected claim');
     assert.equal(d.querySelector('.proof-graph-detail-picker').firstChild.textContent, 'Choose a claim');
-    assert.deepEqual([...d.querySelectorAll('.proof-graph-toolbar button')].map(button => button.textContent), ['−', '+', 'Fit graph', 'Reset zoom']);
+    assert.deepEqual([...d.querySelectorAll('.proof-graph-toolbar button')].map(button => button.textContent), ['−', '100%', '+', 'Fit width', 'Fit all', '⛶']);
     assert.equal(d.querySelector('#graph-detail dd').textContent, 'No recorded dependencies');
     d.querySelector('[data-act="graph-full"]').click();
     const notes = d.querySelector('.proof-graph-notes');
@@ -4388,7 +4388,7 @@ test('the Graph view reduces transitive edges, shows unchecked claims, and toler
     assert.ok(graphToolbar.closest('.proof-graph-stage'));
     assert.ok(graphToolbar.nextElementSibling.classList.contains('proof-graph-canvas'));
     assert.equal(d.querySelector('.proof-graph-view > header .proof-graph-toolbar'), null);
-    assert.equal(d.querySelector('.proof-graph-canvas').dataset.fit, 'true', 'Explore fits the graph on entry');
+    assert.equal(d.querySelector('.proof-graph-canvas').dataset.fit, 'width', 'Explore fits the graph on entry');
     assert.ok(d.querySelector('#graph-detail .graph-open').classList.contains('secondary'));
     d.querySelector('[data-act="graph-reset"]').click();
     const zoom = d.querySelector('[data-act="graph-zoom-in"]');
@@ -4408,7 +4408,7 @@ test('the Graph view reduces transitive edges, shows unchecked claims, and toler
     assert.equal(Number(svg.getAttribute('width')), Math.round(Math.min(600, 160 * width / height) * .8), 'manual zoom starts at the fitted size');
     d.querySelector('[data-mode="doc"]').click();
     d.querySelector('[data-mode="graph"]').click();
-    assert.equal(d.querySelector('.proof-graph-canvas').dataset.fit, 'true', 'returning to Explore fits again');
+    assert.equal(d.querySelector('.proof-graph-canvas').dataset.fit, 'width', 'returning to Explore fits again');
   } finally { window.close(); }
 });
 
@@ -7663,7 +7663,14 @@ test('tree controls fold individual paths, reveal the next tactic and retain zoo
     d.querySelector('#graph-view [data-act="goal"]').click();
     await new Promise(resolve => setTimeout(resolve, 40));
     d.querySelector('[data-act="derivation-layout"][data-id="tree"]').click();
+    assert.equal(d.querySelector('[data-tree="width"]').getAttribute('aria-pressed'), 'true');
+    d.querySelector('[data-tree="screen"]').click();
+    assert.ok(d.querySelector('.map-screen .derivation-tree'));
+    d.activeElement.dispatchEvent(new w.KeyboardEvent('keydown', {key:'Escape', bubbles:true}));
+    assert.equal(d.querySelector('.map-screen'), null);
+    assert.equal(d.activeElement.dataset.tree, 'screen');
     const branches = () => [...d.querySelectorAll('.tree-branch')];
+    assert.equal(d.querySelectorAll('.tree-branch.subdued').length, 0, 'both branches support the selected split');
     assert.equal(branches().length, 2);
     branches()[0].querySelector('summary').click();
     await new Promise(resolve => setTimeout(resolve, 10));
@@ -7671,6 +7678,7 @@ test('tree controls fold individual paths, reveal the next tactic and retain zoo
     d.querySelector('[data-tree="out"]').click();
     d.querySelector('[data-walk="next"]').click();
     assert.equal(branches()[0].open, true);
+    assert.ok(branches()[1].classList.contains('subdued'), 'only the unrelated case fades');
     branches()[0].querySelector('summary').click();
     d.querySelector('[data-act="derivation-back"]').click();
     assert.equal(branches()[0].open, true);
@@ -7744,4 +7752,162 @@ test('offline reading links matched branch goals to claims and source, omitting 
     window.dispatchEvent(new window.MessageEvent('message', {data: {type: 'environmentChanged'}}));
     assert.equal((await exported('export-goals')).querySelector('#derivation'), null);
   } finally { window.close(); }
+});
+
+test('linked graph expands only reachable recorded claims, without navigation or export changes', async () => {
+  const {main, linked} = notebooksWithUses();
+  linked.preview.linked.compared = true;
+  linked.project_claims[0].uses.push({module: 'ThreeState', name: 'base', in_notebook: true});
+  linked.project_claims.push({name: 'base', current: null, uses: []}, {name: 'unrelated', uses: []});
+  const requests = [];
+  const w = await renderSnapshot(main, {onLinked: path => { requests.push(path); return {json: linked}; }});
+  const d = w.document;
+  try {
+    d.querySelector('[data-mode="graph"]').click();
+    const select = id => d.querySelector('.proof-node[data-graph-id="' + id + '"]').dispatchEvent(new w.MouseEvent('click', {bubbles:true}));
+    select('import:Gone:Gone.lemma');
+    assert.equal(d.querySelector('[data-act="graph-expand"]'), null);
+    select('import:ThreeState:settled');
+    assert.deepEqual(requests, []);
+    d.querySelector('[data-act="graph-expand"]').click();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.deepEqual(requests, ['/api/linked?path=ThreeState.lean']);
+    assert.ok(d.querySelector('[data-from="import:ThreeState:first"][data-to="import:ThreeState:settled"]'));
+    assert.ok(d.querySelector('[data-from="import:ThreeState:base"][data-to="import:ThreeState:first"]'));
+    assert.ok(!d.querySelector('[data-graph-id="import:ThreeState:unrelated"]'));
+    assert.ok(!d.body.classList.contains('glitnir-linked-view'));
+    assert.doesNotMatch(w.glitnirWorkbench.proofGraphHTML(w.glitnirWorkbench.UI.data, {staticPage:true}), /ThreeState:first/);
+    select('import:ThreeState:first');
+    assert.equal(d.querySelector('#graph-detail .graph-relation').title, 'ThreeState:base');
+    d.querySelector('[data-act="graph-collapse"]').click();
+    assert.ok(!d.querySelector('[data-graph-id="import:ThreeState:first"]'));
+    assert.equal(d.querySelector('.proof-node.chosen').dataset.graphId, 'import:ThreeState:settled');
+  } finally { w.close(); }
+});
+
+test('linked graph handles unavailable or unrelated records without changing the open notebook', async () => {
+  const {main, linked} = notebooksWithUses();
+  linked.preview.linked.compared = false;
+  const w = await renderSnapshot(main, {onLinked: () => ({json: linked})});
+  const d = w.document;
+  try {
+    d.querySelector('[data-mode="graph"]').click();
+    d.querySelector('.proof-node[data-graph-id="import:ThreeState:settled"]').dispatchEvent(new w.MouseEvent('click', {bubbles:true}));
+    d.querySelector('[data-act="graph-expand"]').click();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.match(d.querySelector('#graph-detail').textContent, /No matching dependency record/);
+    assert.ok(!d.querySelector('[data-graph-id="import:ThreeState:first"]'));
+    assert.ok(d.querySelector('#graph-detail [data-act="graph-node"]'));
+  } finally { w.close(); }
+});
+
+test('linked graph keeps stale and legacy claims distinct and respects keyboard focus', async () => {
+  const {main, linked} = notebooksWithUses();
+  linked.preview.linked.compared = true;
+  linked.project_claims[1].current = false;
+  delete linked.project_claims[0].uses;
+  let finish;
+  const w = await renderSnapshot(main, {onLinked: () => new Promise(resolve => { finish = resolve; })});
+  const d = w.document;
+  try {
+    d.querySelector('[data-mode="graph"]').click();
+    const select = name => d.querySelector('.proof-node[data-graph-id="import:ThreeState:' + name + '"]').dispatchEvent(new w.MouseEvent('click', {bubbles:true}));
+    select('settled');
+    const trigger = d.querySelector('[data-act="graph-expand"]');
+    trigger.focus();
+    trigger.click();
+    assert.equal(d.activeElement.dataset.act, 'graph-expand');
+    d.querySelector('[data-act="graph-detail-picker"]').focus();
+    finish({json: linked});
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(d.activeElement.dataset.act, 'graph-detail-picker');
+    assert.match(d.querySelector('#graph-detail').textContent, /out of date/);
+    select('first');
+    assert.equal(d.querySelector('[data-act="graph-expand"]'), null);
+    assert.match(d.querySelector('#graph-detail').textContent, /Open notebook.*aren’t available/s);
+    d.querySelector('[data-act="graph-collapse"]').click();
+    d.querySelector('[data-act="graph-expand"]').click();
+    d.dispatchEvent(new w.Event('glitnir-environment-changed'));
+    finish({json: linked});
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.ok(!d.querySelector('[data-act="graph-collapse"]'));
+    assert.match(d.querySelector('#graph-detail').textContent, /Show dependencies/);
+  } finally { w.close(); }
+});
+
+test('linked graph keeps multiple modules, joins visible dependencies and collapses independently', async () => {
+  const {main, linked} = notebooksWithUses();
+  linked.preview.linked.compared = true;
+  const ref = {module:'Lib.Other', name:'top', in_notebook:false, path:'Lib/Other.lean'};
+  main.project_claims[1].uses.push(ref);
+  linked.project_claims[1].uses.push({...ref, path:undefined}, {...ref, name:'base'}, {...ref, name:'outside'});
+  const other = structuredClone(linked);
+  other.preview.linked.path = ref.path;
+  other.project_claims = [{name:'top', uses:[{module:'Lib.Other', name:'base', in_notebook:true}]}, {name:'base', uses:[]}];
+  const calls = [];
+  const w = await renderSnapshot(main, {onLinked:path => { calls.push(path); return {json:path.endsWith(encodeURIComponent(ref.path)) ? other : linked}; }});
+  const d = w.document;
+  try {
+    d.querySelector('[data-mode="graph"]').click();
+    d.querySelector('[data-act="graph-full"]').click();
+    const expand = async id => {
+      d.querySelector('.proof-node[data-graph-id="import:' + id + '"]').dispatchEvent(new w.MouseEvent('click', {bubbles:true}));
+      d.querySelector('[data-act="graph-expand"]').click();
+      await new Promise(resolve => setTimeout(resolve, 50));
+    };
+    const edge = name => d.querySelector('[data-from="import:Lib.Other:' + name + '"][data-to="import:ThreeState:settled"]');
+    await expand('ThreeState:settled');
+    assert.ok(edge('top'));
+    assert.equal(edge('base'), null);
+    await expand('Lib.Other:top');
+    assert.ok(edge('base') && edge('top'));
+    assert.equal(d.querySelectorAll('[data-act="graph-collapse"]').length, 2);
+    assert.deepEqual(calls, ['/api/linked?path=ThreeState.lean','/api/linked?path=Lib%2FOther.lean']);
+    assert.ok(!d.querySelector('[data-graph-id="import:Lib.Other:outside"]'));
+    const rows = new Map();
+    for (const n of d.querySelectorAll('.proof-node')) {
+      const [x,y] = n.getAttribute('transform').match(/[\d.]+/g).map(Number);
+      if (!rows.has(y)) rows.set(y, []);
+      assert.ok(rows.get(y).every(prev => Math.abs(x-prev) >= 210));
+      rows.get(y).push(x);
+    }
+    assert.match(d.querySelector('.proof-node[data-graph-id="import:Lib.Other:base"]').textContent, /Other.lean/);
+    const collapse = d.querySelector('[data-act="graph-collapse"][data-id="Lib.Other"]');
+    collapse.focus();
+    collapse.click();
+    assert.equal(d.activeElement.dataset.act, 'graph-expand');
+    assert.equal(d.querySelector('.proof-node.chosen').dataset.graphId, 'import:Lib.Other:top');
+    assert.ok(edge('top') && !edge('base'));
+    assert.equal(d.querySelectorAll('[data-act="graph-collapse"]').length, 1);
+    assert.ok(d.querySelector('.proof-node[data-graph-id="import:ThreeState:first"]'));
+  } finally { w.close(); }
+});
+
+test('map navigation keeps width readable, zooms around the pointer and exits expanded mode', async () => {
+  const w = await renderSnapshot(notebooksWithUses().main);
+  const d = w.document;
+  try {
+    d.querySelector('[data-mode="graph"]').click();
+    const action = name => d.querySelector('[data-act="graph-' + name + '"]');
+    action('screen').click();
+    assert.ok(d.querySelector('.map-screen .proof-graph-canvas'));
+    assert.equal(d.querySelector('#graph-detail').inert, true);
+    const pane = d.querySelector('.proof-graph-canvas');
+    const wheel = ctrlKey => pane.dispatchEvent(new w.WheelEvent('wheel', {ctrlKey, deltaY:-100, clientX:160, bubbles:true, cancelable:true}));
+    assert.equal(wheel(false), true);
+    assert.equal(wheel(true), false);
+    assert.ok(parseInt(action('reset').textContent) > 100);
+    assert.ok(pane.scrollLeft > 0);
+    action('fit').click();
+    d.querySelector('.proof-node[data-graph-id="import:ThreeState:settled"]').dispatchEvent(new w.MouseEvent('click', {bubbles:true}));
+    assert.ok(d.querySelector('.map-screen .proof-node.chosen'));
+    assert.ok(parseInt(action('reset').textContent) >= 100);
+    assert.ok(d.querySelector('.proof-node.subdued'));
+    assert.ok(!d.querySelector('.proof-node.chosen').classList.contains('subdued'));
+    d.activeElement.dispatchEvent(new w.KeyboardEvent('keydown', {key:'Escape', bubbles:true}));
+    assert.equal(d.querySelector('.map-screen'), null);
+    assert.equal(d.activeElement, action('screen'));
+    action('width').click();
+    assert.equal(action('width').getAttribute('aria-pressed'), 'true');
+  } finally { w.close(); }
 });

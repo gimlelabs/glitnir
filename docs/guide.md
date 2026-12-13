@@ -27,6 +27,19 @@ by section. When there are no recorded links, the list replaces the diagram.
 **Read explanation** jumps to a matching numbered heading when the match is
 unique. A heading match does not establish a proof dependency.
 
+Select an imported claim and choose **Show dependencies**. You can expand
+several notebooks from the same project. Each file has a matching label
+and tint. Arrows connect shared lemmas across the expanded notebooks.
+Select **×** beside a filename to collapse just that file, or **Open notebook**
+to read the selected proof. The graph uses saved results without rerunning
+Lean. Glitnir only reads another notebook when you ask it to.
+
+In the claim graph and derivation tree, choose **Fit width** to follow a
+long proof vertically or **Fit all** for an overview. Select a claim or tactic
+to bring it into view. Drag empty space to pan. Pinch or hold Ctrl or ⌘
+while scrolling to zoom around the pointer. The percentage resets zoom to
+100%. Choose **⛶** to fill the editor and press **Esc** to return.
+
 ## Reviewing edits
 
 In a project notebook, read the saved file and choose **Changes → Mark notebook
@@ -100,10 +113,8 @@ before and after each step. In **Explore → Claim graph**, select a claim and
 choose **View proof steps** to open its **Derivation**. If it has no recording
 yet, choose **Show proof steps** there. **Steps** lists tactics in source order
 with nested branch headings. In **Tree**, select a case heading to fold or
-reopen its branch. **Fit tree** shows the whole proof. Use **−** and **+** to
-zoom or select the percentage to reset. **Expand all** reopens every case.
-Select a tactic
-to see its source and goals. Use **Previous step** and **Next step**, or
+reopen its branch. **Expand all** reopens every case.
+Select a tactic to see its source and goals. Use **Previous step** and **Next step**, or
 the left and right arrow keys on a tactic, to walk through the proof.
 **Surrounding source** highlights its line. For supported transitions,
 Glitnir summarizes changes in the printed goals. Expand **Full Lean goals

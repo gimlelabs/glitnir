@@ -10,6 +10,7 @@
   const workbench = window.glitnirWorkbench;
   // Defined by a later file and bound when it loads: nothing may call one while the page is still loading.
   const cellEntries = (...a) => workbench.cellEntries(...a);
+  const clearExpansion = (...a) => workbench.clearExpansion(...a);
   const closeDiagram = (...a) => workbench.closeDiagram(...a);
   const commands = (...a) => workbench.commands(...a);
   const declarationParts = (...a) => workbench.declarationParts(...a);
@@ -222,7 +223,7 @@
     const changed = readableSnapshot && readableSnapshot.sha256 !== data.sha256;
     forgetFailedDrawings(Boolean(UI.data) && UI.data.preview?.check?.status !== data.preview?.check?.status, data.sha256);
     forgetImages(data);
-    if (UI.data?.sha256 !== data.sha256) UI.outlineTarget = null;
+    if (UI.data?.sha256 !== data.sha256) { UI.outlineTarget = null; clearExpansion(); }
     UI.data = data;
     UI.connected = true;
     // Only the previewed notebook's snapshots reach the editor integration.
@@ -591,6 +592,7 @@
     render();
   }
   function switchNotebook() {
+    clearExpansion();
     sourceEpoch++;
     opening = true;
     if (!linkedPath()) mainChanged = false;

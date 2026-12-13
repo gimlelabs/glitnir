@@ -3,8 +3,9 @@
 (() => {
   'use strict';
   const workbench = window.glitnirWorkbench;
-  const {$, UI, claimLabel, esc, inlineHTML, linkedPath, projectClaims, recorded, sourceClaimRanges, statusOf, title, walkthroughCompatibility} = workbench;
+  const {$, API, UI, claimLabel, esc, fetch, inlineHTML, linkedPath, projectClaims, recorded, sourceClaimRanges, statusOf, title, walkthroughCompatibility} = workbench;
 
+  const render = (...a) => workbench.render(...a);
   const shortName = name => String(name).split('.').pop();
   const importedTone = status => ({checked: 'green', refuted: 'red', conditional: 'amber', stale: 'amber', failed: 'red', open: 'blue'})[status] || 'muted';
   const importedLabel = status => ({checked: 'Checked', refuted: 'Refuted', conditional: 'Conditional', stale: 'Out of date', failed: 'Failed', open: 'Open goal'})[status] || 'Unknown';
@@ -13,6 +14,61 @@
   const STATEMENT_KINDS = new Set(['definition', 'lemma', 'proposition', 'theorem', 'corollary', 'algorithm', 'appendix']);
   const MAX_GRAPH_NODES = 240;
   const MAX_GRAPH_EDGES = 2400;
+
+  // Only an explicit click reads another file. Keep saved snapshots
+  // separate from notebook state, editor history and HTML exports.
+  const expanded = new Map();
+  let expansion = null;
+  function clearExpansion() { expanded.clear(); expansion = null; }
+  function invalidateExpansion() {
+    if (!expansion && !expanded.size) return;
+    clearExpansion();
+    if (UI.mode === 'graph') render();
+  }
+  document.addEventListener('glitnir-source-changed', invalidateExpansion);
+  document.addEventListener('glitnir-environment-changed', invalidateExpansion);
+
+  async function expandGraph() {
+    const node = graphNode(UI.graphSelected);
+    if (expansion?.loading || !node?.path || node.kind !== 'imported' || linkedPath() || recorded()) return;
+    const request = {id: node.id, path: node.path, module: node.module, sha: UI.data.sha256, loading: true};
+    expansion = request;
+    render();
+    try {
+      const response = await fetch('/api/linked?path=' + encodeURIComponent(node.path),
+        {cache: 'no-store', headers: API});
+      if (!response.ok) throw new Error();
+      const data = await response.json();
+      const link = data.preview?.linked;
+      if (link?.path === node.path && link.compared === true && !data.error && Array.isArray(data.project_claims)) {
+        const linkedClaims = new Map(data.project_claims.map(({name, uses, current, uses_truncated}) => [name, {uses, current, uses_truncated}]));
+        if (Array.isArray(linkedClaims.get(node.name)?.uses)) request.claims = linkedClaims;
+      }
+      if (!request.claims) request.error = 'No matching dependency record in this project. Check the linked notebook and try again.';
+    } catch {
+      request.error = 'Could not read the linked notebook. Try again or open it directly.';
+    }
+    if (expansion !== request) return;
+    const restoreFocus = document.activeElement?.dataset.act === 'graph-expand';
+    request.loading = false;
+    if (request.claims) {
+      expanded.set(request.module, request);
+      expansion = null;
+    }
+    render();
+    if (restoreFocus && UI.graphSelected === node.id && request.claims && UI.mode === 'graph') {
+      $('graph-detail')?.querySelector('h3')?.focus({preventScroll: true});
+    }
+  }
+
+  function collapseGraph(module) {
+    const snapshot = expanded.get(module);
+    if (!snapshot) return;
+    expanded.delete(module);
+    UI.graphSelected = snapshot.id;
+    render();
+    $('graph-detail')?.querySelector('[data-act="graph-expand"]')?.focus({preventScroll: true});
+  }
 
   function graphFreshness(saved, data) {
     if (saved?.current !== null) return null;
@@ -56,7 +112,10 @@
     const cyclic = nodes.some(node => reachable(node.id).has(node.id));
     const direct = new Map();
     for (const [user, own] of dependencies) {
-      direct.set(user, cyclic ? [...own] : own.filter(dependency => !own.some(other => other !== dependency && reachable(other).has(dependency))));
+      // A recorded cross-file use matters even if another path reaches it.
+      direct.set(user, cyclic ? [...own] : own.filter(dependency =>
+        (extra.modules?.size && byId.get(user).module !== byId.get(dependency).module) ||
+        !own.some(other => other !== dependency && reachable(other).has(dependency))));
     }
     const edges = [];
     for (const [user, own] of direct) for (const dependency of own) {
@@ -157,6 +216,13 @@
       if (dependencyCount >= MAX_GRAPH_EDGES) omitUse(user);
       else { list.push(dependency.id); dependencyCount += 1; }
     };
+    function addImported(module, name, path) {
+      const id = importId(module, name);
+      dependencies.set(id, []);
+      return add({id, name, label: `${module}:${shortName(name)}`, fullLabel: `${module}:${name}`, kind: 'imported',
+        path: typeof path === 'string' && path ? path : null, module, tone: 'muted', status: 'Unknown',
+        stale: false, relationsKnown: false, truncated: false, malformed: false});
+    }
     for (const user of nodes.filter(node => node.kind === 'local')) {
       const raw = recordedUses(user.name);
       if (!Array.isArray(raw)) {
@@ -176,10 +242,8 @@
           }
           const id = importId(use.module, use.name);
           let target = byId.get(id);
-          if (!target && nodes.length < MAX_GRAPH_NODES) target = add({id, name: use.name, label: `${use.module}:${shortName(use.name)}`, fullLabel: `${use.module}:${use.name}`, kind: 'imported', path: typeof use.path === 'string' && use.path ? use.path : null,
-            module: use.module, tone: 'muted', status: 'Unknown', stale: false, relationsKnown: false, truncated: false, malformed: false});
+          if (!target && nodes.length < MAX_GRAPH_NODES) target = addImported(use.module, use.name, use.path);
           if (!target) { omittedNodeIds.add(id); omitUse(user); continue; }
-          if (!dependencies.has(id)) dependencies.set(id, []);
           addDependency(user, target);
           continue;
         }
@@ -199,7 +263,76 @@
       }
     }
 
-    return finalizeGraph(nodes, byId, dependencies, unavailable, {omittedNodes: omittedNodeIds.size, omittedEdges, walkthrough: false});
+    // First collect reachable claims within each explicitly opened module.
+    // Then join references across modules, independent of expansion order.
+    const linked = project && includeSource && data === UI.data && !linkedPath() && !recorded();
+    const matches = item => linked && item && item.sha === data.sha256 && byId.get(item.id)?.path === item.path;
+    const active = matches(expansion) ? expansion : null;
+    const modules = new Map([...expanded].filter(([, item]) => matches(item)));
+    if (modules.size) {
+      const pending = nodes.filter(n => n.kind === 'imported' && modules.has(n.module));
+      for (const user of pending) {
+        const snapshot = modules.get(user.module);
+        if (snapshot.path !== user.path) continue;
+        const saved = snapshot.claims.get(user.name);
+        if (!Array.isArray(saved?.uses)) continue;
+        user.relationsKnown = true;
+        user.truncated = saved.uses_truncated === true;
+        user.stale = saved.current === false;
+        user.fromSnapshot = true;
+        for (const use of saved.uses) {
+          if (!use || typeof use.name !== 'string' || typeof use.module !== 'string' || typeof use.in_notebook !== 'boolean') {
+            user.malformed = true; continue;
+          }
+          if (!use.in_notebook) continue;
+          if (dependencyCount >= MAX_GRAPH_EDGES) { omitUse(user); continue; }
+          if (use.module !== user.module || !snapshot.claims.has(use.name)) {
+            unavailable.set(user.id, (unavailable.get(user.id) || 0) + 1);
+            continue;
+          }
+          const id = importId(user.module, use.name);
+          let target = byId.get(id);
+          if (!target && nodes.length >= MAX_GRAPH_NODES) { omittedNodeIds.add(id); omitUse(user); continue; }
+          if (!target) {
+            target = addImported(user.module, use.name, user.path);
+            pending.push(target);
+          }
+          addDependency(user, target);
+        }
+      }
+      for (const user of pending) {
+        if (!user.fromSnapshot) continue;
+        for (const use of modules.get(user.module).claims.get(user.name).uses) {
+          if (use?.in_notebook !== false || typeof use.module !== 'string' || typeof use.name !== 'string') continue;
+          // Nested notebooks may not resolve a path relative to their own
+          // folder. Only join an existing project import, never load a file.
+          const target = byId.get(importId(use.module, use.name));
+          if (target?.path && (use.path == null || use.path === target.path)) addDependency(user, target);
+          else unavailable.set(user.id, (unavailable.get(user.id) || 0) + 1);
+        }
+      }
+      const palette = [...new Set(nodes.filter(n => n.kind === 'imported').map(n => n.module))].sort();
+      const names = palette.map(shortName);
+      for (const node of nodes) {
+        if (node.kind !== 'imported') continue;
+        const index = palette.indexOf(node.module);
+        node.group = index % 4;
+        const base = names[index];
+        const file = names.indexOf(base) === names.lastIndexOf(base) ? base + '.lean' : node.path || node.module;
+        node.fileLabel = file.length <= 24 ? file : file.slice(0, 9) + '…' + file.slice(-14);
+      }
+      // Only shorten labels that stay unambiguous in the expanded graph.
+      const counts = new Map();
+      for (const node of nodes) {
+        const name = shortName(node.name);
+        counts.set(name, (counts.get(name) || 0) + 1);
+      }
+      for (const node of nodes) {
+        const name = shortName(node.name);
+        node.compactLabel = counts.get(name) === 1 ? name : node.fullLabel;
+      }
+    }
+    return finalizeGraph(nodes, byId, dependencies, unavailable, {linked, active, modules, omittedNodes: omittedNodeIds.size, omittedEdges, walkthrough: false});
   }
 
   const walkthroughId = id => `walkthrough:${id}`;
@@ -336,15 +469,42 @@
     const width = Math.max(focused ? 220 : 760, widest * 220), rowHeight = 112, top = 54;
     const topLevel = Math.max(0, ...rows.keys()), positions = new Map();
     for (const [level, row] of rows) {
-      const gap = width / (focused ? row.length : row.length + 1);
-      row.forEach((id, index) => positions.set(id, {x: gap * (index + (focused ? .5 : 1)), y: top + (topLevel - level) * rowHeight}));
+      const gap = Math.max(220, width / (focused ? row.length : row.length + 1));
+      row.forEach((id, index) => positions.set(id, {x: width / 2 + gap * (index - (row.length - 1) / 2), y: top + (topLevel - level) * rowHeight}));
     }
-    return {positions, width, height: top + (topLevel + 1) * rowHeight};
+    return {positions, rows, depth, width, height: top + (topLevel + 1) * rowHeight};
+  }
+
+  // Cross-file edges can skip several rows. Pass through the gap nearest
+  // the straight line on each skipped row, curving only between cards.
+  function linkedEdgePath(layout, edge, start, end, boxWidth, boxHeight) {
+    const {positions, rows, depth} = layout;
+    const from = positions.get(edge.from), to = positions.get(edge.to);
+    let path = `M${from.x},${start}`, x = from.x, y = start;
+    for (let level = depth.get(edge.from) + 1; level < depth.get(edge.to); level++) {
+      const row = rows.get(level);
+      const centre = positions.get(row[0]).y;
+      const ideal = from.x + (to.x - from.x) * (centre - from.y) / (to.y - from.y);
+      let gap = ideal;
+      for (const id of row) {
+        const card = positions.get(id).x;
+        const clearance = boxWidth / 2 + 10;
+        if (Math.abs(card - ideal) < clearance) gap = card + (ideal < card ? -clearance : clearance);
+      }
+      const mid = (y + centre + boxHeight / 2) / 2;
+      path += ` C${x},${mid} ${gap},${mid} ${gap},${centre + boxHeight / 2} V${centre - boxHeight / 2}`;
+      x = gap;
+      y = centre - boxHeight / 2;
+    }
+    const mid = (y + end) / 2;
+    return path + ` C${x},${mid} ${to.x},${mid} ${to.x},${end + 6}`;
   }
 
   const nodeList = (ids, model, staticPage) => ids.length ? ids.map(id => {
-    const label = esc(model.byId.get(id)?.fullLabel || model.byId.get(id)?.name || id);
-    return staticPage ? label : `<button type="button" class="graph-relation" data-act="graph-select" data-graph-id="${esc(id)}">${label}</button>`;
+    const node = model.byId.get(id);
+    const full = node?.fullLabel || node?.name || id;
+    const label = esc(node?.compactLabel || full);
+    return staticPage ? label : `<button type="button" class="graph-relation" title="${esc(full)}" data-act="graph-select" data-graph-id="${esc(id)}">${label}</button>`;
   }).join(staticPage ? ', ' : ' ') : 'None';
   function safeHTTPS(value) {
     if (typeof value !== 'string' || /\s/.test(value)) return '';
@@ -372,6 +532,7 @@
     return `${paperLink ? `<p>${paperLink}</p>` : localPaper}${lean ? `<h4>Lean declarations</h4><ul class="walkthrough-lean">${lean}</ul>` : '<p class="small muted">No Lean declaration is recorded for this statement.</p>'}`;
   }
   function graphResultLabel(node) {
+    if (node.fromSnapshot) return 'Saved dependencies';
     if (node.status === 'Unknown') {
       return node.kind === 'imported' ? 'Result unavailable' : node.hasRecord ? 'Result status unavailable' : 'No saved result';
     }
@@ -445,7 +606,12 @@
         ? `<button type="button" class="secondary graph-open" data-act="graph-node" data-graph-id="${esc(node.id)}">Show in Notebook</button>`
         : '<p class="small muted">No matching declaration in this file.</p>'
       : !staticPage && node.path ? `<button type="button" class="secondary graph-open" data-act="graph-node" data-graph-id="${esc(node.id)}">Open notebook</button>` : '';
-    const actions = !staticPage && node.hasProofSteps && !linkedPath()
+    const request = model.active?.id === node.id ? model.active : null;
+    const loaded = node.kind === 'imported' && model.modules?.get(node.module)?.path === node.path;
+    const expand = model.linked && node.kind === 'imported' && node.path && !loaded
+      ? `<button type="button" class="secondary" data-act="graph-expand"${model.active?.loading ? ' aria-disabled="true"' : ''}>${request?.loading ? 'Loading…' : 'Show dependencies'}</button>` : '';
+    const actions = expand ? `<div class="graph-detail-actions">${expand}${action}</div>`
+      : !staticPage && node.hasProofSteps && !linkedPath()
       ? `<div class="graph-detail-actions">${action}${explanationLink(node)}<button type="button" class="secondary" data-act="graph-proof-steps">View proof steps</button></div>`
       : action;
     let uses = nodeList(node.uses, model, staticPage);
@@ -459,9 +625,163 @@
       : nodeList(node.usedBy, model, staticPage);
     const truncated = node.truncated ? '<p class="small warn-text">The saved check recorded only the first uses; more dependencies may exist.</p>' : '';
     const malformed = node.malformed ? '<p class="small warn-text">Some dependency records could not be read.</p>' : '';
-    const unavailable = node.unavailable ? `<p class="small muted">${node.unavailable} recorded reference could not be matched in this notebook.</p>` : '';
-    return `<h3 tabindex="-1">${esc(staticPage ? node.fullLabel || node.name : node.label)}</h3>${actions}${graphStatusHTML(node, staticPage)}
+    const unavailable = node.unavailable ? `<p class="small muted">${node.unavailable} recorded reference${node.unavailable === 1 ? '' : 's'} outside this graph.</p>` : '';
+    const origin = loaded ? `<p class="small muted">${esc(node.path)} · Not rechecked</p>` : '';
+    const feedback = request?.error ? `<p role="alert" class="small warn-text">${esc(request.error)}</p>` : '';
+    return `<h3 tabindex="-1">${esc(staticPage ? node.fullLabel || node.name : node?.compactLabel || node.label)}</h3>${origin}${actions}${feedback}${graphStatusHTML(node, staticPage)}
       <dl><dt>Uses</dt><dd>${uses}</dd><dt>Used by</dt><dd>${usedBy}</dd></dl>${truncated}${malformed}${unavailable}`;
+  }
+
+  // Both maps live inside the editor webview. Keep expanded mode inside
+  // that boundary and keep keyboard navigation inside the visible stage.
+  let screenKind = null;
+  let background = [];
+  function syncMapScreen() {
+    for (const element of background) element.inert = false;
+    background = [];
+    const stage = screenKind && UI.mode === 'graph' && $('graph-view').querySelector('.' + screenKind);
+    const previous = document.querySelector('.map-screen');
+    if (previous !== stage) {
+      previous?.classList.remove('map-screen');
+      for (const node of previous?.querySelectorAll('.proof-node') || []) {
+        node.setAttribute('aria-label', node.getAttribute('aria-label').replace(/Select claim$/, 'Show details'));
+      }
+    }
+    if (!stage || !stage.querySelector('[data-map-screen]')) { screenKind = null; return; }
+    stage.classList.add('map-screen');
+    for (const node of stage.querySelectorAll('.proof-node')) {
+      node.setAttribute('aria-label', node.getAttribute('aria-label').replace(/Show details$/, 'Select claim'));
+    }
+    for (let child = stage; child !== document.body; child = child.parentElement) {
+      for (const other of child.parentElement.children) {
+        if (other !== child && !other.inert) { other.inert = true; background.push(other); }
+      }
+    }
+    const button = stage.querySelector('[data-map-screen]');
+    button.setAttribute('aria-pressed', 'true');
+    button.title = 'Exit full screen (Esc)';
+    button.setAttribute('aria-label', button.title);
+    button.textContent = 'Exit';
+  }
+
+  function toggleMapScreen(button) {
+    const stage = button.closest('.proof-graph-stage,.tree-stage');
+    screenKind = screenKind ? null : stage.classList.contains('tree-stage') ? 'tree-stage' : 'proof-graph-stage';
+    syncMapScreen();
+    if (!screenKind) {
+      button.setAttribute('aria-pressed', 'false');
+      button.title = 'Full screen';
+      button.setAttribute('aria-label', button.title);
+      button.textContent = '⛶';
+    }
+    button.focus({preventScroll:true});
+    stage.querySelector('.derivation-tree,.proof-graph-canvas')?.dispatchEvent(new Event('map-resize'));
+  }
+
+  function mapButtons(tree) {
+    const button = (action, label, title, attrs = '') => {
+      const suffix = ['in', 'out'].includes(action) ? 'zoom-' + action : action;
+      const key = tree ? `data-tree="${action}"` : `data-act="graph-${suffix}"`;
+      return `<button type="button" class="secondary${action === 'reset' ? ' tree-scale' : ''}" ${key} aria-label="${title}" title="${title}" ${attrs}>${label}</button>`;
+    };
+    return button('out', '−', 'Zoom out') + button('reset', '100%', 'Reset zoom') + button('in', '+', 'Zoom in')
+      + button('width', 'Fit width', 'Fit width', 'aria-pressed="false"')
+      + button('fit', 'Fit all', 'Fit all', 'aria-pressed="false"')
+      + button('screen', '⛶', 'Full screen', 'data-map-screen aria-pressed="false"');
+  }
+
+  function mapGestures(pane, content, zoom) {
+    let drag;
+    pane.onpointerdown = event => {
+      if (event.button !== 0 || event.pointerType === 'touch' || event.target.closest('button,summary,[role=button],a,code')) return;
+      if (pane.scrollWidth <= pane.clientWidth && pane.scrollHeight <= pane.clientHeight) return;
+      drag = {x:event.clientX, y:event.clientY, left:pane.scrollLeft, top:pane.scrollTop};
+      pane.setPointerCapture(event.pointerId);
+      pane.classList.add('panning');
+    };
+    pane.onpointermove = event => {
+      if (!drag) return;
+      pane.scrollLeft = drag.left + drag.x - event.clientX;
+      pane.scrollTop = drag.top + drag.y - event.clientY;
+    };
+    pane.onlostpointercapture = () => { drag = null; pane.classList.remove('panning'); };
+    function origin() {
+      const matrix = content.getScreenCTM?.();
+      return matrix ? {left:matrix.e, top:matrix.f} : content.getBoundingClientRect();
+    }
+    pane.addEventListener('wheel', event => {
+      if (!(event.ctrlKey || event.metaKey) || !event.deltaY) return;
+      event.preventDefault();
+      const before = origin();
+      const factor = Math.exp(-Math.max(-120, Math.min(120, event.deltaY * (event.deltaMode ? 16 : 1))) / 450);
+      const ratio = zoom(factor);
+      const after = origin();
+      pane.scrollLeft += after.left - event.clientX + (event.clientX - before.left) * ratio;
+      pane.scrollTop += after.top - event.clientY + (event.clientY - before.top) * ratio;
+    }, {passive:false});
+  }
+
+  let graphObserver;
+  function setupGraphMap() {
+    graphObserver?.disconnect();
+    const pane = $('graph-view').querySelector('.proof-graph-canvas:not([hidden])');
+    if (!pane) return;
+    const svg = pane.querySelector('.proof-map');
+    const [, , width, height] = svg.getAttribute('viewBox').split(' ').map(Number);
+    const control = key => pane.previousElementSibling.querySelector('[data-act="graph-' + key + '"]');
+    function scale() {
+      if (!UI.graphFit) return UI.graphZoom || 1;
+      if (!pane.clientWidth || !pane.clientHeight) return 1;
+      const across = pane.clientWidth / width;
+      if (UI.graphFit === 'auto') return Math.max(1, Math.min(1.5, across));
+      if (UI.graphFit === 'width') return Math.min(1.5, across);
+      return Math.min(across, pane.clientHeight / height, UI.graphFocused ? 1 : Infinity);
+    }
+    function update() {
+      const size = scale();
+      UI.graphScale = size;
+      pane.dataset.fit = UI.graphFit === 'auto' ? 'width' : String(UI.graphFit);
+      svg.setAttribute('width', UI.graphFit === true && !UI.graphFocused ? '100%' : String(Math.round(width * size)));
+      control('reset').textContent = Math.max(1, Math.round(size * 100)) + '%';
+      control('width').setAttribute('aria-pressed', String(pane.dataset.fit === 'width'));
+      control('fit').setAttribute('aria-pressed', String(UI.graphFit === true));
+    }
+    function zoom(factor) {
+      const before = scale();
+      UI.graphZoom = Math.min(8, Math.max(.01, before * factor));
+      UI.graphFit = false;
+      update();
+      return UI.graphZoom / before;
+    }
+    mapGestures(pane, svg, zoom);
+    pane.addEventListener('map-resize', () => {
+      update();
+      centreMap(pane, pane.querySelector('.chosen'));
+    });
+    pane.previousElementSibling.onclick = event => {
+      const key = event.target.closest('button')?.dataset.act;
+      if (!key) return;
+      if (key === 'graph-screen') toggleMapScreen(control('screen'));
+      else if (key === 'graph-zoom-in' || key === 'graph-zoom-out') zoom(key === 'graph-zoom-in' ? 1.25 : .8);
+      else {
+        UI.graphFit = key === 'graph-width' ? 'width' : key === 'graph-fit';
+        UI.graphZoom = 1;
+        update();
+      }
+      centreMap(pane, pane.querySelector('.chosen'));
+    };
+    update();
+    if (typeof ResizeObserver !== 'undefined') {
+      graphObserver = new ResizeObserver(() => { if (pane.isConnected) update(); });
+      graphObserver.observe(pane);
+    }
+  }
+
+  function centreMap(pane, node) {
+    if (!node || !pane.clientWidth) return;
+    const box = pane.getBoundingClientRect(), rect = node.getBoundingClientRect();
+    pane.scrollLeft += rect.left + rect.width / 2 - box.left - pane.clientWidth / 2;
+    pane.scrollTop += rect.top + rect.height / 2 - box.top - pane.clientHeight / 2;
   }
 
   function proofGraphHTML(data, {staticPage = false, selected = null, zoom = 1, fit = false, focused = false} = {}) {
@@ -481,8 +801,14 @@
       const start = from.y - boxHeight / 2, end = to.y + boxHeight / 2, mid = (start + end) / 2;
       // Bend close to the destination on edges that skip a row.
       const bend = staticPage && start - end > 112 ? end + 48 : mid;
-      return `<path class="proof-edge${edge.from === selected || edge.to === selected ? ' related' : ''}${edge.appendix ? ' appendix-edge' : ''}" data-from="${esc(edge.from)}" data-to="${esc(edge.to)}" d="M${from.x},${start}${bend !== mid ? ' V' + bend : ''} C${from.x},${bend} ${to.x},${bend} ${to.x},${end + 6}" marker-end="url(#${marker})"/>`;
+      const route = model.modules?.size && start - end > 112
+        ? linkedEdgePath(layout, edge, start, end, boxWidth, boxHeight)
+        : `M${from.x},${start}${bend !== mid ? ' V' + bend : ''} C${from.x},${bend} ${to.x},${bend} ${to.x},${end + 6}`;
+      return `<path class="proof-edge${edge.from === selected || edge.to === selected ? ' related' : ''}${edge.appendix ? ' appendix-edge' : ''}" data-from="${esc(edge.from)}" data-to="${esc(edge.to)}" d="${route}" marker-end="url(#${marker})"/>`;
     }).join('');
+    const current = model.byId.get(selected);
+    const nearby = !staticPage && current && UI.mapHighlight === selected
+      ? new Set([selected, ...current.uses, ...current.usedBy]) : null;
     const nodes = canvas.nodes.map(node => {
       const point = layout.positions.get(node.id), chosen = node.id === selected ? ' chosen' : '';
       const fullLabel = node.fullLabel || node.name;
@@ -495,13 +821,15 @@
       const staticMeta = node.kind === 'walkthrough' ? `${node.statementKind} · ${status}` : status + freshness;
       let meta = status;
       if (staticPage) meta = node.kind === 'imported' ? 'Imported · ' + status : staticMeta;
-      else if (node.stale) meta = 'Saved result out of date';
+      else if (node.stale) meta = node.fileLabel ? node.fileLabel.slice(0, 16) + ' · Stale' : 'Saved result out of date';
       else if (node.freshness) meta = node.freshness.label;
-      else if (node.kind === 'imported') meta = 'Imported';
+      else if (node.kind === 'imported') meta = node.fileLabel || 'Imported';
+      const display = node?.compactLabel || node.label;
+      const limit = model.modules?.size ? 22 : 27;
       const kindClass = node.kind === 'walkthrough' ? ` walkthrough-node statement-${node.statementKind}` : '';
-      const group = `<g class="proof-node${kindClass}${chosen}" data-graph-name="${esc(graphName)}" data-kind="${node.kind}"${node.statementKind ? ` data-statement-kind="${esc(node.statementKind)}"` : ''} data-tone="${esc(node.tone)}" transform="translate(${point.x},${point.y})"${attrs}>
+      const group = `<g class="proof-node${kindClass}${chosen}${nearby && !nearby.has(node.id) ? ' subdued' : ''}" ${node.group != null ? `data-group="${node.group}" ` : ''}data-graph-name="${esc(graphName)}" data-kind="${node.kind}"${node.statementKind ? ` data-statement-kind="${esc(node.statementKind)}"` : ''} data-tone="${esc(node.tone)}" transform="translate(${point.x},${point.y})"${attrs}>
         <rect x="${-boxWidth / 2}" y="${-boxHeight / 2}" width="${boxWidth}" height="${boxHeight}" rx="8"/><circle class="proof-node-status" cx="${-boxWidth / 2 + 15}" cy="0" r="5"/>
-        <title>${esc(fullLabel)} — ${esc(status + freshness)}</title><text class="proof-node-label" text-anchor="middle" y="-3">${esc(node.label.length > 27 ? node.label.slice(0, 26) + '…' : node.label)}</text><text class="proof-node-meta" text-anchor="middle" y="15">${esc(meta)}</text></g>`;
+        <title>${esc(fullLabel)} — ${esc(status + freshness)}</title><text class="proof-node-label" x="${model.modules?.size ? 9 : 0}" text-anchor="middle" y="-3">${esc(display.length > limit ? display.slice(0, limit - 1) + '…' : display)}</text><text class="proof-node-meta" text-anchor="middle" y="15">${esc(meta)}</text></g>`;
       return staticPage ? staticLink(node, group, `${accessibleKind}${fullLabel}, ${status}${freshness}`) : group;
     }).join('');
     const unknown = canvas.nodes.filter(node => !node.relationsKnown && (staticPage || node.kind !== 'imported')).map(node => node.label);
@@ -516,8 +844,10 @@
     const compatibility = model.walkthrough && !model.compatibility.supported ? `<p class="banner quiet walkthrough-compatibility" role="status">${esc(model.compatibility.message)}</p>` : '';
     const statementKinds = model.walkthrough ? [...new Set(model.nodes.map(node => node.statementKind))] : [];
     const legend = statementKinds.length ? `<div class="walkthrough-legend" aria-label="Statement kinds">${statementKinds.map(kind => `<span><i class="statement-swatch statement-${kind}" aria-hidden="true"></i>${esc(kind)}</span>`).join('')}</div>` : '';
-    const toolbar = staticPage ? '' : `<div class="proof-graph-toolbar" role="group" aria-label="Graph zoom"><button type="button" class="secondary" data-act="graph-zoom-out" aria-label="Zoom out">−</button><button type="button" class="secondary" data-act="graph-zoom-in" aria-label="Zoom in">+</button><button type="button" class="secondary" data-act="graph-fit" aria-pressed="${fit}">Fit graph</button><button type="button" class="secondary" data-act="graph-reset">Reset zoom</button></div>`;
-    const detailOptions = model.nodes.map(node => `<option value="${esc(node.id)}"${node.id === selected ? ' selected' : ''}>${esc(node.fullLabel || node.name)}</option>`).join('');
+    const toolbar = staticPage ? '' : `<div class="proof-graph-toolbar" role="group" aria-label="Graph zoom">${mapButtons(false)}</div>`;
+    const linkedNote = model.modules?.size ? `<div class="graph-linked small"><span>Saved dependencies · Not rechecked</span>${[...model.modules.values()].map(item =>
+      `<button type="button" class="secondary" data-group="${model.byId.get(item.id).group}" data-act="graph-collapse" data-id="${esc(item.module)}" aria-label="Collapse ${esc(item.path)}">${esc(item.path)} <span aria-hidden="true">×</span></button>`).join('')}</div>` : '';
+    const detailOptions = model.nodes.map(node => `<option value="${esc(node.id)}"${node.id === selected ? ' selected' : ''}>${esc(node?.compactLabel || node.fullLabel || node.name)}</option>`).join('');
     const picker = '<se' + `lect data-act="graph-detail-picker">${detailOptions}</se` + 'lect>';
     const pickerLabel = model.walkthrough ? 'Choose a statement' : 'Choose a claim';
     const detail = staticPage ? '' : `<aside class="proof-graph-detail" id="graph-detail" aria-label="Selected details" aria-live="polite"><label class="proof-graph-detail-picker">${pickerLabel}${picker}</label>${graphDetailHTML(model.byId.get(selected), model, false)}</aside>`;
@@ -544,7 +874,7 @@
     const diagnostics = explanation + malformedNote + truncatedNote + cyclicNote + bounded + outlineProblems;
     const notes = !staticPage && diagnostics ? `<details class="proof-graph-notes" data-fold-key="graph-notes"><summary>${incomplete ? 'Some links are unavailable' : 'About this graph'}</summary>${diagnostics}</details>` : '';
     return `<section class="proof-graph-view${staticPage ? ' proof-graph-export' : ''}${model.walkthrough ? ' walkthrough-map' : ''}" aria-label="${esc(label)}"><header><div><h2>${esc(heading)}</h2>${overview}<p>${description}</p>${legend}</div>${scope}</header>
-      ${compatibility}${notes}<div class="proof-graph-layout">${detail}${staticPage ? '' : '<div class="proof-graph-stage">'}${directory ? (listOnly ? directoryHTML(data, model, selected) : '<details class="graph-index"><summary>Browse by section</summary>' + directoryHTML(data, model, selected) + '</details>') : ''}${listOnly ? '' : toolbar}<div class="proof-graph-canvas"${listOnly ? ' hidden' : ''}${staticPage ? '' : ` data-scope="${showFocus ? 'focused' : 'full'}" data-fit="${fit}"`}><svg class="proof-map" width="${svgWidth}" viewBox="0 0 ${layout.width} ${layout.height}" role="group" aria-label="Statement dependencies"><defs><marker id="${marker}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z"/></marker></defs>${paths}${nodes}</svg></div>${staticPage ? '' : '</div>'}</div>${staticPage ? diagnostics : ''}${dependencies}${staticDetails}${staticPage ? '<p class="small muted">Static copy of the saved graph; it does not check or update results.</p>' : ''}${staticPage ? workbench.atlasStaticHTML?.(data) || '' : ''}</section>`;
+      ${compatibility}${linkedNote}${notes}<div class="proof-graph-layout">${detail}${staticPage ? '' : '<div class="proof-graph-stage">'}${directory ? (listOnly ? directoryHTML(data, model, selected) : '<details class="graph-index"><summary>Browse by section</summary>' + directoryHTML(data, model, selected) + '</details>') : ''}${listOnly ? '' : toolbar}<div class="proof-graph-canvas"${listOnly ? ' hidden' : ''}${staticPage ? '' : ` tabindex="0" role="region" aria-label="Claim graph canvas" data-scope="${showFocus ? 'focused' : 'full'}" data-fit="${fit}"`}><svg class="proof-map" width="${svgWidth}" viewBox="0 0 ${layout.width} ${layout.height}" role="group" aria-label="Statement dependencies"><defs><marker id="${marker}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z"/></marker></defs>${paths}${nodes}</svg></div>${staticPage ? '' : '</div>'}</div>${staticPage ? diagnostics : ''}${dependencies}${staticDetails}${staticPage ? '<p class="small muted">Static copy of the saved graph; it does not check or update results.</p>' : ''}${staticPage ? workbench.atlasStaticHTML?.(data) || '' : ''}</section>`;
   }
 
   function renderProofGraph({openClaimGraph = false, openExplore = false} = {}) {
@@ -576,6 +906,7 @@
     const previousInput = previous?.querySelector('input');
     const focusedInput = previousInput && previousInput === document.activeElement;
     root.innerHTML = UI.data.walkthrough?.atlas ? workbench.atlasShell(UI.data, graphContent) : graphContent;
+    setupGraphMap();
     const directory = root.querySelector('.claim-directory');
     if (directory) {
       const input = directory.querySelector('input');
@@ -598,5 +929,5 @@
   }
   const graphNode = id => graphModel(UI.data, UI.graphSelected, null, UI.graphFocused).byId.get(id);
 
-  Object.assign(workbench, {claimGraphModel, graphDetailHTML, graphNode, graphStatusHTML, proofGraphHTML, renderProofGraph, walkthroughGraphModel, walkthroughId});
+  Object.assign(workbench, {centreMap, mapButtons, mapGestures, syncMapScreen, toggleMapScreen, clearExpansion, expandGraph, collapseGraph, claimGraphModel, graphDetailHTML, graphNode, graphStatusHTML, proofGraphHTML, renderProofGraph, walkthroughGraphModel, walkthroughId});
 })();
