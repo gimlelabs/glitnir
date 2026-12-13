@@ -42,7 +42,14 @@ while scrolling to zoom around the pointer. The percentage resets zoom to
 
 ## Finding claims across notebooks
 
-Open a local Lake project in VS Code. In the Command Palette, run
+In VS Code, open a local Lake project and go to **Explore → Claim graph**.
+Choose **Search project** to find a saved claim across notebooks or **Show
+impact** for the selected claim. The starting point is purple. Direct users
+have a solid blue outline and indirect users have a dashed outline. Select a
+node to see its file, distance and connections, then choose **Open source**.
+**Back to notebook graph** restores your previous selection.
+
+In the Command Palette, run
 **Glitnir: Find Project Claim** and type a claim name, filename or saved
 status. Select a result to open its Lean source.
 

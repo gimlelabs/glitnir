@@ -92,3 +92,55 @@ test('an active package under .lake cannot redirect the project search', async t
   await fs.writeFile(path.join(root,'.lake/packages/Dep/lakefile.toml'),'');
   await assert.rejects(projectRoot(root,path.join(root,'.lake/packages/Dep/Test.lean')), /Lake project/);
 });
+
+test('impact map includes both arms of a diamond, badges and bounded connected links', async t => {
+  const {root,save} = await project(t);
+  const local = name => ({module:'Demo',name,in_notebook:true});
+  await save('Demo', [
+    {name:'start'}, {name:'a',uses:[local('start')]}, {name:'b',uses:[local('start')]},
+    {name:'end',uses:[local('a'),local('b')],fingerprint:'a'.repeat(64)},
+  ]);
+  const index = await indexProject(root);
+  const {impactMap} = require('../../dist/project-claims');
+  const map = impactMap(index,index.claims[0]);
+  assert.deepEqual(map.nodes.map(n=>n.distance),[0,1,1,2]);
+  assert.deepEqual(map.edges,[[0,1],[0,2],[1,3],[2,3]]);
+  assert.equal(map.nodes[3].changed,true);
+  assert.equal(map.partial,true);
+  assert.equal(map.direct,2);
+  assert.equal(map.indirect,1);
+  assert.ok(!JSON.stringify(map).includes(root));
+  assert.ok(!JSON.stringify(map).includes('digest'));
+  const limited = impactMap(index,index.claims[0],3);
+  assert.equal(limited.omittedNodes,1);
+  assert.deepEqual(limited.edges,[[0,1],[0,2]]);
+});
+
+test('impact source access stays tied to the displayed map and its workspace', async t => {
+  const {root,save} = await project(t);
+  await save('Demo', [{name:'first'}, {name:'second'}]);
+  const Module = require('node:module');
+  const original = Module._load;
+  const uri = {scheme:'file',fsPath:path.join(root,'Demo.lean')};
+  let attached = true, opened = 0;
+  const fake = {
+    env:{}, ProgressLocation:{Notification:1}, Uri:{file:fsPath=>({fsPath})},
+    workspace:{isTrusted:true, getWorkspaceFolder:()=>attached ? {uri:{scheme:'file',fsPath:root}} : undefined,
+      openTextDocument:async()=>({isDirty:true})},
+    window:{withProgress:(_,fn)=>fn({},{}),showTextDocument:async()=>{opened++;},showWarningMessage:()=>{}},
+  };
+  Module._load = function(name,...args) {return name==='vscode' ? fake : original.call(this,name,...args);};
+  let session;
+  try { session = require('../../dist/project-search').projectImpactSession(uri,()=>true); }
+  finally { Module._load=original; }
+  const first = await session({action:'impact', name:'first'});
+  const request = {action:'source',token:first.token,id:0};
+  await assert.rejects(session({...request,id:1}));
+  await assert.rejects(session({...request,token:'fake'}));
+  await session({action:'impact',name:'second',token:first.token});
+  await session(request);
+  assert.equal(opened,1);
+  attached = false;
+  await assert.rejects(session(request));
+  assert.equal(opened,1);
+});

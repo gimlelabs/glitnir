@@ -3,7 +3,7 @@
 (() => {
   'use strict';
   const workbench = window.glitnirWorkbench;
-  const {$, API, UI, claimLabel, esc, fetch, inlineHTML, linkedPath, projectClaims, recorded, sourceClaimRanges, statusOf, title, walkthroughCompatibility} = workbench;
+  const {$, API, HOST, UI, claimLabel, esc, fetch, inlineHTML, linkedPath, projectClaims, recorded, sourceClaimRanges, statusOf, title, walkthroughCompatibility} = workbench;
 
   const render = (...a) => workbench.render(...a);
   const shortName = name => String(name).split('.').pop();
@@ -19,9 +19,9 @@
   // separate from notebook state, editor history and HTML exports.
   const expanded = new Map();
   let expansion = null;
-  function clearExpansion() { expanded.clear(); expansion = null; }
+  function clearExpansion() { leaveImpact(); expanded.clear(); expansion = null; }
   function invalidateExpansion() {
-    if (!expansion && !expanded.size) return;
+    if (!impact && !pendingImpact && !impactError && !expansion && !expanded.size) return;
     clearExpansion();
     if (UI.mode === 'graph') render();
   }
@@ -70,6 +70,100 @@
     $('graph-detail')?.querySelector('[data-act="graph-expand"]')?.focus({preventScroll: true});
   }
 
+  // Project results are transient. Static exports always use the notebook.
+  let impact = null, pendingImpact = null, impactError = '';
+  function canSearch(data) {
+    return HOST?.projectImpact && data.preview?.project?.kind === 'lake' && !data.walkthrough && !linkedPath() && !recorded();
+  }
+
+  function leaveImpact() {
+    pendingImpact = null;
+    impactError = '';
+    if (impact && UI.graphSelected?.startsWith('impact:')) Object.assign(UI, impact.previous);
+    impact = null;
+  }
+
+  async function projectAction(action) {
+    if (action === 'impact-back') {
+      const previous = impact;
+      leaveImpact();
+      render();
+      const directory = $('graph-view').querySelector('.claim-directory input');
+      if (directory && previous?.filter) {
+        directory.value = previous.filter;
+        filterDirectory(directory);
+        const fold = directory.closest('.graph-index');
+        if (fold) fold.open = previous.open;
+      }
+      const target = $('graph-view').querySelector('[data-act="' + previous?.action + '"]') ||
+        $('graph-view').querySelector('[data-act="project-search"]');
+      target?.focus();
+      target?.scrollIntoView?.({block:'nearest'});
+      return;
+    }
+    if (pendingImpact || !canSearch(UI.data)) return;
+    const node = graphNode(UI.graphSelected);
+    const body = action === 'impact-source' ? {action:'source', token:impact.map.token, id:node.index}
+      : action === 'project-impact' ? {action:'impact', name:node.name, module:node.module}
+      : {action:'search', token:impact?.map.token};
+    const request = pendingImpact = {selected:UI.graphSelected};
+    impactError = '';
+    try {
+      const map = await HOST.projectImpact(body);
+      if (request !== pendingImpact || UI.mode !== 'graph' || request.selected !== UI.graphSelected || !map?.nodes?.length) return;
+      const {graphSelected,graphFocused,graphFit,graphZoom,mapHighlight} = UI;
+      impact = impact ? {...impact, map} : {map, action,
+        filter:$('graph-view').querySelector('.claim-directory input')?.value,
+        open:$('graph-view').querySelector('.graph-index')?.open,
+        previous:{graphSelected,graphFocused,graphFit,graphZoom,mapHighlight}};
+      Object.assign(UI, {graphSelected:'impact:0', graphFocused:false, graphFit:'auto', mapHighlight:null});
+      render();
+      $('graph-detail')?.querySelector('h3')?.focus();
+      $('graph-view').querySelector('.impact-summary')?.scrollIntoView?.({block:'nearest'});
+    } catch (error) {
+      if (request !== pendingImpact) return;
+      impactError = error.message || 'Project search failed.';
+      render();
+    } finally {
+      if (pendingImpact === request) pendingImpact = null;
+    }
+  }
+
+  function impactGraph(map) {
+    const nodes = map.nodes.map((item, index) => {
+      const role = index === 0 ? 'Starting point' : item.distance === 1 ? 'Direct' : 'Indirect · ' + item.distance + ' steps';
+      return {...item, id:'impact:' + index, index, kind:'impact', label:shortName(item.name),
+        fullLabel:item.file + ' · ' + item.name, section:item.file, status:role, tone:'muted',
+        relationsKnown:true, stale:item.changed, truncated:false, malformed:false};
+    });
+    const byId = new Map(nodes.map(node => [node.id,node]));
+    const dependencies = new Map(nodes.map(node => [node.id,[]]));
+    for (const [from,to] of map.edges) dependencies.get(nodes[to].id).push(nodes[from].id);
+    return finalizeGraph(nodes, byId, dependencies, new Map(), {
+      impact:map, omittedNodes:map.omittedNodes, omittedEdges:map.omittedEdges,
+    });
+  }
+
+  function impactDetail(node, model) {
+    const links = ids => ids.length ? nodeList(ids, model, false) : 'None shown';
+    return `<h3 tabindex="-1">${esc(node.name)}</h3>
+      <p class="small muted">${esc(node.file)} · line ${node.line}</p>
+      <p><strong>${esc(node.status)}</strong></p>
+      ${node.changed ? '<p class="warn-text">Source changed or not rechecked.</p>' : ''}
+      <button type="button" class="secondary" data-act="impact-source">Open source</button>
+      <dl><dt>Uses in this graph</dt><dd>${links(node.uses)}</dd>
+      <dt>Used by in this graph</dt><dd>${links(node.usedBy)}</dd></dl>`;
+  }
+
+  function projectControls(model) {
+    const map = model.impact;
+    const summary = map ? `<div class="impact-summary small" role="status"><strong>${esc(map.nodes[0].name)}</strong>
+      <span>${map.direct} direct · ${map.indirect} indirect</span>
+      <span class="muted">${map.partial ? 'Partial · ' : ''}Saved checks only</span>
+      <button type="button" class="secondary" data-act="impact-back">Back to notebook graph</button></div>` : '';
+    return summary + (impactError ? `<p class="warn-text" role="alert">${esc(impactError)}</p>` : '');
+  }
+
   function graphFreshness(saved, data) {
     if (saved?.current !== null) return null;
     const message = saved.input_verification_message;
@@ -113,7 +207,7 @@
     const direct = new Map();
     for (const [user, own] of dependencies) {
       // A recorded cross-file use matters even if another path reaches it.
-      direct.set(user, cyclic ? [...own] : own.filter(dependency =>
+      direct.set(user, cyclic || extra.impact ? [...own] : own.filter(dependency =>
         (extra.modules?.size && byId.get(user).module !== byId.get(dependency).module) ||
         !own.some(other => other !== dependency && reachable(other).has(dependency))));
     }
@@ -415,7 +509,7 @@
       problems, missingReferences});
   }
 
-  const graphModel = (data, selected = null, selectedClaim = null, focused = false, includeSource = true) => data.walkthrough
+  const graphModel = (data, selected = null, selectedClaim = null, focused = false, includeSource = true) => includeSource && impact && data === UI.data ? impactGraph(impact.map) : data.walkthrough
     ? walkthroughGraphModel(data, selected, selectedClaim, focused)
     : claimGraphModel(data, selectedClaim || (selected?.startsWith('local:') ? selected.slice(6) : null),
       focused || selected?.startsWith('import:') ? selected : null, includeSource);
@@ -591,6 +685,7 @@
   }
 
   function graphDetailHTML(node, model, staticPage) {
+    if (model.impact && node) return impactDetail(node, model);
     if (!node) return '<h3>Pick a statement</h3><p class="muted">Use Statement details to read its saved relationships.</p>';
     if (node.kind === 'walkthrough') {
       const action = node.name
@@ -626,9 +721,11 @@
     const truncated = node.truncated ? '<p class="small warn-text">The saved check recorded only the first uses; more dependencies may exist.</p>' : '';
     const malformed = node.malformed ? '<p class="small warn-text">Some dependency records could not be read.</p>' : '';
     const unavailable = node.unavailable ? `<p class="small muted">${node.unavailable} recorded reference${node.unavailable === 1 ? '' : 's'} outside this graph.</p>` : '';
+    const showImpact = model.linked && canSearch(UI.data) && (node.kind === 'local' || node.path)
+      ? '<button type="button" class="secondary graph-open" data-act="project-impact">Show impact</button>' : '';
     const origin = loaded ? `<p class="small muted">${esc(node.path)} · Not rechecked</p>` : '';
     const feedback = request?.error ? `<p role="alert" class="small warn-text">${esc(request.error)}</p>` : '';
-    return `<h3 tabindex="-1">${esc(staticPage ? node.fullLabel || node.name : node?.compactLabel || node.label)}</h3>${origin}${actions}${feedback}${graphStatusHTML(node, staticPage)}
+    return `<h3 tabindex="-1">${esc(staticPage ? node.fullLabel || node.name : node?.compactLabel || node.label)}</h3>${origin}${actions}${showImpact}${feedback}${graphStatusHTML(node, staticPage)}
       <dl><dt>Uses</dt><dd>${uses}</dd><dt>Used by</dt><dd>${usedBy}</dd></dl>${truncated}${malformed}${unavailable}`;
   }
 
@@ -786,9 +883,10 @@
 
   function proofGraphHTML(data, {staticPage = false, selected = null, zoom = 1, fit = false, focused = false} = {}) {
     const model = graphModel(data, selected, null, focused && !staticPage, !staticPage);
+    const search = !staticPage && canSearch(data) ? '<button type="button" class="secondary" data-act="project-search">Search project</button>' : '';
     if (!staticPage && !model.nodes.length) {
       const message = model.walkthrough ? 'No statements to graph in this walkthrough.' : 'No theorems or lemmas identified in the saved source';
-      return `<section class="proof-graph-view" aria-label="Graph"><h2 tabindex="-1">${esc(message)}</h2></section>`;
+      return `<section class="proof-graph-view" aria-label="Graph"><h2 tabindex="-1">${esc(message)}</h2>${search}${search ? projectControls(model) : ''}</section>`;
     }
     const showFocus = focused && !staticPage && model.byId.has(selected);
     const canvas = showFocus ? focusedGraph(model, selected) : model;
@@ -801,7 +899,7 @@
       const start = from.y - boxHeight / 2, end = to.y + boxHeight / 2, mid = (start + end) / 2;
       // Bend close to the destination on edges that skip a row.
       const bend = staticPage && start - end > 112 ? end + 48 : mid;
-      const route = model.modules?.size && start - end > 112
+      const route = (model.impact || model.modules?.size) && start - end > 112
         ? linkedEdgePath(layout, edge, start, end, boxWidth, boxHeight)
         : `M${from.x},${start}${bend !== mid ? ' V' + bend : ''} C${from.x},${bend} ${to.x},${bend} ${to.x},${end + 6}`;
       return `<path class="proof-edge${edge.from === selected || edge.to === selected ? ' related' : ''}${edge.appendix ? ' appendix-edge' : ''}" data-from="${esc(edge.from)}" data-to="${esc(edge.to)}" d="${route}" marker-end="url(#${marker})"/>`;
@@ -821,15 +919,17 @@
       const staticMeta = node.kind === 'walkthrough' ? `${node.statementKind} · ${status}` : status + freshness;
       let meta = status;
       if (staticPage) meta = node.kind === 'imported' ? 'Imported · ' + status : staticMeta;
+      else if (model.impact) meta = node.status + (node.stale ? ' · Stale' : '');
       else if (node.stale) meta = node.fileLabel ? node.fileLabel.slice(0, 16) + ' · Stale' : 'Saved result out of date';
       else if (node.freshness) meta = node.freshness.label;
       else if (node.kind === 'imported') meta = node.fileLabel || 'Imported';
       const display = node?.compactLabel || node.label;
-      const limit = model.modules?.size ? 22 : 27;
+      const limit = model.modules?.size || model.impact ? 22 : 27;
+      const impactClass = !model.impact ? '' : node.distance === 0 ? ' impact-root' : node.distance === 1 ? ' impact-direct' : ' impact-indirect';
       const kindClass = node.kind === 'walkthrough' ? ` walkthrough-node statement-${node.statementKind}` : '';
-      const group = `<g class="proof-node${kindClass}${chosen}${nearby && !nearby.has(node.id) ? ' subdued' : ''}" ${node.group != null ? `data-group="${node.group}" ` : ''}data-graph-name="${esc(graphName)}" data-kind="${node.kind}"${node.statementKind ? ` data-statement-kind="${esc(node.statementKind)}"` : ''} data-tone="${esc(node.tone)}" transform="translate(${point.x},${point.y})"${attrs}>
+      const group = `<g class="proof-node${kindClass}${chosen}${impactClass}${nearby && !nearby.has(node.id) ? ' subdued' : ''}" ${node.group != null ? `data-group="${node.group}" ` : ''}data-graph-name="${esc(graphName)}" data-kind="${node.kind}"${node.statementKind ? ` data-statement-kind="${esc(node.statementKind)}"` : ''} data-tone="${esc(node.tone)}" transform="translate(${point.x},${point.y})"${attrs}>
         <rect x="${-boxWidth / 2}" y="${-boxHeight / 2}" width="${boxWidth}" height="${boxHeight}" rx="8"/><circle class="proof-node-status" cx="${-boxWidth / 2 + 15}" cy="0" r="5"/>
-        <title>${esc(fullLabel)} — ${esc(status + freshness)}</title><text class="proof-node-label" x="${model.modules?.size ? 9 : 0}" text-anchor="middle" y="-3">${esc(display.length > limit ? display.slice(0, limit - 1) + '…' : display)}</text><text class="proof-node-meta" text-anchor="middle" y="15">${esc(meta)}</text></g>`;
+        <title>${esc(fullLabel)} — ${esc(status + freshness)}</title><text class="proof-node-label" x="${model.impact || model.modules?.size ? 9 : 0}" text-anchor="middle" y="-3">${esc(display.length > limit ? display.slice(0, limit - 1) + '…' : display)}</text><text class="proof-node-meta" text-anchor="middle" y="15">${esc(meta)}</text></g>`;
       return staticPage ? staticLink(node, group, `${accessibleKind}${fullLabel}, ${status}${freshness}`) : group;
     }).join('');
     const unknown = canvas.nodes.filter(node => !node.relationsKnown && (staticPage || node.kind !== 'imported')).map(node => node.label);
@@ -859,27 +959,28 @@
     }).join('') + '</ul>' : '';
     const svgWidth = !staticPage && fit && !showFocus ? '100%' : Math.round(layout.width * (!staticPage && fit ? 1 : zoom));
     const scopeLabel = model.walkthrough ? 'Selected statement' : 'Selected claim';
-    const scope = staticPage ? '' : `<div class="proof-graph-scope" role="group" aria-label="Graph scope"><button type="button" class="secondary" data-act="graph-focus" aria-pressed="${showFocus}">${scopeLabel}</button><button type="button" class="secondary" data-act="graph-full" aria-pressed="${!showFocus}">Full graph</button></div>`;
+    const scope = staticPage ? '' : `<div class="proof-graph-scope" role="group" aria-label="Graph scope">${search}<button type="button" class="secondary" data-act="graph-focus" aria-pressed="${showFocus}">${scopeLabel}</button><button type="button" class="secondary" data-act="graph-full" aria-pressed="${!showFocus}">Full graph</button></div>`;
     const directory = !staticPage && !showFocus && model.nodes.length > 5;
     const listOnly = directory && !model.edges.length;
-    const heading = model.walkthrough ? model.title : staticPage ? 'Recorded proof graph' : 'Claim graph';
+    const heading = model.impact ? 'Claim impact' : model.walkthrough ? model.title : staticPage ? 'Recorded proof graph' : 'Claim graph';
     const arrowGuide = model.walkthrough
       ? 'Arrows show relationships mapped from the paper. Badges show saved Lean results.'
       : staticPage ? 'Follow a link to read the proof in the notebook.'
       : 'Arrows point from a supporting statement to the statement that uses it.';
-    const description = listOnly ? 'No dependency links recorded. Choose a statement to inspect it.' : showFocus ? `Shows the selection and its direct connections. ${arrowGuide}` : arrowGuide;
+    const description = model.impact ? 'Follow the arrows from the starting point to its direct and indirect users.' : listOnly ? 'No dependency links recorded. Choose a statement to inspect it.' : showFocus ? `Shows the selection and its direct connections. ${arrowGuide}` : arrowGuide;
     const overview = model.walkthrough && model.overview ? `<p>${inlineHTML(model.overview)}</p>` : '';
     const label = model.walkthrough ? `${model.title} statement map` : heading;
     const incomplete = explanation || malformedNote || truncatedNote || bounded || outlineProblems;
     const diagnostics = explanation + malformedNote + truncatedNote + cyclicNote + bounded + outlineProblems;
     const notes = !staticPage && diagnostics ? `<details class="proof-graph-notes" data-fold-key="graph-notes"><summary>${incomplete ? 'Some links are unavailable' : 'About this graph'}</summary>${diagnostics}</details>` : '';
     return `<section class="proof-graph-view${staticPage ? ' proof-graph-export' : ''}${model.walkthrough ? ' walkthrough-map' : ''}" aria-label="${esc(label)}"><header><div><h2>${esc(heading)}</h2>${overview}<p>${description}</p>${legend}</div>${scope}</header>
-      ${compatibility}${linkedNote}${notes}<div class="proof-graph-layout">${detail}${staticPage ? '' : '<div class="proof-graph-stage">'}${directory ? (listOnly ? directoryHTML(data, model, selected) : '<details class="graph-index"><summary>Browse by section</summary>' + directoryHTML(data, model, selected) + '</details>') : ''}${listOnly ? '' : toolbar}<div class="proof-graph-canvas"${listOnly ? ' hidden' : ''}${staticPage ? '' : ` tabindex="0" role="region" aria-label="Claim graph canvas" data-scope="${showFocus ? 'focused' : 'full'}" data-fit="${fit}"`}><svg class="proof-map" width="${svgWidth}" viewBox="0 0 ${layout.width} ${layout.height}" role="group" aria-label="Statement dependencies"><defs><marker id="${marker}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z"/></marker></defs>${paths}${nodes}</svg></div>${staticPage ? '' : '</div>'}</div>${staticPage ? diagnostics : ''}${dependencies}${staticDetails}${staticPage ? '<p class="small muted">Static copy of the saved graph; it does not check or update results.</p>' : ''}${staticPage ? workbench.atlasStaticHTML?.(data) || '' : ''}</section>`;
+      ${search ? projectControls(model) : ''}${compatibility}${linkedNote}${notes}<div class="proof-graph-layout">${detail}${staticPage ? '' : '<div class="proof-graph-stage">'}${directory ? (listOnly ? directoryHTML(data, model, selected) : '<details class="graph-index"><summary>Browse by section</summary>' + directoryHTML(data, model, selected) + '</details>') : ''}${listOnly ? '' : toolbar}<div class="proof-graph-canvas"${listOnly ? ' hidden' : ''}${staticPage ? '' : ` tabindex="0" role="region" aria-label="Claim graph canvas" data-scope="${showFocus ? 'focused' : 'full'}" data-fit="${fit}"`}><svg class="proof-map" width="${svgWidth}" viewBox="0 0 ${layout.width} ${layout.height}" role="group" aria-label="Statement dependencies"><defs><marker id="${marker}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z"/></marker></defs>${paths}${nodes}</svg></div>${staticPage ? '' : '</div>'}</div>${staticPage ? diagnostics : ''}${dependencies}${staticDetails}${staticPage ? '<p class="small muted">Static copy of the saved graph; it does not check or update results.</p>' : ''}${staticPage ? workbench.atlasStaticHTML?.(data) || '' : ''}</section>`;
   }
 
   function renderProofGraph({openClaimGraph = false, openExplore = false} = {}) {
     const root = document.getElementById('graph-view');
     if (!root || !UI.data) return;
+    if (openClaimGraph || openExplore || UI.exploreDerivation || UI.exploreHoare) leaveImpact();
     if (workbench.renderAtlas?.(UI.data, {openClaimGraph, openExplore})) return;
     const derivationAvailable = workbench.hasExploreDerivation();
     if (UI.exploreHoare && workbench.selectedHoareClaim()) {
@@ -902,7 +1003,8 @@
     }
     const readingSidebarScroll = root.querySelector('.atlas-sidebar')?.scrollTop || 0;
     const graphContent = (UI.data.walkthrough?.atlas ? workbench.atlasViewControls('graph') : '') + proofGraphHTML(UI.data, {selected: UI.graphSelected, zoom: UI.graphZoom || 1, fit: UI.graphFit === true, focused: UI.graphFocused});
-    const previous = root.querySelector('.claim-directory');
+    const previous = root.dataset.impact === (impact?.map.token || '') ? root.querySelector('.claim-directory') : null;
+    root.dataset.impact = impact?.map.token || '';
     const previousInput = previous?.querySelector('input');
     const focusedInput = previousInput && previousInput === document.activeElement;
     root.innerHTML = UI.data.walkthrough?.atlas ? workbench.atlasShell(UI.data, graphContent) : graphContent;
@@ -929,5 +1031,5 @@
   }
   const graphNode = id => graphModel(UI.data, UI.graphSelected, null, UI.graphFocused).byId.get(id);
 
-  Object.assign(workbench, {centreMap, mapButtons, mapGestures, syncMapScreen, toggleMapScreen, clearExpansion, expandGraph, collapseGraph, claimGraphModel, graphDetailHTML, graphNode, graphStatusHTML, proofGraphHTML, renderProofGraph, walkthroughGraphModel, walkthroughId});
+  Object.assign(workbench, {leaveImpact, projectAction, centreMap, mapButtons, mapGestures, syncMapScreen, toggleMapScreen, clearExpansion, expandGraph, collapseGraph, claimGraphModel, graphDetailHTML, graphNode, graphStatusHTML, proofGraphHTML, renderProofGraph, walkthroughGraphModel, walkthroughId});
 })();

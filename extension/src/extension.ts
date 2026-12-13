@@ -12,7 +12,7 @@ import {setupAgent} from './agent-setup';
 import {sourceCell, sourceTactic, cellAtLine} from './navigation';
 import {validationCommand} from './validation-command';
 import {markReviewed, ReviewPoint, reviewSource} from './review';
-import {searchProject} from './project-search';
+import {projectImpactSession, searchProject} from './project-search';
 import {GitHistory} from './git-history';
 import {acceptDecision} from './accept-decision';
 
@@ -207,16 +207,17 @@ export function activate(context: vscode.ExtensionContext) {
       source.dispose(); sourceEvents.forEach(event => event.dispose());
       previews.delete(key); stop(preview);
     });
-    async function replyToLeanJobRequest(id: number, status: number, json: unknown): Promise<void> {
+    async function replyToPreview(id: number, status: number, json: unknown): Promise<void> {
       // The request can finish after this preview closes or is replaced.
       if (previews.get(key) !== preview) return;
       try {
         await panel.webview.postMessage({type: 'response', id, status, json});
       } catch (error) {
-        if (previews.get(key) === preview) output.appendLine(`Could not send Lean job reply to the preview: ${error}`);
+        if (previews.get(key) === preview) output.appendLine(`Could not send reply to the preview: ${error}`);
       }
     }
     const positionKey = 'atlas.position.' + uri.toString();
+    const projectImpact = projectImpactSession(uri, () => previews.get(key) === preview);
     panel.webview.onDidReceiveMessage(async message => {
       if (!message || typeof message !== 'object') return;
       if (message.type === 'integration' || message.type === 'openNotebookRequest') {
@@ -228,12 +229,17 @@ export function activate(context: vscode.ExtensionContext) {
         } catch { void vscode.window.showErrorMessage('Editor integration could not handle the request.'); }
         return;
       }
+      if (message.type === 'projectImpact' && Number.isSafeInteger(message.id)) {
+        try { await replyToPreview(message.id, 200, await projectImpact(message.body)); }
+        catch (error) { await replyToPreview(message.id, 409, {error:String(error)}); }
+        return;
+      }
       if (message.type === 'listLeanJobs' && Number.isSafeInteger(message.id)) {
         const response = await listLeanJobs(preview).then(
           json => ({status: 200, json}),
           () => ({status: 409, json: {}}),
         );
-        await replyToLeanJobRequest(message.id, response.status, response.json);
+        await replyToPreview(message.id, response.status, response.json);
         return;
       }
       if (message.type === 'stopLeanJob' && Number.isSafeInteger(message.id)) {
@@ -247,7 +253,7 @@ export function activate(context: vscode.ExtensionContext) {
           status = 409;
           if (previews.get(key) === preview) void vscode.window.showErrorMessage(String(error));
         }
-        await replyToLeanJobRequest(message.id, status, {cancelled});
+        await replyToPreview(message.id, status, {cancelled});
         return;
       }
       if (message.type === 'reviewPoint' && Number.isSafeInteger(message.id)) {

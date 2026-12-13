@@ -4292,7 +4292,7 @@ test('Explore distinguishes empty dependency records from missing observations',
   } finally { window.close(); }
 });
 
-test('Explore gives an empty notebook a message instead of graph controls', async () => {
+test('Explore keeps only project search available in an empty Lake notebook', async () => {
   const snapshot = projectNotebook();
   snapshot.cells = [];
   snapshot.project_claims = [];
@@ -4302,7 +4302,8 @@ test('Explore gives an empty notebook a message instead of graph controls', asyn
     d.querySelector('[data-mode="graph"]').click();
     const explore = d.getElementById('graph-view');
     assert.match(explore.textContent, /No theorems or lemmas identified in the saved source/);
-    assert.equal(explore.querySelector('.proof-map,select,button'), null);
+    assert.equal(explore.querySelector('.proof-map,select'), null);
+    assert.deepEqual([...explore.querySelectorAll('button')].map(b => b.dataset.act), ['project-search']);
   } finally { window.close(); }
 });
 
@@ -7909,5 +7910,74 @@ test('map navigation keeps width readable, zooms around the pointer and exits ex
     assert.equal(d.activeElement, action('screen'));
     action('width').click();
     assert.equal(action('width').getAttribute('aria-pressed'), 'true');
+  } finally { w.close(); }
+});
+
+test('Explore shows project impact, keeps it out of export and restores the original selection', async () => {
+  const {main} = notebooksWithUses();
+  main.preview.project.kind = 'lake';
+  const w = await renderSnapshot(main);
+  const d = w.document;
+  try {
+    const requests = [];
+    w.glitnirHost.projectImpact = async body => {
+      requests.push(body);
+      return {token:'test', direct:1, indirect:1, partial:true, edges:[[0,1],[1,2]],
+        nodes:['base','middle','result'].map((name,distance)=>({name,distance,file:name+'.lean',line:1,changed:distance===2}))};
+    };
+    d.querySelector('[data-mode="graph"]').click();
+    const act = name => d.querySelector('[data-act="'+name+'"]');
+    const before = d.querySelector('.proof-node.chosen').dataset.graphId;
+    assert.ok(act('project-search'));
+    act('project-impact').click();
+    await new Promise(resolve=>setTimeout(resolve,30));
+    assert.ok(requests[0].name);
+    assert.equal(d.querySelectorAll('.proof-node').length,3);
+    assert.equal(d.querySelectorAll('.proof-edge').length,2);
+    assert.match(d.querySelector('.impact-summary').textContent,/1 direct.*1 indirect.*Partial/s);
+    assert.equal(d.querySelectorAll('.impact-direct').length,1);
+    assert.equal(d.querySelectorAll('.impact-indirect').length,1);
+    assert.doesNotMatch(w.glitnirWorkbench.proofGraphHTML(w.glitnirWorkbench.UI.data,{staticPage:true}), /impact-summary|project-search|result.lean/);
+    act('impact-back').click();
+    assert.equal(d.querySelector('.proof-node.chosen').dataset.graphId,before);
+    assert.equal(d.activeElement,act('project-impact'));
+    act('project-search').click();
+    await new Promise(resolve=>setTimeout(resolve,30));
+    assert.ok(d.querySelector('.impact-summary'));
+    d.dispatchEvent(new w.Event('glitnir-environment-changed'));
+    assert.equal(d.querySelector('.impact-summary'),null);
+  } finally { w.close(); }
+});
+
+test('Explore project search handles cancellation, failure, late responses and source navigation', async () => {
+  const {main} = notebooksWithUses();
+  main.preview.project.kind = 'lake';
+  const w = await renderSnapshot(main);
+  const d = w.document;
+  try {
+    d.querySelector('[data-mode="graph"]').click();
+    const search = async () => {
+      d.querySelector('[data-act="project-search"]').click();
+      await new Promise(resolve=>setTimeout(resolve,20));
+    };
+    const map = {token:'opaque', direct:0, indirect:0, edges:[],nodes:[{name:'a',file:'A.lean',distance:0,line:1}]};
+    w.glitnirHost.projectImpact = async () => null;
+    await search();
+    assert.equal(d.querySelector('.impact-summary'),null);
+    w.glitnirHost.projectImpact = async () => { throw new Error('<bad>'); };
+    await search();
+    assert.match(d.querySelector('#graph-view [role="alert"]').textContent, /<bad>/);
+    let finish;
+    w.glitnirHost.projectImpact = () => new Promise(resolve => {finish=resolve;});
+    await search();
+    d.dispatchEvent(new w.Event('glitnir-source-changed'));
+    finish(map);
+    await new Promise(resolve=>setTimeout(resolve,20));
+    assert.equal(d.querySelector('.impact-summary'),null);
+    let sent;
+    w.glitnirHost.projectImpact = async body => { sent=body; return body.action==='search' ? map : null; };
+    await search();
+    d.querySelector('[data-act="impact-source"]').click();
+    assert.deepEqual({...sent},{action:'source',token:'opaque',id:0});
   } finally { w.close(); }
 });

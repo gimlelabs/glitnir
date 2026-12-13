@@ -13,6 +13,7 @@ export interface ProjectClaim {
   digest: string;
 }
 interface ProjectIndex {
+  modules: Map<string, string | null>;
   claims: ProjectClaim[];
   users: Map<ProjectClaim, Set<ProjectClaim>>;
   partial: boolean;
@@ -44,7 +45,7 @@ export async function projectRoot(folder: string, active?: string): Promise<stri
 }
 
 export async function indexProject(root: string, cancelled = () => false): Promise<ProjectIndex> {
-  const index: ProjectIndex = {claims:[], users:new Map(), partial:false};
+  const index: ProjectIndex = {modules:new Map(), claims:[], users:new Map(), partial:false};
   const sources: string[] = [];
   const files = new Map<string, Map<string, ProjectClaim>>();
   const references = new Map<ProjectClaim, Reference[]>();
@@ -125,7 +126,7 @@ export async function indexProject(root: string, cancelled = () => false): Promi
   index.claims.sort((a,b) => a.file.localeCompare(b.file) || a.line - b.line);
   // Lean source roots can lie below the Lake root. Only resolve a unique
   // module suffix, never a short declaration name or a path from JSON.
-  const modules = new Map<string, string | null>();
+  const modules = index.modules;
   for (const file of sources) {
     const parts = file.slice(0,-5).split('/');
     while (parts.length) {
@@ -158,4 +159,26 @@ export function dependents(index: ProjectIndex, start: ProjectClaim) {
     }
   }
   return queue.slice(1);
+}
+
+/** Send only the reachable subgraph to Explore. Reserve a shortest path
+ * to every displayed dependent before adding alternative connections. */
+export function impactMap(index: ProjectIndex, start: ProjectClaim, limit = 240) {
+  const hits = dependents(index, start);
+  const direct = hits.filter(hit => hit.distance === 1).length;
+  const shown = [{claim:start, distance:0, via:start}, ...hits.slice(0, limit - 1)];
+  const ids = new Map(shown.map(({claim}, id) => [claim,id]));
+  const edges = shown.slice(1).map(({claim,via}) => [ids.get(via)!, ids.get(claim)!]);
+  let omittedEdges = 0;
+  for (const [from, id] of ids) {
+    for (const user of index.users.get(from) ?? []) {
+      const to = ids.get(user);
+      if (to === undefined || (to > 0 && shown[to].via === from)) continue;
+      if (edges.length < 2400) edges.push([id,to]);
+      else omittedEdges++;
+    }
+  }
+  const nodes = shown.map(({claim:{file,name,line,changed},distance}) => ({file,name,line,changed,distance}));
+  return {nodes, edges, direct, indirect:hits.length-direct, partial:index.partial,
+    omittedNodes:hits.length+1-nodes.length, omittedEdges};
 }

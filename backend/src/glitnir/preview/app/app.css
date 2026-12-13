@@ -975,3 +975,10 @@ body:has(.map-screen){overflow:hidden}
 .map-screen:is(.proof-graph-stage,.tree-stage){position:fixed;inset:0;z-index:1000;display:flex;flex-direction:column;background:var(--paper);padding:10px;border:0;border-radius:0}
 .map-screen>.graph-index{display:none}
 .map-screen>.proof-graph-canvas,.map-screen>.derivation-tree{flex:1;min-height:0;max-height:none;align-content:safe center}
+
+.impact-summary{display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap;background:var(--chrome);padding:10px 12px;border-radius:6px;margin-bottom:12px;overflow-wrap:anywhere}
+.impact-summary button{margin-inline-start:auto}
+.impact-summary ~ .proof-graph-layout .proof-graph-detail dl{grid-template-columns:1fr}
+.proof-node.impact-root rect{fill:var(--violet-soft);stroke:var(--violet);stroke-dasharray:none}
+.proof-node.impact-direct rect{fill:var(--blue-soft);stroke:var(--blue);stroke-dasharray:none}
+.proof-node.impact-indirect rect{fill:var(--paper);stroke:var(--blue)}

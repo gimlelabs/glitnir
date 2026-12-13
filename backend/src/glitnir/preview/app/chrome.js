@@ -7,7 +7,7 @@
     currencyNoted, currencyText, decisionAction, diagramAction, editGoalSource, esc, expandGraph, fetch, heldRendering, helpHTML, images,
     graphNode, hasExploreDerivation, inlineHTML, inspectGoals, inspectProject, inspecting, inspection, leanOff, linkedPath, load, loadImage,
     markLiveChanges, namespaceScopes, openNotebook, openSource, projectCheckHTML, projectResolutionHTML,
-    proofGraphHTML, proofProgressHTML, proofSections, readingFolds, recorded, reduced, renderDiagramDialog, renderDoc, renderInspector,
+    leaveImpact, projectAction, proofGraphHTML, proofProgressHTML, proofSections, readingFolds, recorded, reduced, renderDiagramDialog, renderDoc, renderInspector,
     renderProofGraph, renderSource, renderTrail, requestedCut, restoreDiagramUI, revealSection, runEvidence, saveDiagramUI, sourceViewHTML, sourceClaimRanges,
     selectGoalStep, selectedHoareClaim, showNotebookAt, statusOf, title, toneOf, typesetMath, walkthroughMessage, walkthroughUnchecked, when, withheldBannerHTML} = workbench;
   const MAX_EXPORT_SOURCE_CHARACTERS = 1_000_000;
@@ -798,6 +798,7 @@
     const results = $('insp').querySelector('.goal-results');
     const resultFocus = results?.contains(document.activeElement);
     const resultsState = results ? {key: results.dataset.goalKey, top: results.scrollTop, left: results.scrollLeft, focused: document.activeElement === results} : null;
+    if (UI.mode !== 'graph') leaveImpact();
     if (!inspectorOnly && !heldRendering()) {
       if (UI.mode === 'doc') {
         $('doc').dataset.readingNotebook = readingNotebookKey();
@@ -1265,6 +1266,10 @@
         break;
       }
       case 'derivation-back': workbench.returnToTactic(); break;
+      case 'project-search':
+      case 'project-impact':
+      case 'impact-source':
+      case 'impact-back': void projectAction(b.dataset.act); break;
       case 'graph-expand': void expandGraph(); break;
       case 'graph-collapse': collapseGraph(b.dataset.id); break;
       case 'graph-select': {
