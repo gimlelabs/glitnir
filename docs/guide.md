@@ -40,6 +40,25 @@ to bring it into view. Drag empty space to pan. Pinch or hold Ctrl or ⌘
 while scrolling to zoom around the pointer. The percentage resets zoom to
 100%. Choose **⛶** to fill the editor and press **Esc** to return.
 
+## Finding claims across notebooks
+
+In VS Code, open a local Lake project and go to **Explore → Claim graph**.
+Choose **Search project** to find a saved claim across notebooks or **Show
+impact** for the selected claim. The starting point is purple. Direct users
+have a solid blue outline and indirect users have a dashed outline. Select a
+node to see its file, distance and connections, then choose **Open source**.
+**Back to notebook graph** restores your previous selection.
+
+In the Command Palette, run
+**Glitnir: Find Project Claim** and type a claim name, filename or saved
+status. Select a result to open its Lean source.
+
+**Glitnir: Show Claim Impact** lists direct and indirect users of a claim.
+An indirect result names the previous claim on a shortest path.
+Both commands read saved Glitnir checks on disk. They skip nested projects
+and dependencies under `.lake`. Missing, truncated or outdated records can
+leave gaps. Recheck affected files before relying on a result.
+
 ## Reviewing edits
 
 In a project notebook, read the saved file and choose **Changes → Mark notebook
