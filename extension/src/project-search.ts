@@ -4,7 +4,7 @@ import {lstat, realpath} from 'node:fs/promises';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 
-import {dependents, healthRows, impactMap, indexProject, ProjectClaim, projectRoot} from './project-claims';
+import {dependents, healthRows, impactMap, indexProject, ProjectClaim, projectRoot, recheckPlan, RecheckPlan} from './project-claims';
 
 function row(claim: ProjectClaim) {
   return {
@@ -20,7 +20,7 @@ async function reveal(root: string, claim: ProjectClaim) {
   if (!vscode.workspace.isTrusted || await realpath(file) !== file) throw new Error('Project file changed. Search again.');
   const document = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
   if (claim.changed || document.isDirty || claim.line > document.lineCount ||
-      createHash('sha256').update(document.getText()).digest('hex') !== claim.digest) {
+      createHash('sha256').update(document.getText().replace(/\r\n/g,'\n')).digest('hex') !== claim.digest) {
     await vscode.window.showTextDocument(document);
     void vscode.window.showWarningMessage('The source changed or the claim was not rechecked. Opened the file without jumping to a saved line.');
     return;
@@ -88,11 +88,21 @@ export async function searchProject(active: vscode.Uri | undefined, impact: bool
 
 /** Retain the displayed map while its replacement is in flight. The webview
  * supplies only a per-preview token and integer, never a filesystem path. */
-export function projectImpactSession(uri: vscode.Uri, current: () => boolean) {
-  const maps = new Map<string,{root:string; claims:ProjectClaim[]}>();
+export function projectImpactSession(uri: vscode.Uri, current: () => boolean,
+    recheck?: (root:string, plan:RecheckPlan) => void) {
+  const maps = new Map<string,{root:string; claims:ProjectClaim[]; plan:RecheckPlan | Error}>();
   let busy = false;
   return async (body: {action?:string; token?:string; id?:number; module?:string; name?:string}) => {
     if (!current() || !vscode.workspace.isTrusted) throw new Error('Preview unavailable.');
+    if (body?.action === 'recheck') {
+      const shown = body.token && maps.get(body.token);
+      if (!shown || !recheck || await workspaceRoot(uri) !== shown.root || !current()) {
+        throw new Error('Reopen the impact graph before rechecking.');
+      }
+      if (shown.plan instanceof Error) throw shown.plan;
+      recheck(shown.root,shown.plan);
+      return null;
+    }
     if (body?.action === 'source') {
       const source = body.token && maps.get(body.token);
       const id = body.id;
@@ -122,7 +132,11 @@ export function projectImpactSession(uri: vscode.Uri, current: () => boolean) {
       const claims = map.nodes.map(c => byFile.get(JSON.stringify([c.file,c.name]))!);
       for (const token of maps.keys()) if (token !== body.token) maps.delete(token);
       const token = randomUUID();
-      maps.set(token, {root, claims});
+      // Preserve source navigation even when cyclic records prevent a safe order.
+      let plan: RecheckPlan | Error;
+      try { plan = recheckPlan(index,start); }
+      catch (error) { plan = error instanceof Error ? error : new Error(String(error)); }
+      maps.set(token, {root, claims, plan});
       return {...map, token};
     } finally { busy = false; }
   };

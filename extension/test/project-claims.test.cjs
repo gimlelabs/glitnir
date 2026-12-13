@@ -130,10 +130,13 @@ test('impact source access stays tied to the displayed map and its workspace', a
     window:{withProgress:(_,fn)=>fn({},{}),showTextDocument:async()=>{opened++;},showWarningMessage:()=>{}},
   };
   Module._load = function(name,...args) {return name==='vscode' ? fake : original.call(this,name,...args);};
-  let session;
-  try { session = require('../../dist/project-search').projectImpactSession(uri,()=>true); }
+  let session, plan;
+  try { session = require('../../dist/project-search').projectImpactSession(uri,()=>true,(_,value)=>{plan=value;}); }
   finally { Module._load=original; }
   const first = await session({action:'impact', name:'first'});
+  await assert.rejects(session({action:'recheck',token:'fake'}));
+  await session({action:'recheck',token:first.token,file:'../Other.lean'});
+  assert.deepEqual(plan.files.map(f=>f.file),['Demo.lean']);
   const request = {action:'source',token:first.token,id:0};
   await assert.rejects(session({...request,id:1}));
   await assert.rejects(session({...request,token:'fake'}));
@@ -241,4 +244,84 @@ test('project health detects changed local inputs even for unchanged importing f
   await fs.writeFile(path.join(root,'Base.lean'),'edited');
   assert.deepEqual((await rows())[1],{file:'Review.lean',state:'inputs',stale:1,checked:0,review:0});
   assert.equal((await indexProject(root)).claims[0].changed,false);
+});
+
+test('recheck plan orders whole files across diamonds, deduplicates and detects cycles', async t => {
+  const {root,save} = await project(t);
+  const use = name => ({name,module:name,in_notebook:false});
+  await save('Start',[{name:'Start'}]);
+  await save('Z',[{name:'Z',uses:[use('Start')]}]);
+  await save('A',[{name:'A',uses:[use('Start'),use('Z')]},{name:'also',uses:[use('Start')]}]);
+  await save('Other',[{name:'Other'}]);
+  const index = await indexProject(root);
+  const start = index.claims.find(c=>c.name==='Start');
+  const {recheckPlan} = require('../../dist/project-claims');
+  const plan = recheckPlan(index,start);
+  assert.deepEqual(plan.files.map(f=>f.file),['Start.lean','Z.lean','A.lean']);
+  assert.equal(plan.files[0].digest,start.digest);
+  index.users.set(index.claims.find(c=>c.name==='A'),new Set([start]));
+  assert.throws(()=>recheckPlan(index,start),/cycle/i);
+});
+
+test('affected check pins the source and rejects incomplete, unsaved and failed runs', async () => {
+  const {checkSaved} = require('../../dist/project-recheck');
+  const digest = 'b'.repeat(64);
+  const calls = [];
+  let result = {status:'checked_snapshot',source_sha256:digest,through_line:null,withheld:null};
+  const server = {request:async (url,method,body) => {
+    if (method === 'POST') { calls.push([url,JSON.parse(body)]); return {status:202}; }
+    return {status:200,json:{sha256:digest,preview:{mode:'project',project:{kind:'lake'},check:result}}};
+  }};
+  await assert.rejects(checkSaved(server,'c'.repeat(64),()=>{}),/changed/);
+  assert.equal(calls.length,0);
+  await checkSaved(server,digest,()=>{});
+  assert.deepEqual(calls,[['/api/project/check',{sha256:digest}]]);
+  result = {...result,withheld:{message:'Lean error'}};
+  await assert.rejects(checkSaved(server,digest,()=>{}),/Lean error/);
+  result = {...result,withheld:null,message:'Results could not be saved: locked'};
+  await assert.rejects(checkSaved(server,digest,()=>{}),/locked/);
+  result = {...result,message:'Results were saved, but inputs could not be written.'};
+  assert.match(await checkSaved(server,digest,()=>{}),/could not be written/);
+  result = {status:'unavailable',message:'Lean is busy'};
+  await assert.rejects(checkSaved(server,digest,()=>{}),/busy/);
+});
+
+test('affected checks stop on first failure or cancellation and close each server', async () => {
+  const {runChecks} = require('../../dist/project-recheck');
+  const files = ['A','B','C'].map(file=>({file,digest:'a'.repeat(64)}));
+  for (const reason of ['cancel','failed','edited']) {
+    const opened = [], closed = [];
+    let complete = 0, stopped = false;
+    const guard = () => { if (stopped) throw new Error(reason); };
+    const start = async file => {
+      opened.push(file);
+      return {
+        close: async () => {closed.push(file);},
+        request: async (url,method) => {
+          if (method === 'POST') {
+            if (file === 'B' && reason !== 'failed') stopped = true;
+            return {status:202};
+          }
+          const check = file === 'B' ? {status:'unavailable',message:'failed'} :
+            {status:'checked_snapshot',source_sha256:files[0].digest};
+          return {status:200,json:{sha256:files[0].digest,preview:{project:{kind:'lake'},mode:'project',check}}};
+        },
+      };
+    };
+    await assert.rejects(runChecks(files,start,guard,()=>{complete++;}),new RegExp(reason));
+    assert.deepEqual(opened,['A','B']);
+    assert.deepEqual(closed,opened);
+    assert.equal(complete,1);
+  }
+});
+
+test('recheck plan matches the backend digest for CRLF notebook text', async t => {
+  const {root,save} = await project(t);
+  await save('Main',[{name:'first'},{name:'second'}]);
+  const file = path.join(root,'Main.lean');
+  const source = await fs.readFile(file,'utf8');
+  await fs.writeFile(file,source.replaceAll('\n','\r\n'));
+  const index = await indexProject(root);
+  assert.equal(index.claims[0].changed,false);
+  assert.equal(index.claims[0].digest,createHash('sha256').update(source).digest('hex'));
 });

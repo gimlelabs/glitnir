@@ -102,8 +102,11 @@ export async function indexProject(root: string, cancelled = () => false, compar
       index.partial = true;
       return;
     }
-    const digest = createHash('sha256').update(await read(absolute)).digest('hex');
-    digests.set(file,digest);
+    const bytes = await read(absolute);
+    const raw = createHash('sha256').update(bytes).digest('hex');
+    digests.set(file,raw);
+    // Glitnir hashes notebook text with LF endings. Input manifests use the raw bytes.
+    const digest = bytes.includes('\r\n') ? createHash('sha256').update(bytes.toString('utf8').replace(/\r\n/g,'\n')).digest('hex') : raw;
     const changed = digest !== record.source_sha256;
     if (changed || record.withheld) index.partial = true;
     const prefix = Number.isSafeInteger(stop?.through_line) && stop.from_line === stop.through_line + 1;
@@ -257,4 +260,42 @@ export function impactMap(index: ProjectIndex, start: ProjectClaim, limit = 240)
   const nodes = shown.map(({claim:{file,name,line,changed},distance}) => ({file,name,line,changed,distance}));
   return {nodes, edges, direct, indirect:hits.length-direct, partial:index.partial,
     omittedNodes:hits.length+1-nodes.length, omittedEdges};
+}
+
+export interface RecheckPlan {
+  files: {file:string; digest:string}[];
+  partial: boolean;
+}
+
+/** Start with reachable claims, then respect every known dependency between
+ * their files. A breadth-first walk alone can visit a user before its inputs. */
+export function recheckPlan(index: ProjectIndex, start: ProjectClaim): RecheckPlan {
+  const targets = new Map([[start.file,start.digest]]);
+  for (const {claim} of dependents(index,start)) targets.set(claim.file,claim.digest);
+  const users = new Map<string, Set<string>>();
+  const incoming = new Map<string, number>();
+  for (const file of targets.keys()) {
+    if (index.coverage.get(file) === 'unreadable') throw new Error('Unreadable checks. Check the notebook individually.');
+    users.set(file,new Set());
+    incoming.set(file,0);
+  }
+  for (const [source,claims] of index.users) {
+    const edges = users.get(source.file);
+    if (!edges) continue;
+    for (const {file} of claims) {
+      if (!targets.has(file) || source.file === file || edges.has(file)) continue;
+      edges.add(file);
+      incoming.set(file,incoming.get(file)! + 1);
+    }
+  }
+  const queue = [...targets.keys()].filter(file => !incoming.get(file));
+  for (const file of queue) {
+    for (const user of users.get(file)!) {
+      const remaining = incoming.get(user)! - 1;
+      incoming.set(user,remaining);
+      if (!remaining) queue.push(user);
+    }
+  }
+  if (queue.length !== targets.size) throw new Error('Saved dependencies form a cycle. Check the notebooks individually.');
+  return {files:queue.map(file=>({file,digest:targets.get(file)!})),partial:index.partial};
 }

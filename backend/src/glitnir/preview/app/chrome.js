@@ -1269,6 +1269,7 @@
       case 'derivation-back': workbench.returnToTactic(); break;
       case 'project-search':
       case 'project-impact':
+      case 'impact-recheck':
       case 'impact-source':
       case 'impact-back': void projectAction(b.dataset.act); break;
       case 'graph-expand': void expandGraph(); break;

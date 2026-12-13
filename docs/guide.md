@@ -59,6 +59,19 @@ Both commands read saved Glitnir checks on disk. They skip nested projects
 and dependencies under `.lake`. Missing, truncated or outdated records can
 leave gaps. Recheck affected files before relying on a result.
 
+## Rechecking affected proofs
+
+In an impact graph, choose **Recheck affected proofs**. Review the file order
+and confirm in VS Code. Glitnir checks the whole starting notebook and each
+known downstream notebook once, using recorded dependencies. Partial graphs
+can miss uses. Save your Lean files and rebuild changed Lake imports first.
+Glitnir uses existing compiled imports and never runs `lake build` for you.
+
+Use **Cancel** in the progress notification to stop. A failed check also
+stops the queue. Completed checks keep their records. Check **Project health**
+for results, including admitted proofs and assumptions. Reopen the impact
+graph to see updated dependencies.
+
 ## Project health
 
 In a local Lake notebook, open **More → Project health**. Select a count

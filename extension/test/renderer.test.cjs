@@ -7922,6 +7922,7 @@ test('Explore shows project impact, keeps it out of export and restores the orig
     const requests = [];
     w.glitnirHost.projectImpact = async body => {
       requests.push(body);
+      if (body.action === 'recheck') return null;
       return {token:'test', direct:1, indirect:1, partial:true, edges:[[0,1],[1,2]],
         nodes:['base','middle','result'].map((name,distance)=>({name,distance,file:name+'.lean',line:1,changed:distance===2}))};
     };
@@ -7937,6 +7938,9 @@ test('Explore shows project impact, keeps it out of export and restores the orig
     assert.match(d.querySelector('.impact-summary').textContent,/1 direct.*1 indirect.*Partial/s);
     assert.equal(d.querySelectorAll('.impact-direct').length,1);
     assert.equal(d.querySelectorAll('.impact-indirect').length,1);
+    act('impact-recheck').click();
+    await new Promise(resolve=>setTimeout(resolve,20));
+    assert.deepEqual({...requests.at(-1)}, {action:'recheck',token:'test'});
     assert.doesNotMatch(w.glitnirWorkbench.proofGraphHTML(w.glitnirWorkbench.UI.data,{staticPage:true}), /impact-summary|project-search|result.lean/);
     act('impact-back').click();
     assert.equal(d.querySelector('.proof-node.chosen').dataset.graphId,before);
@@ -8041,6 +8045,14 @@ test('Changes opens saved impact and returns to the expanded comparison without 
     assert.deepEqual(calls, ['read','impact','Demo.floor','read']);
     button.click();
     await tick();
+    let request;
+    w.glitnirHost.projectImpact = async body => { request=body; return null; };
+    d.querySelector('[data-act="impact-recheck"]').click();
+    await tick();
+    assert.deepEqual({...request}, {action:'recheck',token:'test'});
+    w.dispatchEvent(new w.MessageEvent('message',{data:{type:'recordsChanged'}}));
+    await tick();
+    assert.match(d.querySelector('.impact-summary').textContent, /Earlier graph/);
     token = 'rechecked';
     current.project_claims.push({...checked, status:'failed'});
     d.querySelector('[data-act="impact-back"]').click();

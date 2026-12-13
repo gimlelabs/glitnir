@@ -13,6 +13,8 @@ import {sourceCell, sourceTactic, cellAtLine} from './navigation';
 import {validationCommand} from './validation-command';
 import {markReviewed, ReviewPoint, reviewSource} from './review';
 import {projectHealthSession, projectImpactSession, searchProject} from './project-search';
+import {projectRoot, RecheckPlan} from './project-claims';
+import {runChecks} from './project-recheck';
 import {GitHistory} from './git-history';
 import {acceptDecision} from './accept-decision';
 
@@ -82,6 +84,9 @@ export function activate(context: vscode.ExtensionContext) {
   setup = new EnvironmentSetup(context, output);
   context.subscriptions.push(output);
   let environmentEpoch = 0;
+  let rechecking = false;
+  let batchOwner: {backend:Backend; uri:vscode.Uri; stop:()=>void} | undefined;
+  const jobOwners = () => batchOwner ? [...previews.values(),batchOwner] : [...previews.values()];
   /** Like a `glitnir.pythonPath` change: previews served by `python` close so reopening loads its providers again. */
   function closePreviewsUsing(python: string): boolean {
     environmentEpoch++;
@@ -119,7 +124,7 @@ export function activate(context: vscode.ExtensionContext) {
 
   async function listLeanJobs(preview: Preview) {
     if (!vscode.workspace.isTrusted) throw new Error('The workspace is no longer trusted.');
-    const replies = await Promise.all([...previews.values()].filter(p => p.backend.running && p.backend.port).map(async ({backend, uri}) => {
+    const replies = await Promise.all(jobOwners().filter(p => p.backend.running && p.backend.port).map(async ({backend, uri}) => {
       try {
         const reply = await backend.request('/api/lean/jobs');
         if (reply.status === 200 && Array.isArray(reply.json?.jobs)) return {owner: backend, uri, jobs: reply.json.jobs};
@@ -175,16 +180,17 @@ export function activate(context: vscode.ExtensionContext) {
     if (epoch !== environmentEpoch || shuttingDown) throw new Error('Glitnir settings changed. Open the preview again.');
     if (!vscode.workspace.isTrusted) throw new Error('Trust this workspace before starting Glitnir.');
     if (previews.has(key)) { previews.get(key)!.panel.reveal(); return; }
-    const backend = new Backend({
-      python: environment.python, cwd, args: ['-I', '-B', '-u', '-m', 'glitnir.notebook', 'serve', uri.fsPath, '--port', '0'],
+    const startServer = (file: string) => new Backend({
+      python: environment.python, cwd, args: ['-I', '-B', '-u', '-m', 'glitnir.notebook', 'serve', file, '--port', '0'],
       env: {...(environment.processEnv ?? process.env), ...computeEnv, PYTHONUNBUFFERED: '1',
         GLITNIR_ELABORATION_TIMEOUT_MS: String(config.get<number>('elaborationTimeoutMs', 600000)),
         // Left unset unless the user chose a value: the backend then sizes the default to the machine.
         ...(memoryLimitChosen ? {GLITNIR_MEMORY_LIMIT_MB: String(config.get<number>('memoryLimitMb', 16384))} : {})},
       // Project cancellation stops Lean first, then removes its large snapshot.
       shutdownTimeoutMs: 60000,
-      log: text => output.append(`[${path.basename(uri.fsPath)}] ${text}`),
+      log: text => output.append(`[${path.basename(file)}] ${text}`),
     });
+    const backend = startServer(uri.fsPath);
     let panel: vscode.WebviewPanel;
     try {
       panel = vscode.window.createWebviewPanel('glitnir.notebook', `Glitnir: ${path.basename(uri.fsPath)}`, vscode.ViewColumn.Active, {
@@ -218,7 +224,101 @@ export function activate(context: vscode.ExtensionContext) {
     }
     const positionKey = 'atlas.position.' + uri.toString();
     const currentPreview = () => previews.get(key) === preview;
-    const projectImpact = projectImpactSession(uri, currentPreview);
+    function guardRecheck() {
+      if (!currentPreview() || !vscode.workspace.isTrusted || shuttingDown || epoch !== environmentEpoch ||
+          vscode.workspace.getWorkspaceFolder(uri)?.uri.fsPath !== cwd) {
+        throw new Error('Notebook or workspace changed. Reopen the preview.');
+      }
+      if (dirty()) throw new Error('Save or revert unsaved Lean files before rechecking.');
+    }
+
+    async function runRecheck(root: string, plan: RecheckPlan) {
+      const count = plan.files.length;
+      const label = count === 1 ? '1 notebook' : `${count} notebooks`;
+      const order = plan.files.map(({file},i) => `${i+1}. ${file}`);
+      if (count > 10) {
+        output.appendLine('Recheck order\n' + order.join('\n'));
+        output.show(true);
+      }
+      const choice = await vscode.window.showWarningMessage(`Recheck affected proofs in ${label}?`, {
+        modal:true, detail:[
+          'Checks whole saved files and updates Glitnir records. Uses existing Lake builds. Rebuild changed imports first. Stops at the first failure.',
+          plan.partial ? 'Saved dependencies are incomplete. Other notebooks may also need checking.' : '',
+          ...order.slice(0,10),
+          count > 10 ? `… and ${count-10} more. Full list in Glitnir output.` : '',
+        ].filter(Boolean).join('\n'),
+      }, 'Recheck');
+      if (choice !== 'Recheck') return;
+      guardRecheck();
+      const job = Promise.resolve(vscode.window.withProgress({
+        location:vscode.ProgressLocation.Notification, title:'Rechecking affected proofs', cancellable:true,
+      }, async (progress, token) => {
+        let done = 0, cancelled = false, changed = false;
+        const warnings: string[] = [];
+        const touched = new Set<string>();
+        const cancel = () => { cancelled = true; void batchOwner?.backend.close(); };
+        const interrupt = () => { changed = true; cancel(); };
+        const inputChanged = (input: vscode.Uri) => {
+          if (input.fsPath.startsWith(root + path.sep)) interrupt();
+        };
+        const listeners = [
+          token.onCancellationRequested(cancel), panel.onDidDispose(cancel),
+          vscode.workspace.onDidChangeWorkspaceFolders(interrupt),
+          dependencyChanges.onDidChange(inputChanged), dependencyChanges.onDidCreate(inputChanged),
+          dependencyChanges.onDidDelete(inputChanged),
+        ];
+        const guard = () => {
+          guardRecheck();
+          if (cancelled || token.isCancellationRequested) throw new Error('Cancelled');
+        };
+        try {
+          await runChecks(plan.files, async file => {
+            const target = path.join(root,file);
+            const workspace = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(target));
+            if (!workspace || workspace.uri.fsPath !== cwd || await realpath(target) !== target ||
+                !(await lstat(target)).isFile() || await projectRoot(cwd,target) !== root) {
+              throw new Error('Project changed. Reopen the impact graph.');
+            }
+            guard();
+            progress.report({message:`${done+1}/${count} · ${file}`});
+            touched.add(target);
+            const server = startServer(target);
+            batchOwner = {backend:server,uri:vscode.Uri.file(target),stop:cancel};
+            return server;
+          },guard,(file,warning) => {
+            if (warning) warnings.push(`${file}: ${warning}`);
+            done++;
+            progress.report({increment:100/count});
+          });
+          void vscode.window.showInformationMessage(`Rechecked ${label}. Review saved results in Project health.`);
+        } catch (error) {
+          if (!currentPreview() || shuttingDown) return;
+          const summary = `${done} of ${count} notebooks completed.`;
+          if (changed) throw new Error(`Project inputs changed. Reopen the impact graph. ${summary}`);
+          if (cancelled || token.isCancellationRequested) void vscode.window.showInformationMessage(`Recheck cancelled. ${summary}`);
+          else throw new Error(`${plan.files[done]?.file ?? 'Recheck'}: ${error instanceof Error ? error.message : error} ${summary}`);
+        } finally {
+          batchOwner = undefined;
+          for (const listener of listeners) listener.dispose();
+          if (touched.size) touched.add(key);
+          for (const file of touched) void previews.get(file)?.panel.webview.postMessage({type:'recordsChanged'});
+          if (warnings.length) {
+            output.appendLine(warnings.join('\n'));
+            void vscode.window.showWarningMessage('Some check results have unverified inputs. See Glitnir output.');
+          }
+        }
+      }));
+      stopping.add(job);
+      try { await job; } finally { stopping.delete(job); }
+    }
+    const projectImpact = projectImpactSession(uri, currentPreview, (root,plan) => {
+      guardRecheck();
+      if (rechecking) throw new Error('A project recheck is already in progress.');
+      rechecking = true;
+      void runRecheck(root,plan).catch(error => {
+        if (currentPreview()) void vscode.window.showErrorMessage(error.message);
+      }).finally(() => { rechecking = false; });
+    });
     const projectHealth = projectHealthSession(uri, currentPreview);
     panel.webview.onDidReceiveMessage(async message => {
       if (!message || typeof message !== 'object') return;
@@ -252,6 +352,7 @@ export function activate(context: vscode.ExtensionContext) {
         let cancelled = false;
         try {
           cancelled = owner ? await stopLeanJob(owner, id) : false;
+          if (cancelled && batchOwner && owner === batchOwner.backend) batchOwner.stop();
         } catch (error) {
           status = 409;
           if (previews.get(key) === preview) void vscode.window.showErrorMessage(String(error));
@@ -489,7 +590,7 @@ export function activate(context: vscode.ExtensionContext) {
           const holder = reply.json?.lean_job;
           preview.leanJob = undefined;
           if (holder && typeof holder.id === 'string' && LEAN_JOB_ID.test(holder.id)) {
-            const owner = [...previews.values()].find(p => p.backend.ownsProcess(holder.owner_pid));
+            const owner = jobOwners().find(p => p.backend.ownsProcess(holder.owner_pid));
             if (holder.can_stop === true && owner) preview.leanJob = {id: holder.id, owner: owner.backend};
           }
           if (holder) {
