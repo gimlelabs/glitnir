@@ -964,3 +964,14 @@ button.file.help-icon{width:auto;height:auto;border:0;border-radius:3px;padding:
 .tree-branch[open] > summary span { display:none }
 .derivation-tree .derivation-rule { justify-self:center }
 .derivation-tree .derivation-conclusion { border-color:var(--faint) }
+
+/* Interactive proof maps share the editor viewport. */
+.proof-graph-canvas[tabindex],.derivation-tree{cursor:grab;overscroll-behavior:contain}
+.proof-graph-canvas[tabindex] .proof-map{transition:none;margin-inline:auto}
+.proof-graph-canvas.panning,.derivation-tree.panning{cursor:grabbing;user-select:none}
+.proof-node.subdued:not(:hover,:focus),.tree-branch.subdued:not(:hover,:focus-within){opacity:.6}
+.tree-toolbar button[aria-pressed=true]{background:var(--blue-soft);color:var(--blue);border-color:var(--blue)}
+body:has(.map-screen){overflow:hidden}
+.map-screen:is(.proof-graph-stage,.tree-stage){position:fixed;inset:0;z-index:1000;display:flex;flex-direction:column;background:var(--paper);padding:10px;border:0;border-radius:0}
+.map-screen>.graph-index{display:none}
+.map-screen>.proof-graph-canvas,.map-screen>.derivation-tree{flex:1;min-height:0;max-height:none;align-content:safe center}

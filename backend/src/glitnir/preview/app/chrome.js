@@ -2,7 +2,7 @@
 (() => {
   'use strict';
   const workbench = window.glitnirWorkbench;
-  const {$, API, HOST, LABEL, UI, assetPath, breakableName, cancelCheck, cancelGoals, cancelInspection,
+  const {$, API, HOST, LABEL, UI, assetPath, breakableName, cancelCheck, cancelGoals, cancelInspection, centreMap, syncMapScreen, toggleMapScreen,
     cancelView, cellView, checkBusy, checkProject, checking, claim, claimLabel, claims, closeDiagram, collapseGraph,
     currencyNoted, currencyText, decisionAction, diagramAction, editGoalSource, esc, expandGraph, fetch, heldRendering, helpHTML, images,
     graphNode, hasExploreDerivation, inlineHTML, inspectGoals, inspectProject, inspecting, inspection, leanOff, linkedPath, load, loadImage,
@@ -809,6 +809,7 @@
     }
     renderInspector();
     if (!inspectorOnly) renderChrome();
+    syncMapScreen();
     renderDiagramDialog();
     restoreReadingFolds(foldFocus);
     renderReadingDepth();
@@ -1042,11 +1043,17 @@
   // ----- interaction -------------------------------------------------------------------
   function revealGraphSelection() {
     const canvas = $('graph-view').querySelector('.proof-graph-canvas');
-    const chosen = canvas?.querySelector('.proof-node.chosen');
-    if (!chosen || !canvas.clientWidth) return;
-    const box = canvas.getBoundingClientRect(), node = chosen.getBoundingClientRect();
-    canvas.scrollLeft += node.left - box.left - (canvas.clientWidth - node.width) / 2;
-    canvas.scrollTop += node.top - box.top - (canvas.clientHeight - node.height) / 2;
+    centreMap(canvas, canvas?.querySelector('.proof-node.chosen'));
+  }
+  function chooseGraphClaim(id) {
+    UI.mapHighlight = id;
+    UI.graphSelected = id;
+    if (UI.graphFit === true || UI.graphScale < 1) {
+      UI.graphFit = false;
+      UI.graphZoom = Math.max(1, UI.graphScale || 1);
+    }
+    render();
+    revealGraphSelection();
   }
   function openExplore() {
     if (heldRendering()) return;
@@ -1054,23 +1061,12 @@
     const active = document.activeElement;
     UI.mode = 'graph';
     UI.graphFocused = false;
-    UI.graphFit = true;
+    UI.graphFit = 'auto';
+    UI.mapHighlight = null;
     render({openExplore: true});
     if (active && (!active.isConnected || active.closest('[hidden]'))) {
       ($('atlas-selected') || document.querySelector('[data-mode="graph"]')).focus({preventScroll: true});
     }
-  }
-  function zoomGraph(factor) {
-    const canvas = $('graph-view').querySelector('.proof-graph-canvas');
-    const svg = canvas?.querySelector('.proof-map');
-    const [, , width, height] = svg?.getAttribute('viewBox').split(' ').map(Number) || [];
-    const fitScale = Math.min(canvas?.clientWidth / width, canvas?.clientHeight / height);
-    const scale = UI.graphFit && Number.isFinite(fitScale) && fitScale > 0
-      ? UI.graphFocused ? Math.min(1, fitScale) : fitScale
-      : UI.graphZoom || 1;
-    UI.graphZoom = Math.max(.0001, Math.min(8, scale * factor));
-    UI.graphFit = false;
-    render();
   }
   let visits = {items: [], index: -1};
   $('reading-mode').onclick = () => { UI.readingMode = !UI.readingMode; render(); };
@@ -1274,7 +1270,9 @@
       case 'graph-select': {
         const node = graphNode(b.dataset.graphId);
         if (!node) break;
-        UI.graphSelected = node.id; render();
+        chooseGraphClaim(node.id);
+        const expandedNode = $('graph-view').querySelector('.map-screen .proof-node.chosen');
+        if (expandedNode) { expandedNode.focus({preventScroll:true}); break; }
         const heading = $('graph-detail')?.querySelector('h3');
         heading?.focus({preventScroll: true});
         if (window.matchMedia('(max-width:760px)').matches) heading?.scrollIntoView({block: 'nearest'});
@@ -1306,10 +1304,6 @@
         UI.graphFocused = b.dataset.act === 'graph-focus';
         render();
         break;
-      case 'graph-reset': UI.graphZoom = 1; UI.graphFit = false; render(); break;
-      case 'graph-zoom-in': zoomGraph(1.25); break;
-      case 'graph-zoom-out': zoomGraph(.8); break;
-      case 'graph-fit': UI.graphZoom = 1; UI.graphFit = true; render(); break;
       case 'open-notebook': e.preventDefault(); closeDiagram(); UI.pendingClaim = b.dataset.claim || null; openNotebook(b.dataset.link || null); break;
       case 'notebook-back': showNotebookAt(UI.at - 1); break;
       case 'notebook-forward': showNotebookAt(UI.at + 1); break;
@@ -1352,7 +1346,8 @@
   $('graph-view').addEventListener('change', e => {
     const picker = e.target.closest('[data-act="graph-detail-picker"], [data-act="derivation-claim"]');
     if (!picker) return;
-    UI.graphSelected = picker.dataset.act === 'derivation-claim' ? `local:${picker.value}` : picker.value;
+    if (picker.dataset.act === 'graph-detail-picker') { chooseGraphClaim(picker.value); return; }
+    UI.graphSelected = `local:${picker.value}`;
     render();
   });
   document.querySelectorAll('[data-mode]').forEach(b => { b.onclick = () => { if (b.dataset.mode === 'graph') openExplore(); else if (b.dataset.mode === 'doc' && UI.mode === 'source') showDocument(); else { UI.mode = b.dataset.mode; render(); } }; });
@@ -1380,6 +1375,13 @@
   });
   document.addEventListener('keydown', e => {
     if (projectDetails.open || $('changes-dialog')?.open) return;
+    const screenButton = document.querySelector('.map-screen [data-map-screen]');
+    if (screenButton && e.key === 'Escape') {
+      e.preventDefault();
+      toggleMapScreen(screenButton);
+      return;
+    }
+    if (screenButton && !['Enter', ' '].includes(e.key)) return;
     if (e.key === 'Escape') {
       if (e.target.closest('#lean-jobs-drawer,#lean-jobs') && !$('lean-jobs-drawer').hidden) {
         toggleLeanJobs(false);

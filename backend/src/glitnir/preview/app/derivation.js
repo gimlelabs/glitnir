@@ -2,7 +2,7 @@
 (() => {
   'use strict';
   const workbench = window.glitnirWorkbench;
-  const {$, UI, claim, emptyAfterGoalsHTML, esc, goalBlocksHTML, goalSourceHTML, lineLinkHTML, projectMode, proofGoalsHTML, sourceClaimRanges} = workbench;
+  const {$, UI, centreMap, mapButtons, mapGestures, toggleMapScreen, claim, emptyAfterGoalsHTML, esc, goalBlocksHTML, goalSourceHTML, lineLinkHTML, projectMode, proofGoalsHTML, sourceClaimRanges} = workbench;
   const SCOPED_WRAPPERS = new Set(['Lean.Parser.Tactic.case', 'Lean.Parser.Tactic.allGoals']);
   const isBranchMarker = node => node.kind === 'Lean.cdot' && node.text.trimStart().startsWith('·');
   let position, renderedHTML;
@@ -303,16 +303,13 @@
     let browser, extra = '';
     if (showTree) {
       const {roots, unlinked} = tree;
-      browser = `<div class="tree-toolbar">
+      browser = `<div class="tree-stage"><div class="tree-toolbar">
         <span class="small muted">Read from the bottom up</span>
         <div role="group" aria-label="Tree controls">
-          <button type="button" class="secondary" data-tree="out" aria-label="Zoom out">−</button>
-          <button type="button" class="secondary tree-scale" data-tree="reset" aria-label="Reset zoom">100%</button>
-          <button type="button" class="secondary" data-tree="in" aria-label="Zoom in">+</button>
-          <button type="button" class="secondary" data-tree="fit" aria-pressed="false">Fit tree</button>
+          ${mapButtons(true)}
           <button type="button" class="secondary" data-tree="expand">Expand all</button>
         </div></div>
-        <div class="derivation-steps-region derivation-tree" tabindex="0" role="region" aria-label="Tactic derivation"><div class="tree-content">${treeHTML(roots, button) || '<p class="muted">No starting goals were captured.</p>'}</div></div>`;
+        <div class="derivation-steps-region derivation-tree" tabindex="0" role="region" aria-label="Tactic derivation"><div class="tree-content">${treeHTML(roots, button) || '<p class="muted">No starting goals were captured.</p>'}</div></div></div>`;
       const sourceIndex = new Map(sourceOrder.map((value, index) => [value, index]));
       unlinked.sort((a, b) => sourceIndex.get(a.step) - sourceIndex.get(b.step));
       if (unlinked.length) extra = `<section class="derivation-unlinked"><h4>Other tactics in the recording</h4><ul>${unlinked.map(item =>
@@ -353,9 +350,7 @@
   function revealTactic(pane) {
     const active = pane.querySelector('.derivation-rule[aria-pressed="true"]');
     if (!active || active.closest('details:not([open])')) return;
-    const rect = active.getBoundingClientRect(), box = pane.getBoundingClientRect();
-    pane.scrollLeft += rect.left + rect.width / 2 - box.left - pane.clientWidth / 2;
-    pane.scrollTop += rect.top + rect.height / 2 - box.top - pane.clientHeight / 2;
+    centreMap(pane, active);
   }
 
   // Very deep proofs continue outside their original DOM branch. Follow
@@ -379,7 +374,7 @@
 
   function setupTree(pane, returning) {
     const key = pane.closest('.goal-results').dataset.goalKey;
-    if (treeView?.key !== key) treeView = {key, folded:new Set(), scale:1, fit:false};
+    if (treeView?.key !== key) treeView = {key, folded:new Set(), scale:1, fit:'auto'};
     const view = treeView;
     const content = pane.querySelector('.tree-content');
     const tools = pane.previousElementSibling;
@@ -390,7 +385,13 @@
     const gaps = new Map([...content.querySelectorAll('[data-continues]')].map(gap => [gap.dataset.continues, gap]));
     const sections = [...content.querySelectorAll('[data-continuation]')];
     if (changed) openPath(pane, active, view.folded);
+    if (changed && view.fit && view.scale < 1 && !returning) { view.scale = 1; view.fit = false; }
     view.selected = active?.value;
+    if (active) {
+      for (const branch of branches) {
+        branch.classList.toggle('subdued', !branch.contains(active) && branch.parentElement.contains(active));
+      }
+    }
     for (const branch of branches) {
       branch.open = !view.folded.has(branch.dataset.path);
       branch.ontoggle = () => {
@@ -406,27 +407,39 @@
         section.hidden = !!gaps.get(section.dataset.continuation)?.closest('details:not([open]),[hidden]');
       }
       if (view.fit && content.offsetWidth && pane.clientWidth) {
-        const maxHeight = Math.min(window.innerHeight * .7, Math.max(280, window.innerHeight - pane.getBoundingClientRect().top - 24));
         content.style.zoom = '1';
-        const scale = Math.min(1, (pane.clientWidth - 40) / content.offsetWidth, (maxHeight - 40) / content.offsetHeight);
-        view.scale = Math.max(.01, Math.floor(scale * 98) / 100);
-        if (scale === 1) view.scale = 1;
+        const across = (pane.clientWidth - 40) / content.offsetWidth;
+        const height = pane.closest('.map-screen') ? pane.clientHeight : window.innerHeight * .7;
+        if (view.fit === true) view.scale = Math.min(1, across, (height - 40) / content.offsetHeight);
+        else view.scale = Math.min(1.5, Math.max(view.fit === 'auto' ? 1 : .01, across));
+        view.scale = Math.max(.01, Math.floor(view.scale * 100) / 100);
       }
       content.style.zoom = String(view.scale);
       control('reset').textContent = Math.round(view.scale * 100) + '%';
-      control('fit').setAttribute('aria-pressed', String(view.fit));
+      control('fit').setAttribute('aria-pressed', String(view.fit === true));
+      control('width').setAttribute('aria-pressed', String(view.fit === 'width' || view.fit === 'auto'));
       control('in').disabled = view.scale >= 2;
       control('out').disabled = view.scale <= .2;
       control('expand').disabled = !view.folded.size;
     }
+    pane.addEventListener('map-resize', () => { update(); revealTactic(pane); });
+    mapGestures(pane, content, factor => {
+      const previous = view.scale;
+      view.fit = false;
+      view.scale = Math.min(2, Math.max(.01, view.scale * factor));
+      update();
+      return view.scale / previous;
+    });
     tools.onclick = event => {
       const action = event.target.closest('[data-tree]')?.dataset.tree;
       if (!action) return;
-      if (action === 'expand') {
+      if (action === 'screen') {
+        toggleMapScreen(control('screen'));
+      } else if (action === 'expand') {
         view.folded.clear();
         for (const branch of branches) branch.open = true;
       } else {
-        view.fit = action === 'fit';
+        view.fit = action === 'width' ? 'width' : action === 'fit';
         if (action === 'reset') view.scale = 1;
         if (action === 'in' || action === 'out') {
           view.scale = Math.min(2, Math.max(.2, Math.round(view.scale * 100 + (action === 'in' ? 20 : -20)) / 100));
@@ -532,7 +545,7 @@
   document.addEventListener('keydown', event => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
         !event.target.closest?.('[data-walk], [data-act="derivation-step"]')) return;
-    if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+    if (event.target.closest('.map-screen') || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
     event.preventDefault();
     walkStep($('graph-view').querySelector(event.key === 'ArrowLeft' ? '[data-walk="previous"]' : '[data-walk="next"]'));
   });

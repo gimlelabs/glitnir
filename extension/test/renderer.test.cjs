@@ -4272,7 +4272,7 @@ test('Explore distinguishes empty dependency records from missing observations',
     shortcut.click();
     assert.equal(d.querySelector('[data-act="graph-focus"]').textContent, 'Selected claim');
     assert.equal(d.querySelector('.proof-graph-detail-picker').firstChild.textContent, 'Choose a claim');
-    assert.deepEqual([...d.querySelectorAll('.proof-graph-toolbar button')].map(button => button.textContent), ['−', '+', 'Fit graph', 'Reset zoom']);
+    assert.deepEqual([...d.querySelectorAll('.proof-graph-toolbar button')].map(button => button.textContent), ['−', '100%', '+', 'Fit width', 'Fit all', '⛶']);
     assert.equal(d.querySelector('#graph-detail dd').textContent, 'No recorded dependencies');
     d.querySelector('[data-act="graph-full"]').click();
     const notes = d.querySelector('.proof-graph-notes');
@@ -4388,7 +4388,7 @@ test('the Graph view reduces transitive edges, shows unchecked claims, and toler
     assert.ok(graphToolbar.closest('.proof-graph-stage'));
     assert.ok(graphToolbar.nextElementSibling.classList.contains('proof-graph-canvas'));
     assert.equal(d.querySelector('.proof-graph-view > header .proof-graph-toolbar'), null);
-    assert.equal(d.querySelector('.proof-graph-canvas').dataset.fit, 'true', 'Explore fits the graph on entry');
+    assert.equal(d.querySelector('.proof-graph-canvas').dataset.fit, 'width', 'Explore fits the graph on entry');
     assert.ok(d.querySelector('#graph-detail .graph-open').classList.contains('secondary'));
     d.querySelector('[data-act="graph-reset"]').click();
     const zoom = d.querySelector('[data-act="graph-zoom-in"]');
@@ -4408,7 +4408,7 @@ test('the Graph view reduces transitive edges, shows unchecked claims, and toler
     assert.equal(Number(svg.getAttribute('width')), Math.round(Math.min(600, 160 * width / height) * .8), 'manual zoom starts at the fitted size');
     d.querySelector('[data-mode="doc"]').click();
     d.querySelector('[data-mode="graph"]').click();
-    assert.equal(d.querySelector('.proof-graph-canvas').dataset.fit, 'true', 'returning to Explore fits again');
+    assert.equal(d.querySelector('.proof-graph-canvas').dataset.fit, 'width', 'returning to Explore fits again');
   } finally { window.close(); }
 });
 
@@ -7663,7 +7663,14 @@ test('tree controls fold individual paths, reveal the next tactic and retain zoo
     d.querySelector('#graph-view [data-act="goal"]').click();
     await new Promise(resolve => setTimeout(resolve, 40));
     d.querySelector('[data-act="derivation-layout"][data-id="tree"]').click();
+    assert.equal(d.querySelector('[data-tree="width"]').getAttribute('aria-pressed'), 'true');
+    d.querySelector('[data-tree="screen"]').click();
+    assert.ok(d.querySelector('.map-screen .derivation-tree'));
+    d.activeElement.dispatchEvent(new w.KeyboardEvent('keydown', {key:'Escape', bubbles:true}));
+    assert.equal(d.querySelector('.map-screen'), null);
+    assert.equal(d.activeElement.dataset.tree, 'screen');
     const branches = () => [...d.querySelectorAll('.tree-branch')];
+    assert.equal(d.querySelectorAll('.tree-branch.subdued').length, 0, 'both branches support the selected split');
     assert.equal(branches().length, 2);
     branches()[0].querySelector('summary').click();
     await new Promise(resolve => setTimeout(resolve, 10));
@@ -7671,6 +7678,7 @@ test('tree controls fold individual paths, reveal the next tactic and retain zoo
     d.querySelector('[data-tree="out"]').click();
     d.querySelector('[data-walk="next"]').click();
     assert.equal(branches()[0].open, true);
+    assert.ok(branches()[1].classList.contains('subdued'), 'only the unrelated case fades');
     branches()[0].querySelector('summary').click();
     d.querySelector('[data-act="derivation-back"]').click();
     assert.equal(branches()[0].open, true);
@@ -7872,5 +7880,34 @@ test('linked graph keeps multiple modules, joins visible dependencies and collap
     assert.ok(edge('top') && !edge('base'));
     assert.equal(d.querySelectorAll('[data-act="graph-collapse"]').length, 1);
     assert.ok(d.querySelector('.proof-node[data-graph-id="import:ThreeState:first"]'));
+  } finally { w.close(); }
+});
+
+test('map navigation keeps width readable, zooms around the pointer and exits expanded mode', async () => {
+  const w = await renderSnapshot(notebooksWithUses().main);
+  const d = w.document;
+  try {
+    d.querySelector('[data-mode="graph"]').click();
+    const action = name => d.querySelector('[data-act="graph-' + name + '"]');
+    action('screen').click();
+    assert.ok(d.querySelector('.map-screen .proof-graph-canvas'));
+    assert.equal(d.querySelector('#graph-detail').inert, true);
+    const pane = d.querySelector('.proof-graph-canvas');
+    const wheel = ctrlKey => pane.dispatchEvent(new w.WheelEvent('wheel', {ctrlKey, deltaY:-100, clientX:160, bubbles:true, cancelable:true}));
+    assert.equal(wheel(false), true);
+    assert.equal(wheel(true), false);
+    assert.ok(parseInt(action('reset').textContent) > 100);
+    assert.ok(pane.scrollLeft > 0);
+    action('fit').click();
+    d.querySelector('.proof-node[data-graph-id="import:ThreeState:settled"]').dispatchEvent(new w.MouseEvent('click', {bubbles:true}));
+    assert.ok(d.querySelector('.map-screen .proof-node.chosen'));
+    assert.ok(parseInt(action('reset').textContent) >= 100);
+    assert.ok(d.querySelector('.proof-node.subdued'));
+    assert.ok(!d.querySelector('.proof-node.chosen').classList.contains('subdued'));
+    d.activeElement.dispatchEvent(new w.KeyboardEvent('keydown', {key:'Escape', bubbles:true}));
+    assert.equal(d.querySelector('.map-screen'), null);
+    assert.equal(d.activeElement, action('screen'));
+    action('width').click();
+    assert.equal(action('width').getAttribute('aria-pressed'), 'true');
   } finally { w.close(); }
 });

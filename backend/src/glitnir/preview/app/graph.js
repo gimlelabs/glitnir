@@ -632,6 +632,158 @@
       <dl><dt>Uses</dt><dd>${uses}</dd><dt>Used by</dt><dd>${usedBy}</dd></dl>${truncated}${malformed}${unavailable}`;
   }
 
+  // Both maps live inside the editor webview. Keep expanded mode inside
+  // that boundary and keep keyboard navigation inside the visible stage.
+  let screenKind = null;
+  let background = [];
+  function syncMapScreen() {
+    for (const element of background) element.inert = false;
+    background = [];
+    const stage = screenKind && UI.mode === 'graph' && $('graph-view').querySelector('.' + screenKind);
+    const previous = document.querySelector('.map-screen');
+    if (previous !== stage) {
+      previous?.classList.remove('map-screen');
+      for (const node of previous?.querySelectorAll('.proof-node') || []) {
+        node.setAttribute('aria-label', node.getAttribute('aria-label').replace(/Select claim$/, 'Show details'));
+      }
+    }
+    if (!stage || !stage.querySelector('[data-map-screen]')) { screenKind = null; return; }
+    stage.classList.add('map-screen');
+    for (const node of stage.querySelectorAll('.proof-node')) {
+      node.setAttribute('aria-label', node.getAttribute('aria-label').replace(/Show details$/, 'Select claim'));
+    }
+    for (let child = stage; child !== document.body; child = child.parentElement) {
+      for (const other of child.parentElement.children) {
+        if (other !== child && !other.inert) { other.inert = true; background.push(other); }
+      }
+    }
+    const button = stage.querySelector('[data-map-screen]');
+    button.setAttribute('aria-pressed', 'true');
+    button.title = 'Exit full screen (Esc)';
+    button.setAttribute('aria-label', button.title);
+    button.textContent = 'Exit';
+  }
+
+  function toggleMapScreen(button) {
+    const stage = button.closest('.proof-graph-stage,.tree-stage');
+    screenKind = screenKind ? null : stage.classList.contains('tree-stage') ? 'tree-stage' : 'proof-graph-stage';
+    syncMapScreen();
+    if (!screenKind) {
+      button.setAttribute('aria-pressed', 'false');
+      button.title = 'Full screen';
+      button.setAttribute('aria-label', button.title);
+      button.textContent = '⛶';
+    }
+    button.focus({preventScroll:true});
+    stage.querySelector('.derivation-tree,.proof-graph-canvas')?.dispatchEvent(new Event('map-resize'));
+  }
+
+  function mapButtons(tree) {
+    const button = (action, label, title, attrs = '') => {
+      const suffix = ['in', 'out'].includes(action) ? 'zoom-' + action : action;
+      const key = tree ? `data-tree="${action}"` : `data-act="graph-${suffix}"`;
+      return `<button type="button" class="secondary${action === 'reset' ? ' tree-scale' : ''}" ${key} aria-label="${title}" title="${title}" ${attrs}>${label}</button>`;
+    };
+    return button('out', '−', 'Zoom out') + button('reset', '100%', 'Reset zoom') + button('in', '+', 'Zoom in')
+      + button('width', 'Fit width', 'Fit width', 'aria-pressed="false"')
+      + button('fit', 'Fit all', 'Fit all', 'aria-pressed="false"')
+      + button('screen', '⛶', 'Full screen', 'data-map-screen aria-pressed="false"');
+  }
+
+  function mapGestures(pane, content, zoom) {
+    let drag;
+    pane.onpointerdown = event => {
+      if (event.button !== 0 || event.pointerType === 'touch' || event.target.closest('button,summary,[role=button],a,code')) return;
+      if (pane.scrollWidth <= pane.clientWidth && pane.scrollHeight <= pane.clientHeight) return;
+      drag = {x:event.clientX, y:event.clientY, left:pane.scrollLeft, top:pane.scrollTop};
+      pane.setPointerCapture(event.pointerId);
+      pane.classList.add('panning');
+    };
+    pane.onpointermove = event => {
+      if (!drag) return;
+      pane.scrollLeft = drag.left + drag.x - event.clientX;
+      pane.scrollTop = drag.top + drag.y - event.clientY;
+    };
+    pane.onlostpointercapture = () => { drag = null; pane.classList.remove('panning'); };
+    function origin() {
+      const matrix = content.getScreenCTM?.();
+      return matrix ? {left:matrix.e, top:matrix.f} : content.getBoundingClientRect();
+    }
+    pane.addEventListener('wheel', event => {
+      if (!(event.ctrlKey || event.metaKey) || !event.deltaY) return;
+      event.preventDefault();
+      const before = origin();
+      const factor = Math.exp(-Math.max(-120, Math.min(120, event.deltaY * (event.deltaMode ? 16 : 1))) / 450);
+      const ratio = zoom(factor);
+      const after = origin();
+      pane.scrollLeft += after.left - event.clientX + (event.clientX - before.left) * ratio;
+      pane.scrollTop += after.top - event.clientY + (event.clientY - before.top) * ratio;
+    }, {passive:false});
+  }
+
+  let graphObserver;
+  function setupGraphMap() {
+    graphObserver?.disconnect();
+    const pane = $('graph-view').querySelector('.proof-graph-canvas:not([hidden])');
+    if (!pane) return;
+    const svg = pane.querySelector('.proof-map');
+    const [, , width, height] = svg.getAttribute('viewBox').split(' ').map(Number);
+    const control = key => pane.previousElementSibling.querySelector('[data-act="graph-' + key + '"]');
+    function scale() {
+      if (!UI.graphFit) return UI.graphZoom || 1;
+      if (!pane.clientWidth || !pane.clientHeight) return 1;
+      const across = pane.clientWidth / width;
+      if (UI.graphFit === 'auto') return Math.max(1, Math.min(1.5, across));
+      if (UI.graphFit === 'width') return Math.min(1.5, across);
+      return Math.min(across, pane.clientHeight / height, UI.graphFocused ? 1 : Infinity);
+    }
+    function update() {
+      const size = scale();
+      UI.graphScale = size;
+      pane.dataset.fit = UI.graphFit === 'auto' ? 'width' : String(UI.graphFit);
+      svg.setAttribute('width', UI.graphFit === true && !UI.graphFocused ? '100%' : String(Math.round(width * size)));
+      control('reset').textContent = Math.max(1, Math.round(size * 100)) + '%';
+      control('width').setAttribute('aria-pressed', String(pane.dataset.fit === 'width'));
+      control('fit').setAttribute('aria-pressed', String(UI.graphFit === true));
+    }
+    function zoom(factor) {
+      const before = scale();
+      UI.graphZoom = Math.min(8, Math.max(.01, before * factor));
+      UI.graphFit = false;
+      update();
+      return UI.graphZoom / before;
+    }
+    mapGestures(pane, svg, zoom);
+    pane.addEventListener('map-resize', () => {
+      update();
+      centreMap(pane, pane.querySelector('.chosen'));
+    });
+    pane.previousElementSibling.onclick = event => {
+      const key = event.target.closest('button')?.dataset.act;
+      if (!key) return;
+      if (key === 'graph-screen') toggleMapScreen(control('screen'));
+      else if (key === 'graph-zoom-in' || key === 'graph-zoom-out') zoom(key === 'graph-zoom-in' ? 1.25 : .8);
+      else {
+        UI.graphFit = key === 'graph-width' ? 'width' : key === 'graph-fit';
+        UI.graphZoom = 1;
+        update();
+      }
+      centreMap(pane, pane.querySelector('.chosen'));
+    };
+    update();
+    if (typeof ResizeObserver !== 'undefined') {
+      graphObserver = new ResizeObserver(() => { if (pane.isConnected) update(); });
+      graphObserver.observe(pane);
+    }
+  }
+
+  function centreMap(pane, node) {
+    if (!node || !pane.clientWidth) return;
+    const box = pane.getBoundingClientRect(), rect = node.getBoundingClientRect();
+    pane.scrollLeft += rect.left + rect.width / 2 - box.left - pane.clientWidth / 2;
+    pane.scrollTop += rect.top + rect.height / 2 - box.top - pane.clientHeight / 2;
+  }
+
   function proofGraphHTML(data, {staticPage = false, selected = null, zoom = 1, fit = false, focused = false} = {}) {
     const model = graphModel(data, selected, null, focused && !staticPage, !staticPage);
     if (!staticPage && !model.nodes.length) {
@@ -654,6 +806,9 @@
         : `M${from.x},${start}${bend !== mid ? ' V' + bend : ''} C${from.x},${bend} ${to.x},${bend} ${to.x},${end + 6}`;
       return `<path class="proof-edge${edge.from === selected || edge.to === selected ? ' related' : ''}${edge.appendix ? ' appendix-edge' : ''}" data-from="${esc(edge.from)}" data-to="${esc(edge.to)}" d="${route}" marker-end="url(#${marker})"/>`;
     }).join('');
+    const current = model.byId.get(selected);
+    const nearby = !staticPage && current && UI.mapHighlight === selected
+      ? new Set([selected, ...current.uses, ...current.usedBy]) : null;
     const nodes = canvas.nodes.map(node => {
       const point = layout.positions.get(node.id), chosen = node.id === selected ? ' chosen' : '';
       const fullLabel = node.fullLabel || node.name;
@@ -672,7 +827,7 @@
       const display = node?.compactLabel || node.label;
       const limit = model.modules?.size ? 22 : 27;
       const kindClass = node.kind === 'walkthrough' ? ` walkthrough-node statement-${node.statementKind}` : '';
-      const group = `<g class="proof-node${kindClass}${chosen}" ${node.group != null ? `data-group="${node.group}" ` : ''}data-graph-name="${esc(graphName)}" data-kind="${node.kind}"${node.statementKind ? ` data-statement-kind="${esc(node.statementKind)}"` : ''} data-tone="${esc(node.tone)}" transform="translate(${point.x},${point.y})"${attrs}>
+      const group = `<g class="proof-node${kindClass}${chosen}${nearby && !nearby.has(node.id) ? ' subdued' : ''}" ${node.group != null ? `data-group="${node.group}" ` : ''}data-graph-name="${esc(graphName)}" data-kind="${node.kind}"${node.statementKind ? ` data-statement-kind="${esc(node.statementKind)}"` : ''} data-tone="${esc(node.tone)}" transform="translate(${point.x},${point.y})"${attrs}>
         <rect x="${-boxWidth / 2}" y="${-boxHeight / 2}" width="${boxWidth}" height="${boxHeight}" rx="8"/><circle class="proof-node-status" cx="${-boxWidth / 2 + 15}" cy="0" r="5"/>
         <title>${esc(fullLabel)} — ${esc(status + freshness)}</title><text class="proof-node-label" x="${model.modules?.size ? 9 : 0}" text-anchor="middle" y="-3">${esc(display.length > limit ? display.slice(0, limit - 1) + '…' : display)}</text><text class="proof-node-meta" text-anchor="middle" y="15">${esc(meta)}</text></g>`;
       return staticPage ? staticLink(node, group, `${accessibleKind}${fullLabel}, ${status}${freshness}`) : group;
@@ -689,7 +844,7 @@
     const compatibility = model.walkthrough && !model.compatibility.supported ? `<p class="banner quiet walkthrough-compatibility" role="status">${esc(model.compatibility.message)}</p>` : '';
     const statementKinds = model.walkthrough ? [...new Set(model.nodes.map(node => node.statementKind))] : [];
     const legend = statementKinds.length ? `<div class="walkthrough-legend" aria-label="Statement kinds">${statementKinds.map(kind => `<span><i class="statement-swatch statement-${kind}" aria-hidden="true"></i>${esc(kind)}</span>`).join('')}</div>` : '';
-    const toolbar = staticPage ? '' : `<div class="proof-graph-toolbar" role="group" aria-label="Graph zoom"><button type="button" class="secondary" data-act="graph-zoom-out" aria-label="Zoom out">−</button><button type="button" class="secondary" data-act="graph-zoom-in" aria-label="Zoom in">+</button><button type="button" class="secondary" data-act="graph-fit" aria-pressed="${fit}">Fit graph</button><button type="button" class="secondary" data-act="graph-reset">Reset zoom</button></div>`;
+    const toolbar = staticPage ? '' : `<div class="proof-graph-toolbar" role="group" aria-label="Graph zoom">${mapButtons(false)}</div>`;
     const linkedNote = model.modules?.size ? `<div class="graph-linked small"><span>Saved dependencies · Not rechecked</span>${[...model.modules.values()].map(item =>
       `<button type="button" class="secondary" data-group="${model.byId.get(item.id).group}" data-act="graph-collapse" data-id="${esc(item.module)}" aria-label="Collapse ${esc(item.path)}">${esc(item.path)} <span aria-hidden="true">×</span></button>`).join('')}</div>` : '';
     const detailOptions = model.nodes.map(node => `<option value="${esc(node.id)}"${node.id === selected ? ' selected' : ''}>${esc(node?.compactLabel || node.fullLabel || node.name)}</option>`).join('');
@@ -719,7 +874,7 @@
     const diagnostics = explanation + malformedNote + truncatedNote + cyclicNote + bounded + outlineProblems;
     const notes = !staticPage && diagnostics ? `<details class="proof-graph-notes" data-fold-key="graph-notes"><summary>${incomplete ? 'Some links are unavailable' : 'About this graph'}</summary>${diagnostics}</details>` : '';
     return `<section class="proof-graph-view${staticPage ? ' proof-graph-export' : ''}${model.walkthrough ? ' walkthrough-map' : ''}" aria-label="${esc(label)}"><header><div><h2>${esc(heading)}</h2>${overview}<p>${description}</p>${legend}</div>${scope}</header>
-      ${compatibility}${linkedNote}${notes}<div class="proof-graph-layout">${detail}${staticPage ? '' : '<div class="proof-graph-stage">'}${directory ? (listOnly ? directoryHTML(data, model, selected) : '<details class="graph-index"><summary>Browse by section</summary>' + directoryHTML(data, model, selected) + '</details>') : ''}${listOnly ? '' : toolbar}<div class="proof-graph-canvas"${listOnly ? ' hidden' : ''}${staticPage ? '' : ` data-scope="${showFocus ? 'focused' : 'full'}" data-fit="${fit}"`}><svg class="proof-map" width="${svgWidth}" viewBox="0 0 ${layout.width} ${layout.height}" role="group" aria-label="Statement dependencies"><defs><marker id="${marker}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z"/></marker></defs>${paths}${nodes}</svg></div>${staticPage ? '' : '</div>'}</div>${staticPage ? diagnostics : ''}${dependencies}${staticDetails}${staticPage ? '<p class="small muted">Static copy of the saved graph; it does not check or update results.</p>' : ''}${staticPage ? workbench.atlasStaticHTML?.(data) || '' : ''}</section>`;
+      ${compatibility}${linkedNote}${notes}<div class="proof-graph-layout">${detail}${staticPage ? '' : '<div class="proof-graph-stage">'}${directory ? (listOnly ? directoryHTML(data, model, selected) : '<details class="graph-index"><summary>Browse by section</summary>' + directoryHTML(data, model, selected) + '</details>') : ''}${listOnly ? '' : toolbar}<div class="proof-graph-canvas"${listOnly ? ' hidden' : ''}${staticPage ? '' : ` tabindex="0" role="region" aria-label="Claim graph canvas" data-scope="${showFocus ? 'focused' : 'full'}" data-fit="${fit}"`}><svg class="proof-map" width="${svgWidth}" viewBox="0 0 ${layout.width} ${layout.height}" role="group" aria-label="Statement dependencies"><defs><marker id="${marker}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z"/></marker></defs>${paths}${nodes}</svg></div>${staticPage ? '' : '</div>'}</div>${staticPage ? diagnostics : ''}${dependencies}${staticDetails}${staticPage ? '<p class="small muted">Static copy of the saved graph; it does not check or update results.</p>' : ''}${staticPage ? workbench.atlasStaticHTML?.(data) || '' : ''}</section>`;
   }
 
   function renderProofGraph({openClaimGraph = false, openExplore = false} = {}) {
@@ -751,6 +906,7 @@
     const previousInput = previous?.querySelector('input');
     const focusedInput = previousInput && previousInput === document.activeElement;
     root.innerHTML = UI.data.walkthrough?.atlas ? workbench.atlasShell(UI.data, graphContent) : graphContent;
+    setupGraphMap();
     const directory = root.querySelector('.claim-directory');
     if (directory) {
       const input = directory.querySelector('input');
@@ -773,5 +929,5 @@
   }
   const graphNode = id => graphModel(UI.data, UI.graphSelected, null, UI.graphFocused).byId.get(id);
 
-  Object.assign(workbench, {clearExpansion, expandGraph, collapseGraph, claimGraphModel, graphDetailHTML, graphNode, graphStatusHTML, proofGraphHTML, renderProofGraph, walkthroughGraphModel, walkthroughId});
+  Object.assign(workbench, {centreMap, mapButtons, mapGestures, syncMapScreen, toggleMapScreen, clearExpansion, expandGraph, collapseGraph, claimGraphModel, graphDetailHTML, graphNode, graphStatusHTML, proofGraphHTML, renderProofGraph, walkthroughGraphModel, walkthroughId});
 })();
