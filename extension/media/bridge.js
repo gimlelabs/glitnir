@@ -65,6 +65,11 @@
     saveAtlasPosition(body) { vscode.postMessage({type: 'atlasPosition', body}); },
     openNotebookRequest(id) { vscode.postMessage({type: 'openNotebookRequest', id}); },
     giveFeedback() { vscode.postMessage({type: 'giveFeedback'}); },
+    async projectHealth(body) {
+      const reply = await request('', {body}, 'projectHealth');
+      if (reply.status !== 200) throw new Error(reply.json?.error || 'Project health unavailable.');
+      return reply.json;
+    },
     async projectImpact(body) {
       const reply = await request('', {body}, 'projectImpact');
       if (reply.status !== 200) throw new Error(reply.json?.error || 'Project search unavailable.');

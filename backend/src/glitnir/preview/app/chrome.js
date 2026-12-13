@@ -546,6 +546,7 @@
     $('load-error').textContent = problem || '';
     // A linked notebook is checked in its own preview, never from this one.
     const lakeProject = project && d.preview.project?.kind === 'lake';
+    if ($('project-health')) $('project-health').hidden = !lakeProject || linked || recorded() || !!d.walkthrough;
     $('inspect-project').hidden = !lakeProject || linked || recorded() || leanOff();
     $('inspect-project').disabled = checkBusy() && !inspecting();
     // One banner for a project Glitnir does not check; never on a static page.
