@@ -1,0 +1,49 @@
+/** Run one whole-file check in a dedicated server, using the preview protocol. */
+import {setTimeout as delay} from 'node:timers/promises';
+
+import type {Backend} from './backend';
+
+export async function checkSaved(server: Pick<Backend,'request'>, digest: string, guard: () => void) {
+  async function snapshot() {
+    guard();
+    const {status,json} = await server.request('/api/notebook');
+    guard();
+    if (status !== 200 || json?.error || json?.preview?.project?.kind !== 'lake' ||
+        json.preview.mode !== 'project' || json.preview.lean?.supported === false) {
+      throw new Error('This notebook is unavailable for a Lake check.');
+    }
+    if (json.sha256 !== digest) throw new Error('Saved source changed. Reopen the impact graph.');
+    return json.preview.check;
+  }
+  await snapshot();
+  guard();
+  const reply = await server.request('/api/project/check','POST',JSON.stringify({sha256:digest}));
+  if (reply.status !== 202) throw new Error(reply.json?.error || 'Check could not start.');
+  for (;;) {
+    const result = await snapshot();
+    if (result?.status === 'running') { await delay(500); continue; }
+    if (result?.status !== 'checked_snapshot' || result.source_sha256 !== digest ||
+        result.withheld || result.through_line != null || result.message?.includes('Results could not be saved')) {
+      throw new Error(result?.withheld?.message || result?.message || 'Check did not complete.');
+    }
+    return result.message?.includes('Results were saved, but') ? String(result.message) : undefined;
+  }
+}
+
+/** One owned server at a time. Never advance on a cancelled or incomplete check. */
+export async function runChecks(
+  files: {file:string;digest:string}[],
+  start: (file:string) => Promise<Pick<Backend,'request'|'close'>>,
+  guard: () => void,
+  completed: (file:string,warning?:string) => void,
+) {
+  for (const {file,digest} of files) {
+    guard();
+    const server = await start(file);
+    let warning;
+    try { warning = await checkSaved(server,digest,guard); }
+    finally { await server.close(); }
+    completed(file,warning);
+    guard();
+  }
+}

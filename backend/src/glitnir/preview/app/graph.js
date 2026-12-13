@@ -1,5 +1,5 @@
 // Recorded proof dependencies as a local, presentation-only graph.
-// The graph never checks Lean or changes a notebook record.
+// Rechecking is an explicit host action confirmed in VS Code.
 (() => {
   'use strict';
   const workbench = window.glitnirWorkbench;
@@ -72,6 +72,11 @@
 
   // Project results are transient. Static exports always use the notebook.
   let impact = null, pendingImpact = null, impactError = '';
+  document.addEventListener('glitnir-records-changed', () => {
+    if (!impact) return;
+    impact.map.historical = true;
+    render();
+  });
   function canSearch(data) {
     return HOST?.projectImpact && data.preview?.project?.kind === 'lake' && !data.walkthrough && !linkedPath() && !recorded();
   }
@@ -131,7 +136,8 @@
     }
     if (pendingImpact || !canSearch(UI.data)) return;
     const node = graphNode(UI.graphSelected);
-    const body = action === 'impact-source' ? {action:'source', token:impact.map.token, id:node.index}
+    const body = action === 'impact-recheck' ? {action:'recheck', token:impact.map.token}
+      : action === 'impact-source' ? {action:'source', token:impact.map.token, id:node.index}
       : action === 'project-impact' ? {action:'impact', name:node.name, module:node.module}
       : {action:'search', token:impact?.map.token};
     const request = pendingImpact = {selected:UI.graphSelected};
@@ -180,6 +186,8 @@
     const summary = map ? `<div class="impact-summary small" role="status"><strong>${esc(map.nodes[0].name)}</strong>
       <span>${map.direct} direct · ${map.indirect} indirect</span>
       <span class="muted">${map.partial ? 'Partial · ' : ''}Saved checks only</span>
+      ${map.historical ? '<span>Earlier graph · Reopen impact for updated results.</span>' :
+        '<button type="button" class="secondary" data-act="impact-recheck">Recheck affected proofs</button>'}
       <button type="button" class="secondary" data-act="impact-back">${impact?.backToChanges ? 'Back to Changes' : 'Back to notebook graph'}</button></div>` : '';
     return summary + (impactError ? `<p class="warn-text" role="alert">${esc(impactError)}</p>` : '');
   }

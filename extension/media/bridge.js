@@ -36,6 +36,9 @@
     } else if (message.type === 'revealCell') {
       window.glitnirHost.pendingReveal = message;
       if (window.glitnirHost.openSelectedSource) document.dispatchEvent(new CustomEvent('glitnir-reveal-cell', {detail: message}));
+    } else if (message.type === 'recordsChanged') {
+      document.dispatchEvent(new CustomEvent('glitnir-records-changed'));
+      void window.glitnirWorkbench?.refresh?.();
     } else if (message.type === 'sourceChanged') {
       document.dispatchEvent(new CustomEvent('glitnir-source-changed'));
     } else if (message.type === 'environmentChanged') {
