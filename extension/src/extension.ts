@@ -12,7 +12,7 @@ import {setupAgent} from './agent-setup';
 import {sourceCell, sourceTactic, cellAtLine} from './navigation';
 import {validationCommand} from './validation-command';
 import {markReviewed, ReviewPoint, reviewSource} from './review';
-import {projectImpactSession, searchProject} from './project-search';
+import {projectHealthSession, projectImpactSession, searchProject} from './project-search';
 import {GitHistory} from './git-history';
 import {acceptDecision} from './accept-decision';
 
@@ -217,7 +217,9 @@ export function activate(context: vscode.ExtensionContext) {
       }
     }
     const positionKey = 'atlas.position.' + uri.toString();
-    const projectImpact = projectImpactSession(uri, () => previews.get(key) === preview);
+    const currentPreview = () => previews.get(key) === preview;
+    const projectImpact = projectImpactSession(uri, currentPreview);
+    const projectHealth = projectHealthSession(uri, currentPreview);
     panel.webview.onDidReceiveMessage(async message => {
       if (!message || typeof message !== 'object') return;
       if (message.type === 'integration' || message.type === 'openNotebookRequest') {
@@ -229,8 +231,9 @@ export function activate(context: vscode.ExtensionContext) {
         } catch { void vscode.window.showErrorMessage('Editor integration could not handle the request.'); }
         return;
       }
-      if (message.type === 'projectImpact' && Number.isSafeInteger(message.id)) {
-        try { await replyToPreview(message.id, 200, await projectImpact(message.body)); }
+      if (['projectImpact', 'projectHealth'].includes(message.type) && Number.isSafeInteger(message.id)) {
+        const handler = message.type === 'projectHealth' ? projectHealth : projectImpact;
+        try { await replyToPreview(message.id, 200, await handler(message.body)); }
         catch (error) { await replyToPreview(message.id, 409, {error:String(error)}); }
         return;
       }

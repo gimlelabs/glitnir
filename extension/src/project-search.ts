@@ -1,10 +1,10 @@
 /** VS Code navigation for the saved claim graph of one local Lake project. */
 import {createHash, randomUUID} from 'node:crypto';
-import {realpath} from 'node:fs/promises';
+import {lstat, realpath} from 'node:fs/promises';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 
-import {dependents, impactMap, indexProject, ProjectClaim, projectRoot} from './project-claims';
+import {dependents, healthRows, impactMap, indexProject, ProjectClaim, projectRoot} from './project-claims';
 
 function row(claim: ProjectClaim) {
   return {
@@ -37,16 +37,16 @@ async function workspaceRoot(active: vscode.Uri | undefined) {
   return projectRoot(folder.uri.fsPath, active?.fsPath);
 }
 
-async function loadProject(active: vscode.Uri | undefined) {
+async function loadProject(active: vscode.Uri | undefined, mode: 'claims' | 'health' = 'claims') {
   const root = await workspaceRoot(active);
   const index = await vscode.window.withProgress({
     title:'Reading saved Glitnir checks', location:vscode.ProgressLocation.Notification, cancellable:true,
   }, async (_, token) => {
-    const result = await indexProject(root, () => token.isCancellationRequested);
+    const result = await indexProject(root, () => token.isCancellationRequested, mode === 'health');
     return token.isCancellationRequested ? undefined : result;
   });
   if (!index) return;
-  if (!index.claims.length) {
+  if (mode === 'claims' && !index.claims.length) {
     void vscode.window.showInformationMessage('No saved Glitnir claims found. Check a notebook in this Lake project first.');
     return;
   }
@@ -124,6 +124,38 @@ export function projectImpactSession(uri: vscode.Uri, current: () => boolean) {
       const token = randomUUID();
       maps.set(token, {root, claims});
       return {...map, token};
+    } finally { busy = false; }
+  };
+}
+
+
+/** File IDs refer only to the most recent report in this preview. */
+export function projectHealthSession(uri: vscode.Uri, current: () => boolean) {
+  let report: {token:string; root:string; files:string[]} | undefined;
+  let busy = false;
+  return async (body: {action?:string; token?:string; id?:number}) => {
+    if (!current() || !vscode.workspace.isTrusted) throw new Error('Preview unavailable.');
+    if (body?.action === 'open') {
+      const shown = report;
+      const id = body.id;
+      if (!shown || body.token !== shown.token || typeof id !== 'number' || !Number.isSafeInteger(id) ||
+          !shown.files[id]) throw new Error('Refresh project health to open this file.');
+      const file = path.join(shown.root, shown.files[id]);
+      const valid = await realpath(file).then(resolved => resolved === file, () => false);
+      if (!valid || !await lstat(file).then(info => info.isFile(), () => false) ||
+          await workspaceRoot(vscode.Uri.file(file)) !== shown.root || await workspaceRoot(uri) !== shown.root ||
+          !current() || shown !== report) throw new Error('Project changed. Refresh project health.');
+      await vscode.window.showTextDocument(vscode.Uri.file(file), {preview:true});
+      return null;
+    }
+    if (body?.action !== 'scan' || busy) throw new Error('Project scan unavailable.');
+    busy = true;
+    try {
+      const project = await loadProject(uri, 'health');
+      if (!project || !current() || await workspaceRoot(uri) !== project.root) return null;
+      const rows = healthRows(project.index);
+      report = {token:randomUUID(),root:project.root,files:rows.map(row=>row.file)};
+      return {token:report.token, rows, limited:project.index.limited};
     } finally { busy = false; }
   };
 }

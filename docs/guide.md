@@ -59,6 +59,19 @@ Both commands read saved Glitnir checks on disk. They skip nested projects
 and dependencies under `.lake`. Missing, truncated or outdated records can
 leave gaps. Recheck affected files before relying on a result.
 
+## Project health
+
+In a local Lake notebook, open **More → Project health**. Select a count
+to filter the file list, then choose a filename to open its Lean source.
+**Refresh** reads saved checks from disk without running Lean.
+
+The scan compares saved source and recorded local Lean inputs when available.
+These can include other project files beyond direct imports.
+It cannot verify all dependencies, the toolchain or unsaved edits.
+A failed check can still have checked claims before the failure.
+Files without records have unknown claim counts. The scan skips
+nested projects, hidden folders and dependencies under `.lake`.
+
 ## Reviewing edits
 
 In a project notebook, read the saved file and choose **Changes → Mark notebook

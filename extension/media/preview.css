@@ -81,3 +81,24 @@
 .change-evidence dt { color:var(--muted) }
 .change-evidence dd { margin:0 }
 body.glitnir-linked-view #review-changes { display:none }
+
+#health-dialog { width:min(920px,94vw); max-height:88vh; overflow:auto; background:var(--paper); color:var(--ink); border:1px solid var(--border); border-radius:12px; padding:20px }
+#health-dialog::backdrop { background:#0006 }
+#health-dialog header { display:flex; align-items:center; flex-wrap:wrap; gap:8px }
+#health-dialog h2 { margin:0 auto 0 0; font-size:21px }
+#health-dialog p { color:var(--muted); font-size:13px; line-height:1.55; margin:10px 0 }
+#health-dialog .health-filters { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(126px,100%),1fr)); gap:8px; margin:16px 0 }
+#health-dialog .health-filters button { display:block; text-align:left; font-size:12px; padding:10px; white-space:normal }
+#health-dialog .health-filters strong { display:block; font-size:21px; margin-bottom:4px }
+#health-dialog .health-filters [aria-pressed=true] { border-color:var(--blue); background:var(--blue-soft); color:var(--blue) }
+#health-dialog input { color:var(--ink); background:var(--paper); border:1px solid var(--border); border-radius:5px; font:inherit; width:100%; padding:7px 10px }
+.health-scroll { max-height:40vh; margin-top:12px; overflow:auto; border:1px solid var(--border); border-radius:6px }
+.health-scroll table { width:100%; border-collapse:collapse; font-size:13px; font-variant-numeric:tabular-nums }
+.health-scroll :is(td,th) { text-align:right; padding:9px 12px; border-bottom:1px solid var(--border) }
+.health-scroll th { position:sticky; top:0; background:var(--chrome); z-index:1 }
+.health-scroll :is(td,th):nth-child(-n+2) { text-align:left }
+.health-scroll button { background:none; border:none; font:13px var(--mono); color:var(--blue); padding:2px; text-align:left; overflow-wrap:anywhere; white-space:normal }
+.health-scroll button:hover { text-decoration:underline }
+.health-scroll tr:hover { background:var(--chrome) }
+.health-scroll :is(.health-failed,.health-unreadable) { color:var(--red) }
+.health-scroll :is(.health-stale,.health-inputs,.health-partial,.health-missing) { color:var(--amber) }

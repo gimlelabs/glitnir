@@ -12,7 +12,11 @@ export interface ProjectClaim {
   changed: boolean;
   digest: string;
 }
+type FileState = 'inputs' | 'saved' | 'stale' | 'partial' | 'failed' | 'missing' | 'unreadable';
 interface ProjectIndex {
+  coverage: Map<string, FileState>;
+  limited: boolean;
+  changedInputs: Set<string>;
   modules: Map<string, string | null>;
   claims: ProjectClaim[];
   users: Map<ProjectClaim, Set<ProjectClaim>>;
@@ -44,9 +48,9 @@ export async function projectRoot(folder: string, active?: string): Promise<stri
   throw new Error('Open a Lean file in a Lake project or open its project folder.');
 }
 
-export async function indexProject(root: string, cancelled = () => false): Promise<ProjectIndex> {
-  const index: ProjectIndex = {modules:new Map(), claims:[], users:new Map(), partial:false};
-  const sources: string[] = [];
+export async function indexProject(root: string, cancelled = () => false, compareInputs = false): Promise<ProjectIndex> {
+  const index: ProjectIndex = {coverage:new Map(), limited:false, changedInputs:new Set(), modules:new Map(), claims:[], users:new Map(), partial:false};
+  const digests = new Map<string,string>();
   const files = new Map<string, Map<string, ProjectClaim>>();
   const references = new Map<ProjectClaim, Reference[]>();
   let bytes = 0, entries = 0, links = 0;
@@ -73,20 +77,44 @@ export async function indexProject(root: string, cancelled = () => false): Promi
   }
   async function notebook(file: string) {
     const absolute = path.join(root, file);
-    const record = JSON.parse((await read(absolute.slice(0, -5) + '.glitnir.json')).toString('utf8'));
+    const sidecar = absolute.slice(0, -5) + '.glitnir.json';
+    try { await lstat(sidecar); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      index.coverage.set(file, 'missing');
+      index.partial = true;
+      return;
+    }
+    const record = JSON.parse((await read(sidecar)).toString('utf8'));
     if (record?.format !== 'glitnir.project-checks/v2' || !Array.isArray(record.claims)) {
       index.partial = true;
       return;
     }
+    if (record.source_sha256 === '' && !record.claims.length && !record.withheld) {
+      index.coverage.set(file, 'missing');
+      index.partial = true;
+      return;
+    }
+    const stop = record.withheld;
+    if (!/^[a-f0-9]{64}$/.test(record.source_sha256) ||
+        (stop != null && (!Number.isSafeInteger(stop.from_line) || stop.from_line < 1 ||
+          (stop.through_line !== undefined && (!Number.isSafeInteger(stop.through_line) || stop.through_line < stop.from_line - 1))))) {
+      index.partial = true;
+      return;
+    }
     const digest = createHash('sha256').update(await read(absolute)).digest('hex');
+    digests.set(file,digest);
     const changed = digest !== record.source_sha256;
     if (changed || record.withheld) index.partial = true;
+    const prefix = Number.isSafeInteger(stop?.through_line) && stop.from_line === stop.through_line + 1;
+    index.coverage.set(file, changed ? 'stale' : !stop ? 'saved' : prefix ? 'partial' : 'failed');
     const local = new Map<string, ProjectClaim>();
     files.set(file, local);
     for (const item of record.claims) {
-      if (index.claims.length >= 20000) { index.partial = true; break; }
+      if (index.claims.length >= 20000) { index.limited = index.partial = true; break; }
       if (!item || typeof item.name !== 'string' || !item.name || local.has(item.name) ||
           !Number.isSafeInteger(item.start_line) || item.start_line < 1 || typeof item.status !== 'string') {
+        index.coverage.set(file, 'unreadable');
         index.partial = true;
         continue;
       }
@@ -107,7 +135,7 @@ export async function indexProject(root: string, cancelled = () => false): Promi
   async function visit(dir: string): Promise<void> {
     for await (const entry of await opendir(dir)) {
       if (cancelled()) return;
-      if (full()) { index.partial = true; return; }
+      if (full()) { index.limited = index.partial = true; return; }
       entries++;
       if (excluded(entry.name)) continue;
       const file = path.join(dir, entry.name);
@@ -115,19 +143,53 @@ export async function indexProject(root: string, cancelled = () => false): Promi
         if (entry.isDirectory() && await realpath(file) === file && !await lakeRoot(file)) await visit(file);
         else if (entry.isFile() && entry.name.endsWith('.lean') && entry.name !== 'lakefile.lean') {
           const relative = path.relative(root, file).split(path.sep).join('/');
-          sources.push(relative);
+          index.coverage.set(relative, 'unreadable');
           await notebook(relative);
         }
-      } catch { index.partial = true; }
+      } catch { index.partial = true; if (entry.isDirectory()) index.limited = true; }
+    }
+  }
+  // Compare only local Lean files discovered by the bounded walk. Manifest paths
+  // are lookup keys, never authority to access files outside the scan.
+  async function checkInputs() {
+    for (const [file,state] of index.coverage) {
+      if (cancelled()) return;
+      if (!digests.has(file) || state === 'stale' || state === 'unreadable') continue;
+      if (bytes >= maxBytes) { index.limited = true; break; }
+      try {
+        const manifest = path.join(root, file.slice(0,-5) + '.glitnir-inputs.json');
+        const inputs = JSON.parse((await read(manifest)).toString('utf8'));
+        if (inputs?.format !== 'glitnir.checked-inputs/v1' || !Array.isArray(inputs.files)) {
+          index.limited = true;
+          continue;
+        }
+        for (const input of inputs.files) {
+          if (cancelled()) return;
+          if (input?.root !== 'project' || !index.coverage.has(input.path) ||
+              !/^[a-f0-9]{64}$/.test(input.digest)) continue;
+          if (!digests.has(input.path)) {
+            const source = await read(path.join(root,input.path));
+            digests.set(input.path,createHash('sha256').update(source).digest('hex'));
+          }
+          if (digests.get(input.path) !== input.digest) {
+            index.changedInputs.add(file);
+            if (state === 'saved') index.coverage.set(file, 'inputs');
+            break;
+          }
+        }
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') index.limited = true;
+      }
     }
   }
   root = await realpath(root);
   await visit(root);
+  if (compareInputs) await checkInputs();
   index.claims.sort((a,b) => a.file.localeCompare(b.file) || a.line - b.line);
   // Lean source roots can lie below the Lake root. Only resolve a unique
   // module suffix, never a short declaration name or a path from JSON.
   const modules = index.modules;
-  for (const file of sources) {
+  for (const file of index.coverage.keys()) {
     const parts = file.slice(0,-5).split('/');
     while (parts.length) {
       const key = parts.join('.');
@@ -145,6 +207,20 @@ export async function indexProject(root: string, cancelled = () => false): Promi
     }
   }
   return index;
+}
+
+/* Coverage counts describe saved results only. We do not infer claims from unchecked source. */
+export function healthRows(index: ProjectIndex) {
+  const rows = new Map([...index.coverage].map(([file,state]) =>
+    [file, {file,state,checked:0,stale:0,review:0}]));
+  for (const claim of index.claims) {
+    const row = rows.get(claim.file)!;
+    if (row.state === 'unreadable') continue;
+    if (claim.changed || index.changedInputs.has(claim.file)) row.stale++;
+    else if (claim.status === 'checked') row.checked++;
+    else row.review++;
+  }
+  return [...rows.values()].sort((a,b) => a.file.localeCompare(b.file));
 }
 
 /** Breadth first traversal gives each affected claim one shortest witness. */

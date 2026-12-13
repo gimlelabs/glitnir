@@ -8085,3 +8085,72 @@ test('review groups a proof edit once when its saved claim range disappears', as
     assert.deepEqual([...reviewChanges(before, reviewSnapshot(reordered))].map(c => c.name), ['Demo.k_pos', 'Notebook']);
   } finally { w.close(); }
 });
+
+test('project health shows saved coverage, filters files and opens the original row by ID', async () => {
+  const w = await renderSnapshot(projectNotebook()), d = w.document;
+  try {
+    const calls = [];
+    w.glitnirHost.projectHealth = async body => {
+      calls.push(body);
+      return {token:'scope',limited:true,rows:[
+        {file:'A.lean',state:'saved',checked:3,stale:0,review:0},
+        {file:'<B>.lean',state:'stale',checked:0,stale:2,review:0},
+        {file:'C.lean',state:'missing',checked:0,stale:0,review:0},
+      ]};
+    };
+    const dialog = d.getElementById('health-dialog');
+    dialog.showModal = () => { dialog.open = true; };
+    dialog.close = () => { dialog.open = false; };
+    const open = d.getElementById('project-health');
+    assert.equal(open.hidden,false);
+    open.click();
+    await new Promise(resolve=>setTimeout(resolve,20));
+    assert.match(dialog.textContent,/3 files/);
+    assert.match(dialog.textContent,/Scan incomplete/);
+    assert.match(dialog.textContent,/No record/);
+    assert.equal(dialog.querySelectorAll('tbody tr').length,3);
+    dialog.querySelector('[data-health="stale"]').click();
+    assert.equal(dialog.querySelectorAll('tbody tr').length,1);
+    dialog.querySelector('input').value = 'B'; dialog.querySelector('input').dispatchEvent(new w.Event('input'));
+    const refresh = dialog.querySelector('#health-refresh');
+    refresh.focus();
+    refresh.click();
+    await new Promise(resolve=>setTimeout(resolve,20));
+    assert.equal(d.activeElement,refresh);
+    assert.equal(dialog.querySelector('input').value,'B');
+    assert.equal(dialog.querySelector('[data-health="stale"]').getAttribute('aria-pressed'),'true');
+    const file = dialog.querySelector('tbody button');
+    assert.equal(file.textContent,'<B>.lean');
+    file.click();
+    await new Promise(resolve=>setTimeout(resolve,20));
+    assert.equal(calls[2].id,1);
+    assert.equal(calls[2].token,'scope');
+    assert.equal(calls[2].file,undefined);
+  } finally { w.close(); }
+});
+
+test('project health reuses a pending scan after closing and reopening and handles cancellation', async () => {
+  const w = await renderSnapshot(projectNotebook()), d = w.document;
+  try {
+    let calls = 0, finish;
+    w.glitnirHost.projectHealth = () => new Promise(resolve => { calls++; finish = resolve; });
+    const dialog = d.getElementById('health-dialog');
+    dialog.showModal = () => { dialog.open = true; };
+    dialog.close = () => { dialog.open = false; dialog.onclose(); };
+    const open = d.getElementById('project-health');
+    open.click();
+    dialog.close();
+    open.click();
+    assert.equal(calls,1);
+    finish(null);
+    await new Promise(resolve=>setTimeout(resolve,10));
+    assert.match(dialog.textContent,/Scan cancelled/);
+    assert.equal(dialog.querySelector('#health-refresh').disabled,false);
+    dialog.querySelector('#health-refresh').click();
+    assert.equal(calls,2);
+    dialog.close();
+    finish({rows:[],token:'old'});
+    await new Promise(resolve=>setTimeout(resolve,10));
+    assert.equal(dialog.querySelector('section').textContent,'');
+  } finally { w.close(); }
+});

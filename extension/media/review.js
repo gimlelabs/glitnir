@@ -465,3 +465,127 @@
     open.hidden = event.detail?.preview?.mode !== 'project';
   });
 })();
+
+// An on-demand view of saved Lake project checks. Only the extension resolves file IDs.
+(() => {
+  const host = window.glitnirHost;
+  if (!host?.projectHealth) return;
+  const menu = document.getElementById('notebook-view-options');
+  const open = document.createElement('button');
+  open.id = 'project-health';
+  open.type = 'button';
+  open.hidden = true;
+  open.textContent = 'Project health';
+  open.setAttribute('aria-haspopup', 'dialog');
+  document.getElementById('inspect-project').before(open);
+  const dialog = document.createElement('dialog');
+  dialog.id = 'health-dialog';
+  dialog.setAttribute('aria-labelledby', 'health-title');
+  dialog.innerHTML = '<header><h2 id="health-title">Project health</h2><button class="secondary" id="health-refresh">Refresh</button>' +
+    '<button class="secondary" autofocus>Close</button></header><p role="status"></p><section></section>';
+  document.body.append(dialog);
+  const refresh = dialog.querySelector('#health-refresh');
+  const status = dialog.querySelector('[role="status"]');
+  const content = dialog.querySelector('section');
+  const labels = {inputs:'Input changed',saved:'Saved',stale:'Source changed',failed:'Check failed',missing:'No record',unreadable:'Unreadable',partial:'Partial check'};
+  let version = 0, pending, active = 0, query = '';
+
+  function display({rows, token, limited}) {
+    const {esc} = window.glitnirWorkbench;
+    const total = key => rows.reduce((count,row) => count + row[key],0);
+    const filters = [
+      ['all','All files',rows.length,()=>true],
+      ['checked','Checked claims',total('checked'),row=>row.checked],
+      ['stale','Stale claims',total('stale'),row=>row.stale],
+      ['review','Other claims',total('review'),row=>row.review],
+      ['failed','Failed files',null,row=>row.state === 'failed'],
+      ['gaps','Coverage gaps',null,row=>['partial','unreadable','missing'].includes(row.state)],
+    ];
+    status.textContent = (limited ? 'Scan incomplete. ' : '') + rows.length + (rows.length === 1 ? ' file' : ' files') +
+      ' · Saved results only. Full dependency freshness and unsaved edits are unverified.';
+    if (!rows.length) { content.textContent = 'No Lean source files found.'; return; }
+    content.innerHTML = '<div class="health-filters">' + filters.map(([key,label,count,match]) =>
+      '<button class="secondary" data-health="'+key+'"><strong>'+(count ?? rows.filter(match).length)+'</strong>'+label+'</button>').join('') +
+      '</div><input type="search" aria-label="Filter by filename" placeholder="Filter by filename">' +
+      '<div class="health-scroll"><table><thead><tr><th>Lean file</th><th>Last check</th><th>Checked</th><th>Stale</th><th>Other</th></tr></thead><tbody></tbody></table></div>' +
+      '<p class="health-count" role="status"></p><p>Stale includes changed source, changed local inputs and claims skipped by a partial check. Other includes admitted proofs and additional assumptions. Files without records have unknown claim counts.</p>';
+    const search = content.querySelector('input');
+    const buttons = [...content.querySelectorAll('[data-health]')];
+    const body = content.querySelector('tbody');
+    search.value = query;
+    function filter() {
+      query = search.value;
+      const term = query.toLowerCase();
+      const matches = [];
+      rows.forEach((row,id)=>{
+        if (filters[active][3](row) && row.file.toLowerCase().includes(term)) matches.push(id);
+      });
+      buttons.forEach((button,i)=>button.setAttribute('aria-pressed',String(i===active)));
+      body.innerHTML = matches.slice(0,200).map(id=>{
+        const row = rows[id];
+        const unknown = ['missing','unreadable'].includes(row.state);
+        return '<tr><td><button data-file="'+id+'">'+esc(row.file)+'</button></td><td class="health-'+row.state+'">'+labels[row.state]+'</td>' +
+          [row.checked,row.stale,row.review].map(n=>'<td>'+(unknown && !n ? '—' : n)+'</td>').join('')+'</tr>';
+      }).join('');
+      content.querySelector('.health-count').textContent = matches.length > 200 ? 'Showing 200 of '+matches.length+' files. Narrow your search.' : matches.length ? matches.length + (matches.length === 1 ? ' matching file' : ' matching files') : 'No matching files.';
+      content.querySelector('.health-scroll').scrollTop = 0;
+    }
+    buttons.forEach((button,i)=>button.onclick = () => {active = i; filter();});
+    search.oninput = filter;
+    body.onclick = async event => {
+      const button = event.target.closest('button[data-file]');
+      if (!button || content.inert) return;
+      content.inert = true;
+      refresh.disabled = true;
+      const request = version;
+      try {
+        await host.projectHealth({action:'open',token,id:Number(button.dataset.file)});
+        if (request === version) dialog.close();
+      } catch (error) {
+        if (request === version) status.textContent = error.message;
+      } finally {
+        if (request === version) {
+          content.inert = false;
+          refresh.disabled = false;
+          if (dialog.open) button.focus();
+        }
+      }
+    };
+    filter();
+  }
+
+  async function scan() {
+    const request = ++version;
+    const restore = document.activeElement === refresh;
+    content.inert = false;
+    refresh.disabled = true;
+    content.replaceChildren();
+    status.textContent = 'Reading saved checks…';
+    try {
+      pending ??= host.projectHealth({action:'scan'}).finally(() => { pending = null; });
+      const result = await pending;
+      if (request !== version || !dialog.open) return;
+      if (result) display(result);
+      else status.textContent = 'Scan cancelled.';
+    } catch (error) {
+      if (request === version) status.textContent = error.message;
+    } finally {
+      if (request === version) {
+        refresh.disabled = false;
+        if (restore && dialog.open && document.activeElement === document.body) refresh.focus();
+      }
+    }
+  }
+  open.onclick = () => { menu.open = false; dialog.showModal(); void scan(); };
+  refresh.onclick = scan;
+  dialog.querySelector('[autofocus]').onclick = () => dialog.close();
+  dialog.onkeydown = event => event.stopPropagation();
+  dialog.onclose = () => {
+    if (dialog.open) return;
+    version++;
+    active = 0;
+    query = '';
+    content.replaceChildren();
+    menu.querySelector('summary').focus({preventScroll:true});
+  };
+})();

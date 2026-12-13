@@ -144,3 +144,101 @@ test('impact source access stays tied to the displayed map and its workspace', a
   await assert.rejects(session(request));
   assert.equal(opened,1);
 });
+
+test('project health separates stale claims, stopped checks and files without records', async t => {
+  const {root,save} = await project(t);
+  await save('Current', [{name:'ok'}, {name:'unfinished',status:'admitted'}, {name:'axiom',status:'assumptions'}]);
+  await save('Old', [{name:'former'}]);
+  await fs.appendFile(path.join(root,'Old.lean'),'-- edit');
+  await save('Partial', [{name:'one'}, {name:'two',fingerprint:'f'.repeat(64)}]);
+  await save('Failed', []);
+  for (const [file,withheld] of [['Partial',{from_line:2,through_line:1}], ['Failed',{from_line:1}]]) {
+    const target = path.join(root,file+'.glitnir.json');
+    const record = JSON.parse(await fs.readFile(target,'utf8'));
+    await fs.writeFile(target,JSON.stringify({...record,withheld}));
+  }
+  await fs.writeFile(path.join(root,'Fresh.lean'),'');
+  await fs.writeFile(path.join(root,'Broken.lean'),'');
+  await fs.writeFile(path.join(root,'Broken.glitnir.json'),'{');
+  const index = await indexProject(root);
+  const rows = require('../../dist/project-claims').healthRows(index);
+  assert.deepEqual(rows.map(r=>[r.file,r.state,r.checked,r.stale,r.review]), [
+    ['Broken.lean','unreadable',0,0,0],['Current.lean','saved',1,0,2],
+    ['Failed.lean','failed',0,0,0],['Fresh.lean','missing',0,0,0],
+    ['Old.lean','stale',0,1,0],['Partial.lean','partial',1,1,0],
+  ]);
+  assert.equal(JSON.stringify(rows).includes(root), false);
+});
+
+test('project health opens unrecorded sources by current preview ID only', async t => {
+  const {root} = await project(t);
+  const file = path.join(root,'Main.lean');
+  await fs.writeFile(file,'');
+  const uri = {scheme:'file',fsPath:file};
+  const calls = [];
+  let attached = true;
+  const fake = {
+    env:{}, ProgressLocation:{Notification:1}, Uri:{file:fsPath=>({fsPath})},
+    workspace:{isTrusted:true, getWorkspaceFolder:()=>attached ? {uri:{scheme:'file',fsPath:root}} : undefined},
+    window:{withProgress:(_,fn)=>fn({},{}),showTextDocument:async target=>calls.push(target.fsPath)},
+  };
+  const Module = require('node:module');
+  const original = Module._load;
+  const key = require.resolve('../../dist/project-search');
+  const cached = require.cache[key];
+  delete require.cache[key];
+  Module._load = function(name,...args) {return name==='vscode' ? fake : original.call(this,name,...args);};
+  let session;
+  try { session = require(key).projectHealthSession(uri,()=>true); }
+  finally { Module._load=original; if (cached) require.cache[key]=cached; else delete require.cache[key]; }
+  const first = await session({action:'scan'});
+  assert.equal(first.rows[0].state,'missing');
+  const action = {action:'open',token:first.token,id:0};
+  await session(action);
+  await assert.rejects(session({...action,id:-1}));
+  const second = await session({action:'scan'});
+  await assert.rejects(session(action));
+  action.token = second.token;
+  attached = false;
+  await assert.rejects(session(action));
+  attached = true;
+  await fs.rename(file,file+'.bak');
+  await fs.symlink(file+'.bak',file);
+  await assert.rejects(session(action));
+  assert.deepEqual(calls,[path.join(await fs.realpath(root),'Main.lean')]);
+});
+
+test('project health excludes evidence-only records and corrupt check data from totals', async t => {
+  const {root,save} = await project(t);
+  for (const [file,override] of Object.entries({
+    Evidence:{source_sha256:'',claims:[]}, Invalid:{withheld:{}},
+    Mixed:{claims:[{name:'ok',status:'checked',start_line:1},null]},
+  })) {
+    await save(file,[{name:'ok'}]);
+    const target = path.join(root,file+'.glitnir.json');
+    await fs.writeFile(target,JSON.stringify({...JSON.parse(await fs.readFile(target,'utf8')),...override}));
+  }
+  const rows = require('../../dist/project-claims').healthRows(await indexProject(root));
+  assert.deepEqual(rows.map(r=>[r.file,r.state,r.checked]), [
+    ['Evidence.lean','missing',0],['Invalid.lean','unreadable',0],['Mixed.lean','unreadable',0],
+  ]);
+});
+
+test('project health detects changed local inputs even for unchanged importing files', async t => {
+  const {root,save} = await project(t);
+  await save('Review', [{name:'result'}]);
+  await fs.writeFile(path.join(root,'Base.lean'),'original');
+  const digest = createHash('sha256').update('original').digest('hex');
+  await fs.writeFile(path.join(root,'Review.glitnir-inputs.json'), JSON.stringify({
+    format:'glitnir.checked-inputs/v1',files:[
+      {root:'project',path:'Base.lean',digest},
+      {root:'project',path:'../Outside.lean',digest},
+      {root:'toolchain',path:'Base.lean',digest:'f'.repeat(64)},
+    ],
+  }));
+  const rows = async () => require('../../dist/project-claims').healthRows(await indexProject(root, undefined, true));
+  assert.equal((await rows())[1].checked,1);
+  await fs.writeFile(path.join(root,'Base.lean'),'edited');
+  assert.deepEqual((await rows())[1],{file:'Review.lean',state:'inputs',stale:1,checked:0,review:0});
+  assert.equal((await indexProject(root)).claims[0].changed,false);
+});
