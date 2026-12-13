@@ -258,11 +258,30 @@
     const records = new Map(snapshot.project_claims.map(record => [record.name, record]));
     const claims = new Map();
     const lines = new Map();
+    const declarationStarts = new Map();
     for (const cell of snapshot.cells) {
-      for (const [line, text] of cellEntries(cell)) lines.set(line, text);
+      const entries = cellEntries(cell);
+      for (const [line, text] of entries) lines.set(line, text);
+      // Fallback navigation skips the docstring and attributes included in a saved range.
+      if (cell.kind === 'source' && !cell.claim) {
+        for (const {doc, notes, body} of commands(entries)) {
+          if (!body.length) continue;
+          const line = body[0][0];
+          let start = doc[0]?.[0] ?? line;
+          for (let i = notes.length - 1; i >= 0; i--) {
+            const [number, text] = notes[i];
+            if (number !== start - 1 || !/^@\[.*\]\s*$/.test(text)) break;
+            start = number;
+          }
+          if (start !== line) declarationStarts.set(line, start);
+        }
+      }
     }
     const source = [...lines.values()].join('\n');
-    for (const [name, range] of sourceClaimRanges(snapshot.cells)) {
+    // Range discovery visits recorded claims first, even when they appear later in the file.
+    const ranges = [...sourceClaimRanges(snapshot.cells)].sort((a, b) => a[1].start - b[1].start);
+    for (const [name, {start, end}] of ranges) {
+      const range = {start:declarationStarts.get(start) ?? start, end};
       const text = Array.from({length:range.end - range.start + 1}, (_, i) => lines.get(range.start + i)).join('\n');
       const bodies = commands(cellEntries({start:range.start, text})).filter(command => command.body.length);
       const parts = bodies.length === 1 ? declarationParts(bodies[0]) : {};

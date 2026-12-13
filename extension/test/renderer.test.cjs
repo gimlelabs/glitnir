@@ -8049,3 +8049,39 @@ test('Changes opens saved impact and returns to the expanded comparison without 
     assert.ok(!button.isConnected);
   } finally { w.close(); }
 });
+
+test('review groups a proof edit once when its saved claim range disappears', async () => {
+  const snapshot = projectNotebook();
+  const w = await renderSnapshot(snapshot);
+  try {
+    const {reviewSnapshot, reviewChanges} = w.glitnirWorkbench;
+    const before = reviewSnapshot(snapshot);
+    const edited = projectNotebook();
+    edited.sha256 = 'b'.repeat(64);
+    delete edited.cells[3].claim;
+    edited.cells[3].text = edited.cells[3].text.replace('norm_num', 'simp');
+    edited.project_claims.shift();
+    const changes = () => [...reviewChanges(before, reviewSnapshot(structuredClone(edited)))];
+    assert.deepEqual(changes().map(c => c.name), ['Demo.k_pos']);
+    assert.match(changes()[0].reason, /Proof changed/);
+    assert.equal(changes()[0].next.text, edited.cells[3].text.trimEnd());
+    edited.cells[1].text = edited.cells[1].text.replace('Summary', 'Overview');
+    assert.deepEqual(changes().map(c => c.name), ['Demo.k_pos', 'Other notebook text']);
+    const attributed = projectNotebook();
+    attributed.cells[3].text = attributed.cells[3].text.replace(/^.*\n/, '@[simp]\n');
+    const changed = structuredClone(attributed);
+    delete changed.cells[3].claim;
+    changed.cells[3].text = changed.cells[3].text.replace('norm_num', 'simp');
+    changed.sha256 = edited.sha256;
+    assert.deepEqual([...reviewChanges(reviewSnapshot(attributed), reviewSnapshot(changed))].map(c => c.name), ['Demo.k_pos']);
+    const reordered = projectNotebook();
+    reordered.sha256 = edited.sha256;
+    reordered.cells[3].text = edited.cells[3].text;
+    reordered.cells[4].start = 11;
+    reordered.cells[4].end = 13;
+    reordered.cells[3].start = 14;
+    reordered.cells[3].end = 17;
+    reordered.cells.splice(3, 2, reordered.cells[4], reordered.cells[3]);
+    assert.deepEqual([...reviewChanges(before, reviewSnapshot(reordered))].map(c => c.name), ['Demo.k_pos', 'Notebook']);
+  } finally { w.close(); }
+});
