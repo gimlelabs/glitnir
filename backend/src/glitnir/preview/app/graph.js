@@ -83,10 +83,38 @@
     impact = null;
   }
 
+  function displayImpact(map, action, backToChanges) {
+    const {graphSelected,graphFocused,graphFit,graphZoom,mapHighlight} = UI;
+    impact = impact ? {...impact, map} : {map, action, backToChanges,
+      filter:$('graph-view').querySelector('.claim-directory input')?.value,
+      open:$('graph-view').querySelector('.graph-index')?.open,
+      previous:{graphSelected,graphFocused,graphFit,graphZoom,mapHighlight}};
+    Object.assign(UI, {graphSelected:'impact:0', graphFocused:false, graphFit:'auto', mapHighlight:null});
+    render();
+    if (backToChanges) $('graph-view').querySelector('[data-act="impact-back"]')?.focus();
+    else $('graph-detail')?.querySelector('h3')?.focus();
+    $('graph-view').querySelector('.impact-summary')?.scrollIntoView?.({block:'nearest'});
+  }
+
+  function canReviewImpact() {
+    return UI.mode === 'doc' && canSearch(UI.data) && !workbench.heldRendering();
+  }
+
+  function showReviewImpact(map, backToChanges) {
+    Object.assign(UI, {mode:'graph', exploreDerivation:false, exploreHoare:false});
+    displayImpact(map, 'review', backToChanges);
+  }
+
   async function projectAction(action) {
     if (action === 'impact-back') {
       const previous = impact;
       leaveImpact();
+      if (previous?.backToChanges) {
+        UI.mode = 'doc';
+        render();
+        previous.backToChanges();
+        return;
+      }
       render();
       const directory = $('graph-view').querySelector('.claim-directory input');
       if (directory && previous?.filter) {
@@ -111,15 +139,7 @@
     try {
       const map = await HOST.projectImpact(body);
       if (request !== pendingImpact || UI.mode !== 'graph' || request.selected !== UI.graphSelected || !map?.nodes?.length) return;
-      const {graphSelected,graphFocused,graphFit,graphZoom,mapHighlight} = UI;
-      impact = impact ? {...impact, map} : {map, action,
-        filter:$('graph-view').querySelector('.claim-directory input')?.value,
-        open:$('graph-view').querySelector('.graph-index')?.open,
-        previous:{graphSelected,graphFocused,graphFit,graphZoom,mapHighlight}};
-      Object.assign(UI, {graphSelected:'impact:0', graphFocused:false, graphFit:'auto', mapHighlight:null});
-      render();
-      $('graph-detail')?.querySelector('h3')?.focus();
-      $('graph-view').querySelector('.impact-summary')?.scrollIntoView?.({block:'nearest'});
+      displayImpact(map, action);
     } catch (error) {
       if (request !== pendingImpact) return;
       impactError = error.message || 'Project search failed.';
@@ -160,7 +180,7 @@
     const summary = map ? `<div class="impact-summary small" role="status"><strong>${esc(map.nodes[0].name)}</strong>
       <span>${map.direct} direct · ${map.indirect} indirect</span>
       <span class="muted">${map.partial ? 'Partial · ' : ''}Saved checks only</span>
-      <button type="button" class="secondary" data-act="impact-back">Back to notebook graph</button></div>` : '';
+      <button type="button" class="secondary" data-act="impact-back">${impact?.backToChanges ? 'Back to Changes' : 'Back to notebook graph'}</button></div>` : '';
     return summary + (impactError ? `<p class="warn-text" role="alert">${esc(impactError)}</p>` : '');
   }
 
@@ -1031,5 +1051,5 @@
   }
   const graphNode = id => graphModel(UI.data, UI.graphSelected, null, UI.graphFocused).byId.get(id);
 
-  Object.assign(workbench, {leaveImpact, projectAction, centreMap, mapButtons, mapGestures, syncMapScreen, toggleMapScreen, clearExpansion, expandGraph, collapseGraph, claimGraphModel, graphDetailHTML, graphNode, graphStatusHTML, proofGraphHTML, renderProofGraph, walkthroughGraphModel, walkthroughId});
+  Object.assign(workbench, {canReviewImpact, showReviewImpact, leaveImpact, projectAction, centreMap, mapButtons, mapGestures, syncMapScreen, toggleMapScreen, clearExpansion, expandGraph, collapseGraph, claimGraphModel, graphDetailHTML, graphNode, graphStatusHTML, proofGraphHTML, renderProofGraph, walkthroughGraphModel, walkthroughId});
 })();

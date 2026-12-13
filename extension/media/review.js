@@ -258,11 +258,30 @@
     const records = new Map(snapshot.project_claims.map(record => [record.name, record]));
     const claims = new Map();
     const lines = new Map();
+    const declarationStarts = new Map();
     for (const cell of snapshot.cells) {
-      for (const [line, text] of cellEntries(cell)) lines.set(line, text);
+      const entries = cellEntries(cell);
+      for (const [line, text] of entries) lines.set(line, text);
+      // Fallback navigation skips the docstring and attributes included in a saved range.
+      if (cell.kind === 'source' && !cell.claim) {
+        for (const {doc, notes, body} of commands(entries)) {
+          if (!body.length) continue;
+          const line = body[0][0];
+          let start = doc[0]?.[0] ?? line;
+          for (let i = notes.length - 1; i >= 0; i--) {
+            const [number, text] = notes[i];
+            if (number !== start - 1 || !/^@\[.*\]\s*$/.test(text)) break;
+            start = number;
+          }
+          if (start !== line) declarationStarts.set(line, start);
+        }
+      }
     }
     const source = [...lines.values()].join('\n');
-    for (const [name, range] of sourceClaimRanges(snapshot.cells)) {
+    // Range discovery visits recorded claims first, even when they appear later in the file.
+    const ranges = [...sourceClaimRanges(snapshot.cells)].sort((a, b) => a[1].start - b[1].start);
+    for (const [name, {start, end}] of ranges) {
+      const range = {start:declarationStarts.get(start) ?? start, end};
       const text = Array.from({length:range.end - range.start + 1}, (_, i) => lines.get(range.start + i)).join('\n');
       const bodies = commands(cellEntries({start:range.start, text})).filter(command => command.body.length);
       const parts = bodies.length === 1 ? declarationParts(bodies[0]) : {};
@@ -328,7 +347,7 @@
     return {removed, added};
   }
 
-  function comparison(change, expanded) {
+  function comparison(change, expanded, index) {
     const {esc} = window.glitnirWorkbench;
     const left = change.old?.text.split('\n') || [], right = change.next?.text.split('\n') || [];
     const {removed, added} = changedLines(left, right);
@@ -360,35 +379,75 @@
     }
     const freshness = entry => !entry?.status ? 'No saved check' : entry.skipped ? 'Not rechecked' :
       entry.current === false ? 'Out of date' : entry.current === true ? 'Current' : 'Inputs unverified';
+    const impact = change.next && (change.next.status || change.old?.status) && window.glitnirWorkbench.canReviewImpact()
+      ? '<p class="change-action"><button type="button" class="secondary change-impact" data-index="' + index + '" aria-label="Show impact of ' +
+        esc(change.name) + '">Show impact</button> <span role="status">Saved dependencies may predate this edit</span></p>' : '';
     const records = change.old?.status || change.next?.status
       ? '<div class="change-evidence"><p class="muted">Reviewed · ' + freshness(change.old) + ' &nbsp; / &nbsp; Saved · ' + freshness(change.next) + '</p>' + differences.map(item => '<p>' + item + '</p>').join('') +
         '<details><summary>Recorded Lean results</summary><div class="change-columns"><section><h4>Reviewed</h4>' + evidence(change.old) +
         '</section><section><h4>Saved</h4>' + evidence(change.next) + '</section></div></details></div>' : '';
     return '<details class="change-card"' + (expanded ? ' open' : '') + '><summary><strong>' + esc(change.name) +
-      '</strong><span class="change-tags">' + tags + '</span></summary><div class="change-columns">' +
+      '</strong><span class="change-tags">' + tags + '</span></summary>' + impact + '<div class="change-columns">' +
       column('Reviewed', left, removed, 'removed') + column('Saved', right, added, 'added') + '</div>' + records + '</details>';
   }
 
+  async function traceChange(button, name, sha, request, identity) {
+    const {UI, canReviewImpact, showReviewImpact} = window.glitnirWorkbench;
+    const message = button.nextElementSibling;
+    const valid = () => canReviewImpact() && UI.data.sha256 === sha;
+    const outdated = 'Notebook changed. Reopen Changes to refresh.';
+    if (!valid()) { message.textContent = outdated; return; }
+    if (button.hasAttribute('aria-disabled')) return;
+    button.setAttribute('aria-disabled', 'true');
+    message.textContent = 'Reading saved checks…';
+    try {
+      const map = await window.glitnirHost.projectImpact({action:'impact', name});
+      if (request !== version || !dialog.open) return;
+      if (!valid()) { message.textContent = outdated; return; }
+      message.textContent = 'Saved dependencies may predate this edit';
+      if (!map?.nodes?.length) return;
+      dialog.close();
+      showReviewImpact(map, () => {
+        dialog.showModal();
+        void load('read', identity, button);
+      });
+    } catch (error) {
+      message.textContent = error.message || 'Could not read saved checks.';
+    } finally {
+      button.removeAttribute('aria-disabled');
+    }
+  }
+
   let version = 0;
-  async function load(action = 'read', token) {
-    const request = ++version;
+  async function load(action = 'read', token, restore) {
+    const request = restore ? version : ++version;
     const list = $('change-list');
-    list.textContent = 'Loading saved notebook…';
+    if (restore) list.inert = true;
+    else list.textContent = 'Loading saved notebook…';
     try {
       const {current, previous, token:identity} = await window.glitnirHost.reviewPoint(action, token);
       if (request !== version || !dialog.open) return;
       if (action !== 'read') return load();
+      if (restore && token === identity) {
+        list.inert = false;
+        restore.focus();
+        return;
+      }
       const {esc} = window.glitnirWorkbench;
       const changes = previous && reviewChanges(reviewSnapshot(previous.source), reviewSnapshot(current));
       const history = previous?.history.map(item => '<li>' + esc(new Date(item.at).toLocaleString()) + ' · ' + esc(item.sha256.slice(0,12)) + '</li>').join('');
       const storage = 'One saved source copy and its claim data stay in this VS Code workspace, with the last 20 review dates and hashes.';
       list.innerHTML = (previous ? '<p class="review-date">Compared with your review on ' + esc(new Date(previous.history[0].at).toLocaleString()) +
           ' · ' + changes.length + (changes.length === 1 ? ' change' : ' changes') + '</p>' +
-          (changes.length ? changes.map(change => comparison(change, changes.length === 1)).join('') : '<p>No changes detected.</p>') :
+          (changes.length ? changes.map((change, index) => comparison(change, changes.length === 1, index)).join('') : '<p>No changes detected.</p>') :
           '<p>Read the saved notebook, then mark it reviewed to compare future edits.</p><p>' + storage + '</p>') +
         '<footer><button class="primary" id="mark-reviewed">Mark notebook reviewed</button><span>Reviewing leaves Lean checks unchanged.</span></footer>' +
         (previous ? '<details class="review-history"><summary>Review history</summary><ol>' + history + '</ol><p>' + storage +
           '</p><button class="secondary" id="forget-review">Clear review history</button></details>' : '');
+      for (const button of list.querySelectorAll('.change-impact')) {
+        const change = changes[Number(button.dataset.index)];
+        button.onclick = () => traceChange(button, change.name, current.sha256, request, identity);
+      }
       $('mark-reviewed').onclick = () => load('save', identity);
       if (previous) $('forget-review').onclick = () => {
         $('forget-review').textContent = 'Confirm clearing local history';
@@ -396,6 +455,8 @@
       };
     } catch (error) {
       if (request === version) list.textContent = String(error);
+    } finally {
+      list.inert = false;
     }
   }
   open.onclick = () => { dialog.showModal(); void load(); };

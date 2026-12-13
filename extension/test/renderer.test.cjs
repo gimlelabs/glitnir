@@ -7981,3 +7981,107 @@ test('Explore project search handles cancellation, failure, late responses and s
     assert.deepEqual({...sent},{action:'source',token:'opaque',id:0});
   } finally { w.close(); }
 });
+
+test('Changes opens saved impact and returns to the expanded comparison without marking it reviewed', async () => {
+  const previous = projectNotebook(), current = projectNotebook();
+  current.cells[3].text = current.cells[3].text.replace('0 < k', '0 ≤ k');
+  current.cells[4].text = current.cells[4].text.replace('sorry', 'trivial');
+  previous.project_claims.shift();
+  const checked = current.project_claims.pop();
+  current.project_claims = [];
+  const w = await renderSnapshot(current), d = w.document;
+  try {
+    const calls = [];
+    let token = 'first';
+    w.glitnirHost.reviewPoint = async action => {
+      calls.push(action);
+      return {current, token, previous:{source:previous, history:[{at:'2026-01-01', sha256:previous.sha256}]}};
+    };
+    const dialog = d.getElementById('changes-dialog');
+    dialog.showModal = () => { dialog.open = true; };
+    dialog.close = () => { dialog.open = false; };
+    const tick = () => new Promise(resolve => setTimeout(resolve, 20));
+    d.getElementById('review-changes').click();
+    await tick();
+    assert.equal(dialog.querySelectorAll('.change-impact').length, 1);
+    const button = dialog.querySelector('.change-impact');
+    const card = button.closest('details');
+    card.open = true;
+    w.glitnirHost.projectImpact = async () => { throw new Error('Missing saved record'); };
+    button.focus();
+    button.click();
+    await tick();
+    assert.ok(dialog.open);
+    assert.equal(d.activeElement, button);
+    assert.match(card.textContent, /Missing saved record/);
+    const map = {token:'test',direct:0,indirect:0,edges:[],nodes:[{name:'Demo.floor',file:'Demo.lean',distance:0,line:11}]};
+    let resume;
+    w.glitnirHost.projectImpact = () => new Promise(resolve => { resume = resolve; });
+    button.click();
+    w.glitnirWorkbench.UI.data.sha256 = 'b'.repeat(64);
+    resume(map);
+    await tick();
+    assert.match(card.textContent, /Notebook changed/);
+    w.glitnirWorkbench.UI.data.sha256 = 'a'.repeat(64);
+    button.click();
+    dialog.close();
+    resume(map);
+    await tick();
+    assert.equal(d.querySelector('.impact-summary'), null);
+    dialog.showModal();
+    w.glitnirHost.projectImpact = async body => { calls.push(body.action, body.name); return map; };
+    button.click();
+    await tick();
+    assert.equal(dialog.open, false);
+    assert.match(d.querySelector('.impact-summary').textContent, /Demo.floor.*Back to Changes/s);
+    d.querySelector('[data-act="impact-back"]').click();
+    await tick();
+    assert.ok(dialog.open && card.open);
+    assert.equal(d.activeElement, button);
+    assert.deepEqual(calls, ['read','impact','Demo.floor','read']);
+    button.click();
+    await tick();
+    token = 'rechecked';
+    current.project_claims.push({...checked, status:'failed'});
+    d.querySelector('[data-act="impact-back"]').click();
+    await tick();
+    assert.match(dialog.textContent, /failed/);
+    assert.ok(!button.isConnected);
+  } finally { w.close(); }
+});
+
+test('review groups a proof edit once when its saved claim range disappears', async () => {
+  const snapshot = projectNotebook();
+  const w = await renderSnapshot(snapshot);
+  try {
+    const {reviewSnapshot, reviewChanges} = w.glitnirWorkbench;
+    const before = reviewSnapshot(snapshot);
+    const edited = projectNotebook();
+    edited.sha256 = 'b'.repeat(64);
+    delete edited.cells[3].claim;
+    edited.cells[3].text = edited.cells[3].text.replace('norm_num', 'simp');
+    edited.project_claims.shift();
+    const changes = () => [...reviewChanges(before, reviewSnapshot(structuredClone(edited)))];
+    assert.deepEqual(changes().map(c => c.name), ['Demo.k_pos']);
+    assert.match(changes()[0].reason, /Proof changed/);
+    assert.equal(changes()[0].next.text, edited.cells[3].text.trimEnd());
+    edited.cells[1].text = edited.cells[1].text.replace('Summary', 'Overview');
+    assert.deepEqual(changes().map(c => c.name), ['Demo.k_pos', 'Other notebook text']);
+    const attributed = projectNotebook();
+    attributed.cells[3].text = attributed.cells[3].text.replace(/^.*\n/, '@[simp]\n');
+    const changed = structuredClone(attributed);
+    delete changed.cells[3].claim;
+    changed.cells[3].text = changed.cells[3].text.replace('norm_num', 'simp');
+    changed.sha256 = edited.sha256;
+    assert.deepEqual([...reviewChanges(reviewSnapshot(attributed), reviewSnapshot(changed))].map(c => c.name), ['Demo.k_pos']);
+    const reordered = projectNotebook();
+    reordered.sha256 = edited.sha256;
+    reordered.cells[3].text = edited.cells[3].text;
+    reordered.cells[4].start = 11;
+    reordered.cells[4].end = 13;
+    reordered.cells[3].start = 14;
+    reordered.cells[3].end = 17;
+    reordered.cells.splice(3, 2, reordered.cells[4], reordered.cells[3]);
+    assert.deepEqual([...reviewChanges(before, reviewSnapshot(reordered))].map(c => c.name), ['Demo.k_pos', 'Notebook']);
+  } finally { w.close(); }
+});
