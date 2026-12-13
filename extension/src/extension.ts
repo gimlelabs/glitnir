@@ -12,6 +12,7 @@ import {setupAgent} from './agent-setup';
 import {sourceCell, sourceTactic, cellAtLine} from './navigation';
 import {validationCommand} from './validation-command';
 import {markReviewed, ReviewPoint, reviewSource} from './review';
+import {searchProject} from './project-search';
 import {GitHistory} from './git-history';
 import {acceptDecision} from './accept-decision';
 
@@ -540,6 +541,11 @@ export function activate(context: vscode.ExtensionContext) {
     vscode.commands.registerCommand('glitnir.setupAgent', async () => {
       try { await setupAgent(context); } catch (error) { void vscode.window.showErrorMessage(String(error)); }
     }),
+    ...['findProjectClaim', 'showClaimImpact'].map(command => vscode.commands.registerCommand(`glitnir.${command}`, async () => {
+      const active = [...previews.values()].find(preview => preview.panel.active)?.uri ?? vscode.window.activeTextEditor?.document.uri;
+      try { await searchProject(active, command === 'showClaimImpact'); }
+      catch (error) { void vscode.window.showErrorMessage(String(error)); }
+    })),
     vscode.commands.registerCommand('glitnir.openPreview', async uri => {
       try { await openPreview(uri); } catch (error) { void vscode.window.showErrorMessage(String(error)); }
     }),

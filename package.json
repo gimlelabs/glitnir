@@ -46,6 +46,16 @@
   "contributes": {
     "commands": [
       {
+        "command": "glitnir.findProjectClaim",
+        "title": "Find Project Claim",
+        "category": "Glitnir"
+      },
+      {
+        "command": "glitnir.showClaimImpact",
+        "title": "Show Claim Impact",
+        "category": "Glitnir"
+      },
+      {
         "command": "glitnir.giveFeedback",
         "title": "Give feedback…",
         "category": "Glitnir"
