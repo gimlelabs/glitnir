@@ -68,6 +68,11 @@ recorded dependencies. Minus and plus signs show removed and added lines.
 Expand **Recorded Lean results** to compare assumptions and check status.
 **Check** never replaces your review point.
 
+For a changed claim with a saved check in a local Lake project, choose
+**Show impact** to see downstream proofs in Explore. **Back to Changes**
+returns to the comparison. If a check or the review point changed while
+you were away, Glitnir refreshes the comparison.
+
 The labels describe source differences and saved Lean results. They cannot
 tell who edited a proof or establish that two statements are equivalent.
 Inspect the full source for changes in notation, imports or definitions.
