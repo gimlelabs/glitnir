@@ -43,6 +43,9 @@ For manual installation with the VSIX and matching wheel, see the
   or switch to **Tree** to see how goals branch.
 - In a project notebook, choose **Changes → Mark notebook reviewed**. Compare
   later edits with that version, even after running **Check** again.
+- In a Lake project, use **Explore → Claim graph → Search project** to find
+  a saved claim and see which proofs depend on it. **More → Project health**
+  shows which files may need another check.
 - Choose **More → Export HTML** to share a notebook offline. In a Lake project,
   open **Show proof steps** or refresh the recording. When it matches the source
   and Lean inputs, **More → Export HTML with proof steps** includes the goals.
