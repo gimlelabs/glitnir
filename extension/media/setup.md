@@ -60,7 +60,9 @@ Set `glitnir.pythonPath` to that environment's `bin/python`.
 
 ## Gimle and Forseti
 
-The private Gimle wheel (0.2.0) includes Forseti for Glitnir 1.1.0.
+The private Gimle wheel includes Forseti. Gimle 0.2.0 requires Glitnir 1.1.0.
+If you rely on Gimle 0.2.0, keep both the Glitnir 1.1.0 extension and its
+matching backend until you have a compatible wheel for Glitnir 1.2.0.
 If you used the standalone Forseti package, start with a fresh backend
 environment to avoid overlapping files. Obtain and verify the private wheel,
 then run **Glitnir: Install Extension Package… → Gimle → Choose
