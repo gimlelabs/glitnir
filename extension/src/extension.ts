@@ -240,7 +240,7 @@ export function activate(context: vscode.ExtensionContext) {
         output.appendLine('Recheck order\n' + order.join('\n'));
         output.show(true);
       }
-      const choice = await vscode.window.showWarningMessage(`Recheck affected proofs in ${label}?`, {
+      const choice = await vscode.window.showWarningMessage(count === 1 ? `Recheck ${plan.files[0].file}?` : `Recheck affected proofs in ${label}?`, {
         modal:true, detail:[
           'Checks whole saved files and updates Glitnir records. Uses existing Lake builds. Rebuild changed imports first. Stops at the first failure.',
           plan.partial ? 'Saved dependencies are incomplete. Other notebooks may also need checking.' : '',
@@ -277,7 +277,7 @@ export function activate(context: vscode.ExtensionContext) {
             const workspace = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(target));
             if (!workspace || workspace.uri.fsPath !== cwd || await realpath(target) !== target ||
                 !(await lstat(target)).isFile() || await projectRoot(cwd,target) !== root) {
-              throw new Error('Project changed. Reopen the impact graph.');
+              throw new Error('Project changed. Refresh Project health or reopen the impact graph.');
             }
             guard();
             progress.report({message:`${done+1}/${count} · ${file}`});
@@ -294,7 +294,7 @@ export function activate(context: vscode.ExtensionContext) {
         } catch (error) {
           if (!currentPreview() || shuttingDown) return;
           const summary = `${done} of ${count} notebooks completed.`;
-          if (changed) throw new Error(`Project inputs changed. Reopen the impact graph. ${summary}`);
+          if (changed) throw new Error(`Project inputs changed. Refresh Project health or reopen the impact graph. ${summary}`);
           if (cancelled || token.isCancellationRequested) void vscode.window.showInformationMessage(`Recheck cancelled. ${summary}`);
           else throw new Error(`${plan.files[done]?.file ?? 'Recheck'}: ${error instanceof Error ? error.message : error} ${summary}`);
         } finally {
@@ -311,15 +311,16 @@ export function activate(context: vscode.ExtensionContext) {
       stopping.add(job);
       try { await job; } finally { stopping.delete(job); }
     }
-    const projectImpact = projectImpactSession(uri, currentPreview, (root,plan) => {
+    const requestRecheck = (root:string,plan:RecheckPlan) => {
       guardRecheck();
       if (rechecking) throw new Error('A project recheck is already in progress.');
       rechecking = true;
       void runRecheck(root,plan).catch(error => {
         if (currentPreview()) void vscode.window.showErrorMessage(error.message);
       }).finally(() => { rechecking = false; });
-    });
-    const projectHealth = projectHealthSession(uri, currentPreview);
+    };
+    const projectImpact = projectImpactSession(uri,currentPreview,requestRecheck);
+    const projectHealth = projectHealthSession(uri,currentPreview,requestRecheck,context.workspaceState);
     panel.webview.onDidReceiveMessage(async message => {
       if (!message || typeof message !== 'object') return;
       if (message.type === 'integration' || message.type === 'openNotebookRequest') {

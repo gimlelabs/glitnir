@@ -8131,6 +8131,9 @@ test('project health shows saved coverage, filters files and opens the original 
     assert.equal(d.activeElement,refresh);
     assert.equal(dialog.querySelector('input').value,'B');
     assert.equal(dialog.querySelector('[data-health="stale"]').getAttribute('aria-pressed'),'true');
+    assert.equal(dialog.querySelector('[data-recheck]').textContent,'Recheck');
+    assert.equal(dialog.querySelector('#health-changes').textContent,'Project changes…');
+    assert.equal(dialog.querySelector('#health-build').textContent,'Build project…');
     const file = dialog.querySelector('tbody button');
     assert.equal(file.textContent,'<B>.lean');
     file.click();
@@ -8138,6 +8141,16 @@ test('project health shows saved coverage, filters files and opens the original 
     assert.equal(calls[2].id,1);
     assert.equal(calls[2].token,'scope');
     assert.equal(calls[2].file,undefined);
+    for (const action of ['recheck','changes','build']) {
+      open.click();
+      assert.equal(dialog.querySelector('#health-changes').disabled,true);
+      await new Promise(resolve=>setTimeout(resolve,20));
+      const button = dialog.querySelector(action==='recheck'?'[data-recheck]':'#health-'+action);
+      button.click();
+      await new Promise(resolve=>setTimeout(resolve,20));
+      assert.equal(calls.at(-1).action,action);
+      assert.equal(dialog.open,false);
+    }
   } finally { w.close(); }
 });
 

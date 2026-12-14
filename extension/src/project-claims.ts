@@ -24,7 +24,7 @@ interface ProjectIndex {
 }
 interface Reference {name: string; module: string; in_notebook: boolean}
 
-function excluded(name: string) {
+export function excluded(name: string) {
   return name.startsWith('.') || name === 'node_modules';
 }
 
@@ -48,6 +48,25 @@ export async function projectRoot(folder: string, active?: string): Promise<stri
   throw new Error('Open a Lean file in a Lake project or open its project folder.');
 }
 
+export async function readSaved(file: string, remaining = 16 * 1024 * 1024) {
+  if (await realpath(file) !== file) throw new Error('Unavailable project file');
+  const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const info = await handle.stat();
+    if (!info.isFile() || info.size > 16 * 1024 * 1024 || info.size > remaining) {
+      throw new Error('Unavailable project file');
+    }
+    const buffer = Buffer.alloc(info.size);
+    let offset = 0;
+    while (offset < buffer.length) {
+      const {bytesRead} = await handle.read(buffer, offset, buffer.length - offset, offset);
+      if (!bytesRead) throw new Error('Project file changed');
+      offset += bytesRead;
+    }
+    return buffer;
+  } finally { await handle.close(); }
+}
+
 export async function indexProject(root: string, cancelled = () => false, compareInputs = false): Promise<ProjectIndex> {
   const index: ProjectIndex = {coverage:new Map(), limited:false, changedInputs:new Set(), modules:new Map(), claims:[], users:new Map(), partial:false};
   const digests = new Map<string,string>();
@@ -57,23 +76,9 @@ export async function indexProject(root: string, cancelled = () => false, compar
   const maxBytes = 64 * 1024 * 1024;
   const full = () => entries >= 25000 || bytes >= maxBytes || index.claims.length >= 20000;
   async function read(file: string) {
-    if (await realpath(file) !== file) throw new Error('Unavailable project file');
-    const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    try {
-      const info = await handle.stat();
-      if (!info.isFile() || info.size > 16 * 1024 * 1024 || bytes + info.size > maxBytes) {
-        throw new Error('Unavailable project file');
-      }
-      bytes += info.size;
-      const buffer = Buffer.alloc(info.size);
-      let offset = 0;
-      while (offset < buffer.length) {
-        const {bytesRead} = await handle.read(buffer, offset, buffer.length - offset, offset);
-        if (!bytesRead) throw new Error('Project file changed');
-        offset += bytesRead;
-      }
-      return buffer;
-    } finally { await handle.close(); }
+    const data = await readSaved(file, maxBytes - bytes);
+    bytes += data.length;
+    return data;
   }
   async function notebook(file: string) {
     const absolute = path.join(root, file);

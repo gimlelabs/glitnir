@@ -192,13 +192,17 @@ test('project health opens unrecorded sources by current preview ID only', async
   delete require.cache[key];
   Module._load = function(name,...args) {return name==='vscode' ? fake : original.call(this,name,...args);};
   let session;
-  try { session = require(key).projectHealthSession(uri,()=>true); }
+  const plans = [];
+  try { session = require(key).projectHealthSession(uri,()=>true,(_,plan)=>plans.push(plan)); }
   finally { Module._load=original; if (cached) require.cache[key]=cached; else delete require.cache[key]; }
   const first = await session({action:'scan'});
   assert.equal(first.rows[0].state,'missing');
   const action = {action:'open',token:first.token,id:0};
   await session(action);
   await assert.rejects(session({...action,id:-1}));
+  await session({...action,action:'recheck'});
+  assert.deepEqual(plans,[{files:[{file:'Main.lean',digest:createHash('sha256').update('').digest('hex')}],partial:false}]);
+  await assert.rejects(session({...action,action:'recheck',token:'old'}));
   const second = await session({action:'scan'});
   await assert.rejects(session(action));
   action.token = second.token;
@@ -324,4 +328,112 @@ test('recheck plan matches the backend digest for CRLF notebook text', async t =
   const index = await indexProject(root);
   assert.equal(index.claims[0].changed,false);
   assert.equal(index.claims[0].digest,createHash('sha256').update(source).digest('hex'));
+});
+
+test('project comparison separates checked regressions from gaps, detects record-only edits and invalidates review', async t => {
+  const {compareProject,baselines} = require('../../dist/project-changes');
+  const {root,save} = await project(t);
+  const git = (...args) => require('node:child_process').execFileSync('git',args,{cwd:root,encoding:'utf8'}).trim();
+  git('init','-q');
+  for (const file of ['A','B','C','Deleted','Same','D','E']) await save(file,[{name:'proof'}]);
+  git('add','--','*.lean','*.json','lakefile.toml');
+  git('-c','user.name=Test','-c','user.email=test@example.org','-c','commit.gpgsign=false','commit','-qm','Initial');
+  const sha = git('rev-parse','HEAD');
+  assert.ok((await baselines(root)).some(item=>item.sha===sha));
+  await save('A',[{name:'proof',status:'admitted'}]);
+  await save('B',[{name:'proof',status:'assumptions'}]);
+  await fs.appendFile(path.join(root,'B.lean'),' -- edited');
+  await fs.rm(path.join(root,'C.glitnir.json'));
+  await fs.rm(path.join(root,'Deleted.lean'));
+  await save('New',[{name:'new'}]);
+  await save('D',[{name:'proof',status:'admitted',fingerprint:'old'}]);
+  await save('E',[{name:'proof',status:'admitted'},{name:'proof'}]);
+  const scan = async () => compareProject(await fs.realpath(root),sha,()=>false);
+  const report = await scan();
+  assert.equal(report.limited,false);
+  assert.deepEqual(report.rows.map(row=>row.file).sort(),['A.lean','B.lean','C.lean','D.lean','Deleted.lean','E.lean','New.lean']);
+  assert.deepEqual(report.rows.flatMap(row=>row.regressions),['proof → admitted']);
+  await save('Same',[{name:'proof',example:true,status:'admitted'}]);
+  assert.deepEqual((await scan()).rows.flatMap(row=>row.regressions),['proof → admitted']);
+  const before = report.rows.find(row=>row.file==='A.lean');
+  assert.equal(before.kind,'Results changed');
+  await save('A',[{name:'proof',status:'assumptions'}]);
+  const after = (await scan()).rows.find(row=>row.file==='A.lean');
+  assert.notEqual(after.key,before.key);
+  assert.deepEqual(after.regressions,['proof → assumptions']);
+  await assert.rejects(compareProject(root,'--help',()=>false));
+  await fs.symlink(path.join(root,'Same.lean'),path.join(root,'Linked.lean'));
+  assert.ok(!(await scan()).rows.some(row=>row.file==='Linked.lean'));
+});
+
+test('empty commit subject stays HEAD and unavailable checks preserve the source diff',async t=>{
+  const {root,save} = await project(t);
+  const git = (...args) => require('node:child_process').execFileSync('git',['-c','user.name=Test','-c','user.email=test@example.org','-c','commit.gpgsign=false',...args],{cwd:root,encoding:'utf8'}).trim();
+  const {compareProject,baselines} = require('../../dist/project-changes');
+  await save('Main',[{name:'original'}]);
+  git('init','-q');
+  git('add','--','Main.lean','Main.glitnir.json');
+  git('commit','-qm','Initial');
+  git('commit','--allow-empty','--allow-empty-message','-qm','');
+  const head = git('rev-parse','HEAD');
+  assert.equal((await baselines(root))[0].sha,head);
+  await fs.appendFile(path.join(root,'Main.lean'),' -- new');
+  await fs.rm(path.join(root,'Main.glitnir.json'));
+  await fs.symlink(path.join(root,'Main.lean'),path.join(root,'Main.glitnir.json'));
+  const result = await compareProject(await fs.realpath(root),head,()=>false);
+  assert.equal(result.limited,true);
+  assert.equal(result.rows[0].kind,'Source changed');
+  assert.match(result.rows[0].after,/new/);
+  assert.equal(result.rows[0].key,'');
+});
+
+test('native review uses inert diff snapshots and only saves progress after explicit action',async t=>{
+  const {root,save} = await project(t);
+  const git = (...args) => require('node:child_process').execFileSync('git',args,{cwd:root});
+  await save('Main',[{name:'proof'}]);
+  git('init','-q');
+  git('add','--','Main.lean','Main.glitnir.json');
+  git('-c','user.name=Test','-c','user.email=test@example.org','-c','commit.gpgsign=false','commit','-qm','Initial');
+  await fs.appendFile(path.join(root,'Main.lean'),' -- edit');
+  const keys = [],tasks = [];
+  let provider,step=0,confirm=false;
+  const fake = {
+    Uri:{from:input=>input},ProgressLocation:{Notification:1},
+    window:{
+      withProgress:(_,fn)=>fn({},{}),
+      showQuickPick:async items=>{
+        if (++step===4) {assert.match(items[0].description,/Reviewed/);return;}
+        return items[0];
+      },
+      showInformationMessage:async (_,label)=>{assert.equal(keys.length,0);return label;},
+      showWarningMessage:async (text,options,label)=>{assert.equal(options.modal,true);return confirm?label:undefined;},
+    },
+    workspace:{registerTextDocumentContentProvider:(_,value)=>{provider=value;return {dispose(){provider=null;}};}},
+    commands:{executeCommand:async (command,left,right)=>{
+      assert.equal(command,'vscode.diff');
+      assert.match(left.scheme,/^glitnir-changes-/);
+      assert.equal(provider.provideTextDocumentContent(left)+' -- edit',provider.provideTextDocumentContent(right));
+    }},
+    TaskScope:{Workspace:1},ProcessExecution:class {constructor(...args){this.args=args;}},
+    Task:class {constructor(id,scope,label,source,execution){this.execution=execution;}},
+    tasks:{executeTask:async task=>tasks.push(task.execution.args)},
+  };
+  const Module = require('node:module');
+  const original = Module._load;
+  const key = require.resolve('../../dist/project-review');
+  const cached = require.cache[key];
+  delete require.cache[key];
+  Module._load = function(name,...args) {return name==='vscode' ? fake : original.call(this,name,...args);};
+  let api;
+  try {api=require(key);} finally {Module._load=original;delete require.cache[key];if(cached) require.cache[key]=cached;}
+  await api.reviewProject(await fs.realpath(root),{get:()=>keys,update:(_,values)=>keys.push(...values)},async()=>true);
+  assert.equal(step,4);
+  assert.equal(provider,null);
+  assert.match(keys[0],/^[0-9a-f]{64}$/);
+  await api.buildProject(root,async()=>true);
+  confirm=true;
+  await api.buildProject(root,async()=>false);
+  assert.equal(tasks.length,0);
+  await api.buildProject(root,async()=>true);
+  assert.deepEqual(tasks,[['lake',['build'],{cwd:root}]]);
 });

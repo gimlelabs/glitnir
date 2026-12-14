@@ -4,7 +4,7 @@ import {lstat, realpath} from 'node:fs/promises';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 
-import {dependents, healthRows, impactMap, indexProject, ProjectClaim, projectRoot, recheckPlan, RecheckPlan} from './project-claims';
+import {dependents, healthRows, impactMap, indexProject, ProjectClaim, projectRoot, readSaved, recheckPlan, RecheckPlan} from './project-claims';
 
 function row(claim: ProjectClaim) {
   return {
@@ -144,12 +144,30 @@ export function projectImpactSession(uri: vscode.Uri, current: () => boolean,
 
 
 /** File IDs refer only to the most recent report in this preview. */
-export function projectHealthSession(uri: vscode.Uri, current: () => boolean) {
+export function projectHealthSession(uri: vscode.Uri, current: () => boolean,
+  recheck:(root:string,plan:RecheckPlan)=>void, state:vscode.Memento) {
   let report: {token:string; root:string; files:string[]} | undefined;
   let busy = false;
   return async (body: {action?:string; token?:string; id?:number}) => {
     if (!current() || !vscode.workspace.isTrusted) throw new Error('Preview unavailable.');
-    if (body?.action === 'open') {
+    if (body?.action === 'changes' || body?.action === 'build') {
+      if (busy) throw new Error('Project scan in progress.');
+      busy = true;
+      try {
+        const root = await workspaceRoot(uri);
+        const valid = async () => current() && await workspaceRoot(uri) === root;
+        const {buildProject,reviewProject} = await import('./project-review');
+        if (!await valid()) throw new Error('Project changed.');
+        const work = body.action === 'changes' ? reviewProject(root,state,valid) : buildProject(root,valid);
+        void work.catch(error=>{ if (current()) void vscode.window.showErrorMessage(error.message); })
+          .finally(()=>{ busy=false; });
+      } catch (error) {
+        busy = false;
+        throw error;
+      }
+      return null;
+    }
+    if (body?.action === 'open' || body?.action === 'recheck') {
       const shown = report;
       const id = body.id;
       if (!shown || body.token !== shown.token || typeof id !== 'number' || !Number.isSafeInteger(id) ||
@@ -159,7 +177,12 @@ export function projectHealthSession(uri: vscode.Uri, current: () => boolean) {
       if (!valid || !await lstat(file).then(info => info.isFile(), () => false) ||
           await workspaceRoot(vscode.Uri.file(file)) !== shown.root || await workspaceRoot(uri) !== shown.root ||
           !current() || shown !== report) throw new Error('Project changed. Refresh project health.');
-      await vscode.window.showTextDocument(vscode.Uri.file(file), {preview:true});
+      if (body.action === 'recheck') {
+        const source = (await readSaved(file)).toString('utf8').replace(/\r\n/g,'\n');
+        const digest = createHash('sha256').update(source).digest('hex');
+        if (!current() || shown !== report || !vscode.workspace.isTrusted) throw new Error('Refresh project health.');
+        recheck(shown.root,{files:[{file:shown.files[id],digest}],partial:false});
+      } else await vscode.window.showTextDocument(vscode.Uri.file(file), {preview:true});
       return null;
     }
     if (body?.action !== 'scan' || busy) throw new Error('Project scan unavailable.');

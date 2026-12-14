@@ -481,10 +481,15 @@
   const dialog = document.createElement('dialog');
   dialog.id = 'health-dialog';
   dialog.setAttribute('aria-labelledby', 'health-title');
-  dialog.innerHTML = '<header><h2 id="health-title">Project health</h2><button class="secondary" id="health-refresh">Refresh</button>' +
+  dialog.innerHTML = '<header><h2 id="health-title">Project health</h2>' +
+    '<button class="secondary" id="health-changes">Project changes…</button>' +
+    '<button class="secondary" id="health-build">Build project…</button><button class="secondary" id="health-refresh">Refresh</button>' +
     '<button class="secondary" autofocus>Close</button></header><p role="status"></p><section></section>';
   document.body.append(dialog);
   const refresh = dialog.querySelector('#health-refresh');
+  function setPending(value) {
+    for (const button of dialog.querySelectorAll('header button:not([autofocus])')) button.disabled = value;
+  }
   const status = dialog.querySelector('[role="status"]');
   const content = dialog.querySelector('section');
   const labels = {inputs:'Input changed',saved:'Saved',stale:'Source changed',failed:'Check failed',missing:'No record',unreadable:'Unreadable',partial:'Partial check'};
@@ -507,7 +512,7 @@
     content.innerHTML = '<div class="health-filters">' + filters.map(([key,label,count,match]) =>
       '<button class="secondary" data-health="'+key+'"><strong>'+(count ?? rows.filter(match).length)+'</strong>'+label+'</button>').join('') +
       '</div><input type="search" aria-label="Filter by filename" placeholder="Filter by filename">' +
-      '<div class="health-scroll"><table><thead><tr><th>Lean file</th><th>Last check</th><th>Checked</th><th>Stale</th><th>Other</th></tr></thead><tbody></tbody></table></div>' +
+      '<div class="health-scroll"><table><thead><tr><th>Lean file</th><th>Last check</th><th>Checked</th><th>Stale</th><th>Other</th><th>Action</th></tr></thead><tbody></tbody></table></div>' +
       '<p class="health-count" role="status"></p><p>Stale includes changed source, changed local inputs and claims skipped by a partial check. Other includes admitted proofs and additional assumptions. Files without records have unknown claim counts.</p>';
     const search = content.querySelector('input');
     const buttons = [...content.querySelectorAll('[data-health]')];
@@ -525,7 +530,8 @@
         const row = rows[id];
         const unknown = ['missing','unreadable'].includes(row.state);
         return '<tr><td><button data-file="'+id+'">'+esc(row.file)+'</button></td><td class="health-'+row.state+'">'+labels[row.state]+'</td>' +
-          [row.checked,row.stale,row.review].map(n=>'<td>'+(unknown && !n ? '—' : n)+'</td>').join('')+'</tr>';
+          [row.checked,row.stale,row.review].map(n=>'<td>'+(unknown && !n ? '—' : n)+'</td>').join('')+
+          '<td><button data-file="'+id+'" data-recheck aria-label="Recheck '+esc(row.file)+'">Recheck</button></td></tr>';
       }).join('');
       content.querySelector('.health-count').textContent = matches.length > 200 ? 'Showing 200 of '+matches.length+' files. Narrow your search.' : matches.length ? matches.length + (matches.length === 1 ? ' matching file' : ' matching files') : 'No matching files.';
       content.querySelector('.health-scroll').scrollTop = 0;
@@ -536,17 +542,17 @@
       const button = event.target.closest('button[data-file]');
       if (!button || content.inert) return;
       content.inert = true;
-      refresh.disabled = true;
+      setPending(true);
       const request = version;
       try {
-        await host.projectHealth({action:'open',token,id:Number(button.dataset.file)});
+        await host.projectHealth({action:button.hasAttribute('data-recheck')?'recheck':'open',token,id:Number(button.dataset.file)});
         if (request === version) dialog.close();
       } catch (error) {
         if (request === version) status.textContent = error.message;
       } finally {
         if (request === version) {
           content.inert = false;
-          refresh.disabled = false;
+          setPending(false);
           if (dialog.open) button.focus();
         }
       }
@@ -558,7 +564,7 @@
     const request = ++version;
     const restore = document.activeElement === refresh;
     content.inert = false;
-    refresh.disabled = true;
+    setPending(true);
     content.replaceChildren();
     status.textContent = 'Reading saved checks…';
     try {
@@ -571,12 +577,26 @@
       if (request === version) status.textContent = error.message;
     } finally {
       if (request === version) {
-        refresh.disabled = false;
+        setPending(false);
         if (restore && dialog.open && document.activeElement === document.body) refresh.focus();
       }
     }
   }
   open.onclick = () => { menu.open = false; dialog.showModal(); void scan(); };
+  for (const action of ['changes','build']) {
+    dialog.querySelector('#health-'+action).onclick = async () => {
+      const request = version;
+      try {
+        setPending(true);
+        await host.projectHealth({action});
+        if (request === version) dialog.close();
+      } catch (error) {
+        if (request === version) status.textContent = error.message;
+      } finally {
+        if (request === version) setPending(false);
+      }
+    };
+  }
   refresh.onclick = scan;
   dialog.querySelector('[autofocus]').onclick = () => dialog.close();
   dialog.onkeydown = event => event.stopPropagation();
