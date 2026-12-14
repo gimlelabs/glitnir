@@ -320,8 +320,7 @@
     return changes;
   }
 
-  // Keep the entire saved text visible. Align identical lines within small
-  // edits so two changes don't mark the intervening proof as rewritten.
+  // Align identical lines within small edits so two changes don't mark the intervening proof as rewritten.
   function changedLines(left, right) {
     const removed = new Set(), added = new Set();
     let i = 0, j = 0;
@@ -344,18 +343,51 @@
       if (skipLeft <= skipRight) removed.add(i++);
       if (skipRight <= skipLeft) added.add(j++);
     }
-    return {removed, added};
+    // Pair equal runs on both sides so a pure insertion or deletion still
+    // leaves context at the corresponding position in the opposite column.
+    const before = new Map(), after = new Map();
+    i = j = 0;
+    while (i < left.length || j < right.length) {
+      if (removed.has(i)) { i++; continue; }
+      if (added.has(j)) { j++; continue; }
+      const start = i, other = j;
+      while (i < left.length && j < right.length && !removed.has(i) && !added.has(j)) { i++; j++; }
+      if (i === start) break;
+      const leading = start || other ? 2 : 0;
+      const trailing = i < left.length || j < right.length ? 2 : 0;
+      const hidden = i - start - leading - trailing;
+      if (hidden >= 4) {
+        before.set(start + leading, hidden);
+        after.set(other + leading, hidden);
+      }
+    }
+    return {removed, added, before, after};
   }
 
   function comparison(change, expanded, index) {
     const {esc} = window.glitnirWorkbench;
     const left = change.old?.text.split('\n') || [], right = change.next?.text.split('\n') || [];
-    const {removed, added} = changedLines(left, right);
-    const column = (title, lines, edits, side) => {
-      const code = lines.map((line, i) => edits.has(i)
-        ? '<span class="change-' + side + '">' + (side === 'removed' ? '− ' : '+ ') + esc(line) + '</span>'
-        : '<span>  ' + esc(line) + '</span>').join('');
-      return '<section><h4>' + title + '</h4>' + (lines.length ? '<pre>' + code + '</pre>' : '<p>Absent</p>') + '</section>';
+    const {removed, added, before, after} = changedLines(left, right);
+    const column = (title, lines, edits, side, folds) => {
+      const blocks = [];
+      let visible = [];
+      const flush = () => {
+        if (visible.length) blocks.push('<pre>' + visible.join('') + '</pre>');
+        visible = [];
+      };
+      for (let i = 0; i < lines.length; i++) {
+        const count = folds.get(i);
+        if (count) {
+          flush();
+          blocks.push('<details class="change-context"><summary>' + count + ' unchanged lines</summary><pre><span>' +
+            esc(lines.slice(i,i+count).join('\n')) + '\n</span></pre></details>');
+          i += count - 1;
+        } else visible.push(edits.has(i)
+          ? '<span class="change-' + side + '">' + (side === 'removed' ? '− ' : '+ ') + esc(lines[i]) + '</span>'
+          : '<span>  ' + esc(lines[i]) + '</span>');
+      }
+      flush();
+      return '<section><h4>' + title + '</h4>' + (blocks.join('') || '<p>Absent</p>') + '</section>';
     };
     const evidence = entry => {
       if (!entry) return '<div>Absent</div>';
@@ -388,7 +420,7 @@
         '</section><section><h4>Saved</h4>' + evidence(change.next) + '</section></div></details></div>' : '';
     return '<details class="change-card"' + (expanded ? ' open' : '') + '><summary><strong>' + esc(change.name) +
       '</strong><span class="change-tags">' + tags + '</span></summary>' + impact + '<div class="change-columns">' +
-      column('Reviewed', left, removed, 'removed') + column('Saved', right, added, 'added') + '</div>' + records + '</details>';
+      column('Reviewed', left, removed, 'removed', before) + column('Saved', right, added, 'added', after) + '</div>' + records + '</details>';
   }
 
   async function traceChange(button, name, sha, request, identity) {
@@ -492,11 +524,12 @@
 
   function display({rows, token, limited}) {
     const {esc} = window.glitnirWorkbench;
-    const total = key => rows.reduce((count,row) => count + row[key],0);
+    const total = key => rows.reduce((count,row) => count + (row[key] ?? 0),0);
     const filters = [
       ['all','All files',rows.length,()=>true],
       ['checked','Checked claims',total('checked'),row=>row.checked],
       ['stale','Stale claims',total('stale'),row=>row.stale],
+      ['unverified','Unverified after edit',total('unverified'),row=>row.unverified],
       ['review','Other claims',total('review'),row=>row.review],
       ['failed','Failed files',null,row=>row.state === 'failed'],
       ['gaps','Coverage gaps',null,row=>['partial','unreadable','missing'].includes(row.state)],
@@ -507,8 +540,8 @@
     content.innerHTML = '<div class="health-filters">' + filters.map(([key,label,count,match]) =>
       '<button class="secondary" data-health="'+key+'"><strong>'+(count ?? rows.filter(match).length)+'</strong>'+label+'</button>').join('') +
       '</div><input type="search" aria-label="Filter by filename" placeholder="Filter by filename">' +
-      '<div class="health-scroll"><table><thead><tr><th>Lean file</th><th>Last check</th><th>Checked</th><th>Stale</th><th>Other</th></tr></thead><tbody></tbody></table></div>' +
-      '<p class="health-count" role="status"></p><p>Stale includes changed source, changed local inputs and claims skipped by a partial check. Other includes admitted proofs and additional assumptions. Files without records have unknown claim counts.</p>';
+      '<div class="health-scroll"><table><thead><tr><th>Lean file</th><th>Last check</th><th>Checked</th><th>Stale</th><th>Unverified</th><th>Other</th></tr></thead><tbody></tbody></table></div>' +
+      '<p class="health-count" role="status"></p><p>Stale includes changed source, changed local inputs and claims skipped by a partial check. Unverified after edit means the source through the claim still matches in an edited file. Recheck to confirm it. Other includes admitted proofs and additional assumptions. Files without records have unknown claim counts.</p>';
     const search = content.querySelector('input');
     const buttons = [...content.querySelectorAll('[data-health]')];
     const body = content.querySelector('tbody');
@@ -525,7 +558,7 @@
         const row = rows[id];
         const unknown = ['missing','unreadable'].includes(row.state);
         return '<tr><td><button data-file="'+id+'">'+esc(row.file)+'</button></td><td class="health-'+row.state+'">'+labels[row.state]+'</td>' +
-          [row.checked,row.stale,row.review].map(n=>'<td>'+(unknown && !n ? '—' : n)+'</td>').join('')+'</tr>';
+          [row.checked,row.stale,row.unverified ?? 0,row.review].map(n=>'<td>'+(unknown && !n ? '—' : n)+'</td>').join('')+'</tr>';
       }).join('');
       content.querySelector('.health-count').textContent = matches.length > 200 ? 'Showing 200 of '+matches.length+' files. Narrow your search.' : matches.length ? matches.length + (matches.length === 1 ? ' matching file' : ' matching files') : 'No matching files.';
       content.querySelector('.health-scroll').scrollTop = 0;

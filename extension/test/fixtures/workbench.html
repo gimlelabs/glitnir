@@ -36,13 +36,13 @@
     </div>
     <div class="header-status-row">
       <details class="header-status" id="header-status">
-        <summary id="status-summary" aria-label="Notebook status: Connected · Last check 1 kernel checked 1 contains sorry Input verification 1 out of date. Show details" title="Connected to the local notebook server
+        <summary id="status-summary" aria-label="Notebook status: Connected · Last check 1 kernel checked 1 contains sorry Current inputs 1 out of date. Show details" title="Connected to the local notebook server
 Source hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 SHA-256 of the displayed saved source (not a Git commit)
-Last check 1 kernel checked 1 contains sorry Input verification 1 out of date">
+Last check 1 kernel checked 1 contains sorry Current inputs 1 out of date">
           <span class="connection-status"><span class="conn" id="conn" aria-hidden="true" data-state="up"></span><span id="conn-text" role="status">Connected</span></span>
           <span id="proof-availability" hidden="">Checking unavailable</span>
-          <span class="subline" id="subline"><span class="status-group" role="group" aria-label="Last check"><strong>Last check</strong> <span class="stat"><span class="dot" data-tone="green"></span>1 kernel checked</span> <span class="stat"><span class="dot" data-tone="amber"></span>1 contains sorry</span></span> <span class="status-group" role="group" aria-label="Input verification"><strong>Input verification</strong> <span class="stat"><span class="dot" data-tone="amber"></span>1 out of date</span></span></span>
+          <span class="subline" id="subline"><span class="status-group" role="group" aria-label="Last check"><strong>Last check</strong> <span class="stat"><span class="dot" data-tone="green"></span>1 kernel checked</span> <span class="stat"><span class="dot" data-tone="amber"></span>1 contains sorry</span></span> <span class="status-group" role="group" aria-label="Current inputs"><strong>Current inputs</strong> <span class="stat"><span class="dot" data-tone="amber"></span>1 out of date</span></span></span>
           <span id="live-status" role="status" hidden=""></span>
           <span class="status-info" aria-hidden="true">ⓘ</span>
         </summary>
@@ -51,7 +51,7 @@ Last check 1 kernel checked 1 contains sorry Input verification 1 out of date">
           <p id="file-state" title="Source hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 SHA-256 of the displayed saved source (not a Git commit)">Source hash: aaaaaaaa</p>
           <p id="freshness-detail" hidden=""></p>
-          <p id="input-verification-detail">Last check describes what Lean found in the part of the notebook it checked. Input verification compares saved results with the current source and project dependencies.</p>
+          <p id="input-verification-detail">Last check shows what Lean found when it ran. Current inputs tells you whether the source and dependencies still match that check. Unverified means Glitnir could not confirm a match.</p>
           <p id="project-context">Saved-source preview. Project: /p. Declared toolchain: t</p>
           <div id="lean-unsupported" data-tone="amber" hidden=""><p id="lean-unsupported-text"></p></div>
           <p id="preview-footer">Checks are explicit and describe a captured saved file and its dependencies. Results are shown separately from source.</p>
@@ -256,13 +256,13 @@ theorem floor (x : ℝ) : 0 ≤ x ^ 2 := by
     </div>
     <div class="header-status-row">
       <details class="header-status" id="header-status">
-        <summary id="status-summary" aria-label="Notebook status: Connected · Last check 1 kernel checked 1 contains sorry Input verification 1 out of date. Show details" title="Connected to the local notebook server
+        <summary id="status-summary" aria-label="Notebook status: Connected · Last check 1 kernel checked 1 contains sorry Current inputs 1 out of date. Show details" title="Connected to the local notebook server
 Source hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 SHA-256 of the displayed saved source (not a Git commit)
-Last check 1 kernel checked 1 contains sorry Input verification 1 out of date">
+Last check 1 kernel checked 1 contains sorry Current inputs 1 out of date">
           <span class="connection-status"><span class="conn" id="conn" aria-hidden="true" data-state="up"></span><span id="conn-text" role="status">Connected</span></span>
           <span id="proof-availability" hidden="">Checking unavailable</span>
-          <span class="subline" id="subline"><span class="status-group" role="group" aria-label="Last check"><strong>Last check</strong> <span class="stat"><span class="dot" data-tone="green"></span>1 kernel checked</span> <span class="stat"><span class="dot" data-tone="amber"></span>1 contains sorry</span></span> <span class="status-group" role="group" aria-label="Input verification"><strong>Input verification</strong> <span class="stat"><span class="dot" data-tone="amber"></span>1 out of date</span></span></span>
+          <span class="subline" id="subline"><span class="status-group" role="group" aria-label="Last check"><strong>Last check</strong> <span class="stat"><span class="dot" data-tone="green"></span>1 kernel checked</span> <span class="stat"><span class="dot" data-tone="amber"></span>1 contains sorry</span></span> <span class="status-group" role="group" aria-label="Current inputs"><strong>Current inputs</strong> <span class="stat"><span class="dot" data-tone="amber"></span>1 out of date</span></span></span>
           <span id="live-status" role="status" hidden=""></span>
           <span class="status-info" aria-hidden="true">ⓘ</span>
         </summary>
@@ -271,7 +271,7 @@ Last check 1 kernel checked 1 contains sorry Input verification 1 out of date">
           <p id="file-state" title="Source hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 SHA-256 of the displayed saved source (not a Git commit)">Source hash: aaaaaaaa</p>
           <p id="freshness-detail" hidden=""></p>
-          <p id="input-verification-detail">Last check describes what Lean found in the part of the notebook it checked. Input verification compares saved results with the current source and project dependencies.</p>
+          <p id="input-verification-detail">Last check shows what Lean found when it ran. Current inputs tells you whether the source and dependencies still match that check. Unverified means Glitnir could not confirm a match.</p>
           <p id="project-context">Saved-source preview. Project: /p. Declared toolchain: t</p>
           <div id="lean-unsupported" data-tone="amber" hidden=""><p id="lean-unsupported-text"></p></div>
           <p id="preview-footer">Checks are explicit and describe a captured saved file and its dependencies. Results are shown separately from source.</p>
@@ -499,7 +499,7 @@ Last check 1 kernel checked 1 contains sorry">
           <p id="file-state" title="Source hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 SHA-256 of the displayed saved source (not a Git commit)">Source hash: aaaaaaaa</p>
           <p id="freshness-detail" hidden=""></p>
-          <p id="input-verification-detail" hidden="">Last check describes what Lean found in the part of the notebook it checked. Input verification compares saved results with the current source and project dependencies.</p>
+          <p id="input-verification-detail" hidden="">Last check shows what Lean found when it ran. Current inputs tells you whether the source and dependencies still match that check. Unverified means Glitnir could not confirm a match.</p>
           <p id="project-context">Saved-source preview. Project: /p. Declared toolchain: t</p>
           <div id="lean-unsupported" data-tone="amber" hidden=""><p id="lean-unsupported-text"></p></div>
           <p id="preview-footer">Checks are explicit and describe a captured saved file and its dependencies. Results are shown separately from source.</p>
@@ -719,7 +719,7 @@ No check results">
           <p id="file-state" title="Source hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 SHA-256 of the displayed saved source (not a Git commit)">Source hash: aaaaaaaa</p>
           <p id="freshness-detail" hidden=""></p>
-          <p id="input-verification-detail" hidden="">Last check describes what Lean found in the part of the notebook it checked. Input verification compares saved results with the current source and project dependencies.</p>
+          <p id="input-verification-detail" hidden="">Last check shows what Lean found when it ran. Current inputs tells you whether the source and dependencies still match that check. Unverified means Glitnir could not confirm a match.</p>
           <p id="project-context">Saved-source preview. Project: /p. Declared toolchain: t</p>
           <div id="lean-unsupported" data-tone="amber" hidden=""><p id="lean-unsupported-text"></p></div>
           <p id="preview-footer">Checks are explicit and describe a captured saved file and its dependencies. Results are shown separately from source.</p>
@@ -896,7 +896,7 @@ No check results">
           <p id="file-state" title="Source hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 SHA-256 of the displayed saved source (not a Git commit)">Source hash: aaaaaaaa</p>
           <p id="freshness-detail" hidden=""></p>
-          <p id="input-verification-detail" hidden="">Last check describes what Lean found in the part of the notebook it checked. Input verification compares saved results with the current source and project dependencies.</p>
+          <p id="input-verification-detail" hidden="">Last check shows what Lean found when it ran. Current inputs tells you whether the source and dependencies still match that check. Unverified means Glitnir could not confirm a match.</p>
           <p id="project-context">Saved-source preview. Project: /p. Declared toolchain: t</p>
           <div id="lean-unsupported" data-tone="amber" hidden=""><p id="lean-unsupported-text"></p></div>
           <p id="preview-footer">Checks are explicit and describe a captured saved file and its dependencies. Results are shown separately from source.</p>
@@ -1074,7 +1074,7 @@ SHA-256 of the displayed saved source (not a Git commit)">
           <p id="file-state" title="Source hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 SHA-256 of the displayed saved source (not a Git commit)">Source hash: aaaaaaaa</p>
           <p id="freshness-detail" hidden=""></p>
-          <p id="input-verification-detail" hidden="">Last check describes what Lean found in the part of the notebook it checked. Input verification compares saved results with the current source and project dependencies.</p>
+          <p id="input-verification-detail" hidden="">Last check shows what Lean found when it ran. Current inputs tells you whether the source and dependencies still match that check. Unverified means Glitnir could not confirm a match.</p>
           <p id="project-context"></p>
           <div id="lean-unsupported" data-tone="amber" hidden=""><p id="lean-unsupported-text"></p></div>
           <p id="preview-footer">Statuses describe saved files checked by sandboxed Lean.</p>
@@ -1243,7 +1243,7 @@ Last check 1 kernel checked">
           <p id="file-state" title="Source hash: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 SHA-256 of the displayed saved source (not a Git commit)">Source hash: bbbbbbbb</p>
           <p id="freshness-detail" hidden=""></p>
-          <p id="input-verification-detail" hidden="">Last check describes what Lean found in the part of the notebook it checked. Input verification compares saved results with the current source and project dependencies.</p>
+          <p id="input-verification-detail" hidden="">Last check shows what Lean found when it ran. Current inputs tells you whether the source and dependencies still match that check. Unverified means Glitnir could not confirm a match.</p>
           <p id="project-context">Saved-source preview. Project: /p. Declared toolchain: t</p>
           <div id="lean-unsupported" data-tone="amber" hidden=""><p id="lean-unsupported-text"></p></div>
           <p id="preview-footer">Checks are explicit and describe a captured saved file and its dependencies. Results are shown separately from source.</p>
@@ -1435,7 +1435,7 @@ No check results">
           <p id="file-state" title="Source hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 SHA-256 of the displayed saved source (not a Git commit)">Source hash: aaaaaaaa</p>
           <p id="freshness-detail" hidden=""></p>
-          <p id="input-verification-detail" hidden="">Last check describes what Lean found in the part of the notebook it checked. Input verification compares saved results with the current source and project dependencies.</p>
+          <p id="input-verification-detail" hidden="">Last check shows what Lean found when it ran. Current inputs tells you whether the source and dependencies still match that check. Unverified means Glitnir could not confirm a match.</p>
           <p id="project-context">Saved-source preview. Project: /p. Declared toolchain: t</p>
           <div id="lean-unsupported" data-tone="amber" hidden=""><p id="lean-unsupported-text"></p></div>
           <p id="preview-footer">Checks are explicit and describe a captured saved file and its dependencies. Results are shown separately from source.</p>

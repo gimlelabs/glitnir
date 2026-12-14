@@ -876,6 +876,9 @@ button.file.help-icon{width:auto;height:auto;border:0;border-radius:3px;padding:
 .derivation-step-list [data-branch-depth="3"] { --branch-depth: 3; }
 .derivation-step-list [data-branch-depth="4"] { --branch-depth: 4; }
 .derivation-step-list [data-branch-depth="5"] { --branch-depth: 5; }
+.derivation-case-outline h4 { margin: .4rem 0; }
+.derivation-case-outline .case-title { color: var(--blue); font: 600 .95em var(--mono); }
+.derivation-case-outline li[data-branch-depth]:not([data-branch-depth="0"]) { border-inline-start: 2px solid var(--border); padding-inline-start: .6rem; }
 .derivation-branch-heading { margin: 0; font-size: inherit; }
 .derivation-branch-button { width: 100%; justify-content: flex-start; font-weight: 600; background: var(--chrome); }
 .derivation-branch-button span { margin-inline-end: .3em; }
