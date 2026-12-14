@@ -1029,6 +1029,7 @@ test('the registry is data only: Gimle and legacy Forseti declare assets and ext
   const {KNOWN_PACKAGES} = require('../../dist/known-packages');
   assert.equal(KNOWN_PACKAGES.length, 2);
   const [gimle, forsetiEntry] = KNOWN_PACKAGES;
+  assert.match(gimle.notes[0], /includes Forseti.*matching your Glitnir backend/);
   assert.equal(gimle.distribution, 'glitnir-gimle');
   assert.equal(gimle.asset('0.2.0'), 'glitnir_gimle-0.2.0-py3-none-any.whl');
   assert.deepEqual(gimle.extras.map(extra => extra.name), ['z3']);

@@ -96,6 +96,7 @@ interface Setup {
   requireUv(): Promise<string | undefined>;
 }
 interface Packages {
+  installInto(python: string): Promise<void>;
   packages(python: string, signal: AbortSignal): Promise<ProviderReport>;
   installVerified(python: string, fileName: string, bytes: Buffer, extras: string[], signal: AbortSignal, report: (message: string) => void): Promise<VerifiedInstall>;
 }
@@ -298,7 +299,14 @@ export class BackendUpgrade {
     ];
     const message = lines.join(' ');
     this.output.appendLine(message);
-    if (outcome.manual.length || outcome.dropped.length || outcome.unreadable || outcome.skipped.length) void vscode.window.showWarningMessage(message);
+    if (outcome.manual.length && !outcome.skipped.length) {
+      const install = 'Install Extension Package…';
+      void vscode.window.showWarningMessage(message, install).then(action => {
+        if (action === install && !this.controller.signal.aborted && vscode.workspace.isTrusted) {
+          void this.packages.installInto(outcome.python).catch(error => vscode.window.showErrorMessage(String(error)));
+        }
+      });
+    } else if (outcome.dropped.length || outcome.unreadable || outcome.skipped.length) void vscode.window.showWarningMessage(message);
     else void vscode.window.showInformationMessage(message);
     return outcome.python;
   }

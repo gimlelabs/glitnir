@@ -12,7 +12,9 @@ from glitnir.lean.project import describe_project, read_regular
 from glitnir.lean.project_inspection import lean_support
 from glitnir.lean.proof_trace import trace_file, trace_freshness
 from glitnir.notebook.proof_observations import (
+    foreign_recorder,
     load_observation,
+    observation_path,
     save_observation,
     validate_observation,
 )
@@ -157,10 +159,19 @@ class ProofSteps:
                 self._result = visible
                 self._freshness_result = (visible, freshness)
 
+    def _protect_recording(self) -> None:
+        """Leave other recorder formats intact until the reader moves them aside."""
+        if foreign_recorder(self.path):
+            raise ValueError(
+                f"{observation_path(self.path).name} uses a different proof recorder. "
+                "Rename that file to keep it before recording new proof steps."
+            )
+
     def start(self, digest: str) -> dict[str, Any]:
         """Start at most one bounded observation at a time."""
         if len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
             raise ValueError("Send the saved source sha256.")
+        self._protect_recording()
         # Refused before any worker, slot or Lean run, as every Lean request.
         support = lean_support(describe_project(self.path))
         if not support["supported"]:
@@ -219,6 +230,7 @@ class ProofSteps:
                 }
         if finished and not cancelled:
             try:
+                self._protect_recording()
                 created = save_observation(self.path, result)
                 result = {**result, "saved": True, "created": created}
             except (OSError, ValueError, TypeError) as error:

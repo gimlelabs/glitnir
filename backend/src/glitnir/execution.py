@@ -88,7 +88,12 @@ def remote_identity(source: Path) -> RemoteIdentity | None:
     provider = _selected()
     if provider is None:
         return None
-    identity = provider.identity(source)
+    try:
+        identity = provider.identity(source)
+    except (Exception, SystemExit):
+        raise ValueError(
+            f"Execution provider {provider.name} identity failed."
+        ) from None
     if (
         not isinstance(identity, dict)
         or set(identity) != {"execution", "compute_context", "compute_checker"}

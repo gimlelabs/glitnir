@@ -434,7 +434,7 @@
       if (verification?.status === 'rejected') html += note('red', `The kernel check rejected it: ${esc(verification.message)}`);
       else if (verification?.status === 'checked') {
         if (entry.status === 'accepted') html += note('green', 'Accepted: this block follows the directive in the file, where the project check covers it.');
-        else if (entry.status === 'candidate') html += note('muted', `The kernel checked <code>${esc(outcome.theorem)}</code> after the saved source through this directive. Nothing is written until it is accepted.`);
+        else if (entry.status === 'candidate') html += note('muted', `The saved record reports a kernel check for <code>${esc(outcome.theorem)}</code> through this directive. Review the proposal before inserting it.`);
         if (verification.type) html += `<div class="decision-field"><div class="field-label">Kernel statement</div><pre class="decision-type">${esc(verification.type)}</pre></div>`;
         html += `<p class="small muted decision-axioms">Assumptions: ${verification.axioms?.length ? verification.axioms.map(a => `<code>${esc(a)}</code>`).join(', ') : 'none'}</p>`;
       }
@@ -458,7 +458,7 @@
       if (entry.outcome) buttons.push(`<button type="button" class="secondary" data-act="decision-discard" data-line="${line}" data-sha="${sha}">Discard</button>`);
       if (acceptable && !HOST && !leanOff()) buttons.push('<span class="small muted">Accept it from the editor\'s preview.</span>');
     }
-    return buttons.length ? `<div class="claim-actions">${buttons.join('')}<span class="small muted">A provider proposes; only the kernel check makes a candidate.</span></div>` : '';
+    return buttons.length ? `<div class="claim-actions">${buttons.join('')}<span class="small muted">Run Check after insertion to verify the updated notebook.</span></div>` : '';
   }
 
   // Decision and evidence cards listed for this project source cell, in line order.

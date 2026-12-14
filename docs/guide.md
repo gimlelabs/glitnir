@@ -124,7 +124,9 @@ Select a claim and choose **Check lines 1–…** to check through that claim.
 Save your edits before using this action. Later claims retain their prior results,
 marked **Not rechecked**. Unsupported
 commands such as `#eval` and `#check` stop the check at that point. A stopped
-or failed check gives no new verdict for unfinished claims.
+or failed check gives no new verdict for unfinished claims. When Lean returns
+a checked prefix, Glitnir drops the old result for the failing command and
+shows later saved results as out of date until they are checked again.
 
 Glitnir saves the verdicts in `<Notebook>.glitnir.json`. Its optional
 `<Notebook>.glitnir-inputs.json` records the inputs used to compare freshness.
@@ -176,6 +178,9 @@ Use **Refresh** to record the proof again. The latest ready or partial recording
 showing matched goals. Stale goals stay hidden. Loose-file observations are
 historical. Review tactic text, goals and diagnostics for source or local paths
 before sharing the recording.
+
+If a different proof recorder wrote the saved goals, rename the observations
+file before recording new steps. This keeps the original available.
 
 Tools can read a saved observation with:
 
@@ -235,7 +240,10 @@ Each notebook keeps its own choices until the preview closes.
 
 For the optional Gimle and Forseti providers, see [setup](../extension/media/setup.md#gimle-and-forseti).
 `-- @view` draws a model, `-- @evidence` runs a simulation, and `-- @decide`
-proposes a block Glitnir checks before **Accept** inserts it. Drawings and
+proposes a block for Glitnir to check. Saved records can be edited. Choose
+**Accept** to review the proposed code in a read-only tab. Choose **Insert
+and Save** only if you trust the code, then run **Check** on the updated
+notebook. Drawings and
 simulations leave proof verdicts unchanged. In a Lake project, matching inputs
 still show an **Unverified** note. If evidence or a decision says **Not compared**,
 check the saved file and run it again.

@@ -45,7 +45,7 @@ async function acceptCandidate(extension, root) {
   const python = process.env.GLITNIR_HOST_PYTHON;
   const dist = path.join(extension.extensionPath, 'dist');
   const {Backend} = require(path.join(dist, 'backend.js'));
-  const {acceptDecision} = require(path.join(dist, 'accept-decision.js'));
+  const {acceptDecision, reviewDecision} = require(path.join(dist, 'accept-decision.js'));
   const backend = new Backend({python, cwd: root.fsPath, env: process.env,
     args: ['-I', '-B', '-u', '-c', SERVE_CANDIDATE, notebook.fsPath]});
   try {
@@ -66,11 +66,19 @@ async function acceptCandidate(extension, root) {
     assert.equal((await card()).status, 'uncompared', 'first read waits for freshness only in the background');
     assert.equal((await comparedCard()).status, 'candidate');
     const document = await vscode.workspace.openTextDocument(notebook);
-    await acceptDecision(vscode, document, url => backend.request(url), key);
+    const accepted = await acceptDecision(vscode, document, url => backend.request(url), key, proposal =>
+      reviewDecision(vscode, document, proposal, async (message, action) => {
+        assert.match(message, /Run Check/);
+        const shown = vscode.window.activeTextEditor.document;
+        assert.match(shown.uri.scheme, /^glitnir-proposal-/);
+        assert.equal(shown.getText(), block);
+        return action;
+      }));
+    assert.equal(accepted, true);
     assert.equal(document.isDirty, false, 'accepting saves the notebook');
     assert.equal(readFileSync(notebook.fsPath, 'utf8'), text + block + '\n');
     assert.equal((await comparedCard()).status, 'accepted');
-    await assert.rejects(acceptDecision(vscode, document, url => backend.request(url), key), /already in the notebook/);
+    await assert.rejects(acceptDecision(vscode, document, url => backend.request(url), key, async () => true), /already in the notebook/);
   } finally { await backend.close(); }
 }
 

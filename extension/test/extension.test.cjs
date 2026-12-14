@@ -27,7 +27,7 @@ test('preview tabs deduplicate, restrict dirty-file checks and reject injected r
   const source = readFileSync(fixture, 'utf8');
   const hash = require('node:crypto').createHash('sha256').update(source).digest('hex');
   const snapshot = {sha256: hash, cells: [{index: 0, start: 1, end: 2}], claims: [], links: []};
-  const documents = [{uri: file(fixture), isDirty: false, version: 1, getText: () => source, lineAt: i => ({text: source.split('\n')[i]}),
+  const documents = [{uri: file(fixture), fileName: fixture, isDirty: false, version: 1, getText: () => source, lineAt: i => ({text: source.split('\n')[i]}),
     save: async () => { saves.push(fixture); return true; }}];
   const editor = {document: documents[0], selection: {active: {line: 1}}, revealRange(range) { this.revealed = range; }};
   class FakeBackend {
@@ -42,7 +42,7 @@ test('preview tabs deduplicate, restrict dirty-file checks and reject injected r
   }
   const fake = {
     RelativePattern: class { constructor(base, pattern) { this.base = base; this.pattern = pattern; } },
-    Uri: {file, joinPath: (uri, ...parts) => file(path.join(uri.fsPath, ...parts)), parse: value => {
+    Uri: {file, from: value => value, joinPath: (uri, ...parts) => file(path.join(uri.fsPath, ...parts)), parse: value => {
       const parsed = new URL(value);
       return {scheme: parsed.protocol.slice(0, -1), toString: () => value};
     }},
@@ -76,7 +76,13 @@ test('preview tabs deduplicate, restrict dirty-file checks and reject injected r
         },
         delete: async uri => { pendingWrites.delete(uri.fsPath); },
       },
-      openTextDocument: async uri => { openedDocuments.push(uri.fsPath); return documents.find(d => d.uri.fsPath === uri.fsPath) || {uri}; },
+      registerTextDocumentContentProvider: (scheme, provider) => {
+        fake.proposal = provider;
+        return {dispose: () => { fake.proposal = undefined; }};
+      },
+      openTextDocument: async uri => {
+        if (uri.scheme.startsWith('glitnir-proposal-')) return {uri, getText: () => fake.proposal.provideTextDocumentContent(uri)};
+        openedDocuments.push(uri.fsPath); return documents.find(d => d.uri.fsPath === uri.fsPath) || {uri}; },
       getWorkspaceFolder: () => ({uri: file('/workspace')}),
       getConfiguration: namespace => (assert.equal(namespace, 'glitnir'), {get: (key, fallback) => ({pythonPath: '.venv/bin/python', memoryLimitMb: memoryInspect.globalValue ?? memoryInspect.defaultValue})[key] ?? fallback, inspect: key => (assert.equal(key, 'memoryLimitMb'), memoryInspect)}),
       onDidChangeTextDocument: fn => { events.change = fn; return {}; },
@@ -312,11 +318,21 @@ test('preview tabs deduplicate, restrict dirty-file checks and reject injected r
   await assert.rejects(panel.receive({type: 'acceptDecision', key}), /changed since this decision ran/);
   assert.deepEqual([edits, saves, infos.length], [[], [], 0], 'refusals insert and save nothing');
   candidateReply = {status: 200, json: served};
+  fake.window.showWarningMessage = async (message, action) => {
+    assert.match(message, /Dissipative.lean/);
+    assert.equal(fake.window.shown.getText(), served.block);
+    assert.equal(action, 'Insert and Save');
+    return action;
+  };
+  fake.window.visibleTextEditors = [];
+  await panel.receive({type: 'acceptDecision', key});
+  assert.equal(edits.length, 0, 'a hidden proposal cannot be accepted');
+  Object.defineProperty(fake.window, 'visibleTextEditors', {get: () => [{document: fake.window.shown}]});
   await panel.receive({type: 'acceptDecision', key, block: 'theorem evil : False := sorry', path: '/tmp/foreign.lean', line: 0});
   assert.equal(servers[0].requests.at(-1)[0], `/api/decide/candidate?key=${key}`);
   assert.deepEqual(edits, [[fixture, 1, 0, 'theorem served : True := trivial\n']], 'only the served block, at the served line, in the preview\'s file');
   assert.deepEqual(saves, [fixture]);
-  assert.match(infos.at(-1), /Decision accepted/);
+  assert.match(infos.at(-1), /Proposal saved.*Run Check/);
   fake.workspace.applyEdit = async () => false;
   await assert.rejects(panel.receive({type: 'acceptDecision', key}), /did not insert/);
   fake.workspace.applyEdit = async edit => { edits.push(...edit.inserts); documents[0].version++; return true; };

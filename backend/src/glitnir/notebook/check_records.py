@@ -37,8 +37,10 @@ were not checked by it, so it keeps each one's saved result from the earlier
 records it replaces, found again by its exact text and unchanged, with the
 `"fingerprint"` of the environment that result was checked in: such a claim is
 current only while that fingerprint and its source through its last line still
-match, as for any claim, and the preview marks it not rechecked. A later check
-of the whole file replaces every result.
+match, as for any claim, and the preview marks it not rechecked.
+A successful whole-file check replaces every result. After a failure, later
+claims keep their history with an empty fingerprint so even an older reader
+cannot treat them as current. The failing command itself is excluded.
 
 A check keeps, unchanged, every top-level section it neither makes nor
 manages, such as one a later 1.x version added, as saving evidence, a decision
@@ -480,7 +482,19 @@ def records_from_check(
         for item in result.get("non_claims", [])
     ]
     withheld = result.get("withheld")
-    if isinstance(withheld, dict) and "through_line" in withheld and previous:
+    if (
+        isinstance(withheld, dict)
+        and previous
+        and (withheld.get("through_line") != withheld["from_line"] - 1)
+    ):
+        # Never restore a failing command or make downstream results current,
+        # even after a later prefix check with the same environment.
+        end = command_boundaries(_normal(text)).end_from(withheld["from_line"])
+        history = _not_rechecked(previous, lines, end + 1) if end else []
+        for saved_claim in history:
+            saved_claim["fingerprint"] = ""
+        claims += history
+    elif isinstance(withheld, dict) and previous:
         # A check through a chosen line checked nothing from `from_line` on:
         # what was saved for there is kept, never made current by this check.
         claims += _not_rechecked(previous, lines, withheld["from_line"])

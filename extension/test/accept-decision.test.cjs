@@ -94,7 +94,7 @@ function editor(text, {dirty = false, applied = true, saved = true, bumps = 1} =
     Position: class { constructor(line, character) { Object.assign(this, {line, character}); } },
     WorkspaceEdit: class { insert(uri, position, value) { calls.edits.push([uri.fsPath, position.line, position.character, value]); } },
     // VS Code bumps the version once per applied edit; another edit landing in between bumps it again.
-    workspace: {applyEdit: async () => { if (applied) document.version += bumps; return applied; }},
+    workspace: {isTrusted: true, applyEdit: async () => { if (applied) document.version += bumps; return applied; }},
   };
   return {calls, document, api};
 }
@@ -102,8 +102,8 @@ function editor(text, {dirty = false, applied = true, saved = true, bumps = 1} =
 test('accepting fetches the candidate by key, inserts it and saves', async () => {
   const {calls, document, api} = editor(SOURCE);
   const reply = {status: 200, json: {sha256: sha(SOURCE), insert_after_line: 5, block: BLOCK}};
-  await acceptDecision(api, document, async url => { calls.requests.push(url); return reply; }, KEY);
-  assert.deepEqual(calls.requests, [`/api/decide/candidate?key=${KEY}`]);
+  await acceptDecision(api, document, async url => { calls.requests.push(url); return reply; }, KEY, async () => true);
+  assert.deepEqual(calls.requests, Array(2).fill(`/api/decide/candidate?key=${KEY}`));
   assert.deepEqual(calls.edits, [['/work/A.lean', 5, 0, BLOCK + '\n']]);
   assert.equal(calls.saves, 1);
 });
@@ -112,21 +112,21 @@ test('accepting refuses before asking, and reports edits or saves that fail', as
   const reply = {status: 200, json: {sha256: sha(SOURCE), insert_after_line: 5, block: BLOCK}};
   for (const [options, key, pattern] of [[{dirty: true}, KEY, /Save the notebook/], [{}, 'nope', /Invalid decision key/]]) {
     const {calls, document, api} = editor(SOURCE, options);
-    await assert.rejects(acceptDecision(api, document, async url => { calls.requests.push(url); return reply; }, key), pattern);
+    await assert.rejects(acceptDecision(api, document, async url => { calls.requests.push(url); return reply; }, key, async () => true), pattern);
     assert.deepEqual([calls.requests, calls.edits, calls.saves], [[], [], 0]);
   }
   const unapplied = editor(SOURCE, {applied: false});
-  await assert.rejects(acceptDecision(unapplied.api, unapplied.document, async () => reply, KEY), /did not insert/);
+  await assert.rejects(acceptDecision(unapplied.api, unapplied.document, async () => reply, KEY, async () => true), /did not insert/);
   assert.equal(unapplied.calls.saves, 0);
   const unsaved = editor(SOURCE, {saved: false});
-  await assert.rejects(acceptDecision(unsaved.api, unsaved.document, async () => reply, KEY), /not saved/);
+  await assert.rejects(acceptDecision(unsaved.api, unsaved.document, async () => reply, KEY, async () => true), /not saved/);
 });
 
 test('accepting never saves a notebook that changed besides the inserted block', async () => {
   const reply = {status: 200, json: {sha256: sha(SOURCE), insert_after_line: 5, block: BLOCK}};
   for (const bumps of [0, 2]) {
     const raced = editor(SOURCE, {bumps});
-    await assert.rejects(acceptDecision(raced.api, raced.document, async () => reply, KEY),
+    await assert.rejects(acceptDecision(raced.api, raced.document, async () => reply, KEY, async () => true),
       /^Error: The notebook changed while accepting; review and save it yourself\.$/);
     assert.equal(raced.calls.edits.length, 1);
     assert.equal(raced.calls.saves, 0);
@@ -162,4 +162,27 @@ test('the bridge sends only the decision key when Accept is clicked', () => {
   assert.deepEqual(JSON.parse(JSON.stringify(posted.filter(message => message.type !== 'ready'))), [{type: 'acceptDecision', key: KEY}]);
   assert.equal(reached, false, 'the renderer never handles Accept itself');
   dom.window.close();
+});
+
+test('review receives the exact saved block and dismissal leaves the document alone', async () => {
+  const {api, document, calls} = editor(SOURCE);
+  const candidate = {sha256: sha(SOURCE), insert_after_line: 5, block: BLOCK};
+  const reply = async () => ({status: 200, json: candidate});
+  const accepted = await acceptDecision(api, document, reply, KEY, async proposal => {
+    assert.deepEqual(proposal, candidate);
+    return false;
+  });
+  assert.equal(accepted, false);
+  assert.deepEqual([calls.edits, calls.saves], [[], 0]);
+});
+
+test('accept refuses a saved block replaced during review', async () => {
+  const {api, document, calls} = editor(SOURCE);
+  let block = BLOCK;
+  const reply = async () => ({status: 200, json: {sha256: sha(SOURCE), insert_after_line: 5, block}});
+  await assert.rejects(acceptDecision(api, document, reply, KEY, async () => {
+    block += '\n-- changed';
+    return true;
+  }), /changed during review/);
+  assert.deepEqual([calls.edits, calls.saves], [[], 0]);
 });

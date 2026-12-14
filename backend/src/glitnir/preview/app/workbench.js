@@ -439,7 +439,7 @@
       ? `<div class="card-source">${sourceFoldHTML(entries, `claim:${saved.name}`, 'Lean source & proof')}</div>`
       : `<div class="claim-statement"><pre class="lean-code">${leanHTML(leanOf(entries))}</pre></div>`;
     const stale = currencyPillHTML(saved) + (saved.not_rechecked ? '<span class="pill" data-tone="muted">Not rechecked</span>' : '');
-    const through = UI.data.project_withheld?.through_line;
+    const through = requestedCut(UI.data.project_withheld) ? UI.data.project_withheld.through_line : null;
     const notRechecked = saved.not_rechecked ? `<div class="note-line" data-tone="muted">${icon('branch')}<span>Not rechecked: ${Number.isSafeInteger(through) ? `the last check covered lines 1–${esc(through)} only, so this` : 'this'} is the result of an earlier check.</span></div>` : '';
     const compatibility = walkthroughUnchecked() ? `<div class="note-line walkthrough-compatibility" data-tone="muted">${icon('branch')}<span>${esc(walkthroughMessage())}</span></div>` : '';
     const note = compatibility + notRechecked + (saved.current === null ? `<div class="note-line" data-tone="muted">${icon('branch')}<span>${saved.input_verification_message ? esc('Unverified: ' + saved.input_verification_message) : NOT_COMPARED}</span></div>`

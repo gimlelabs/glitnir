@@ -792,7 +792,17 @@ export class ExtensionPackages {
     } else void vscode.window.showInformationMessage(`${action}: ${describeProviders(report)}.${reopen}`);
   }
 
-  install(requested?: vscode.Uri): Promise<void> { return this.exclusive(() => this.installPackage(requested)); }
+  install(requested?: vscode.Uri): Promise<void> {
+    return this.exclusive(async () => {
+      const environment = await this.environment(requested);
+      if (environment) await this.installPackage(environment.python);
+    });
+  }
+
+  /** Recovery uses the upgraded backend, even if the active editor changes. */
+  installInto(python: string): Promise<void> {
+    return this.exclusive(() => this.installPackage(python));
+  }
 
   /** The provider packages in a backend environment, with the extras that are installed. */
   packages(python: string, signal: AbortSignal): Promise<ProviderReport> { return this.report(python, 'packages', signal); }
@@ -817,10 +827,8 @@ export class ExtensionPackages {
     });
   }
 
-  private async installPackage(requested?: vscode.Uri): Promise<void> {
-    const environment = await this.environment(requested);
-    if (!environment) return;
-    const python = environment.python;
+  private async installPackage(python: string): Promise<void> {
+    this.check();
     await this.uv();
     this.check();
     const before = await this.report(python, 'packages', this.controller.signal);
