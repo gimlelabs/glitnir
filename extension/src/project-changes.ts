@@ -47,6 +47,7 @@ export interface Change {
   key:string;
   before:string;
   after:string;
+  comparison:'comparable'|'recheck'|'unavailable';
   regressions:string[];
   details:string[];
 }
@@ -72,7 +73,10 @@ function compare(file:string, key:string, oldText?:string, newText?:string, oldR
     for (const [name,status] of current) if (!previous.has(name)) details.push(name+' · new · '+status);
     if (!details.length && !regressions.length) details.push('Saved claim statuses unchanged');
   } else details.push('No comparable checks · missing, incomplete or outdated results');
-  return {file,key,kind,before,after,regressions,details};
+  const verified = (results:Map<string,string> | undefined) => results && ![...results.values()].includes('unverified');
+  const comparison = !verified(previous) || newText===undefined || !key ? 'unavailable' :
+    verified(current) ? 'comparable' : 'recheck';
+  return {file,key,kind,before,after,comparison,regressions,details};
 }
 
 async function trackedFiles(root:string, sha:string) {

@@ -148,23 +148,28 @@ export function projectHealthSession(uri: vscode.Uri, current: () => boolean,
   recheck:(root:string,plan:RecheckPlan)=>void, state:vscode.Memento) {
   let report: {token:string; root:string; files:string[]} | undefined;
   let busy = false;
+  async function run(work:()=>Promise<void>) {
+    if (busy) {
+      void vscode.window.showWarningMessage('Project scan in progress.');
+      return;
+    }
+    busy = true;
+    try { await work(); }
+    catch (error) { void vscode.window.showErrorMessage(error instanceof Error ? error.message : 'Project action failed.'); }
+    finally { busy = false; }
+  }
   return async (body: {action?:string; token?:string; id?:number}) => {
     if (!current() || !vscode.workspace.isTrusted) throw new Error('Preview unavailable.');
     if (body?.action === 'changes' || body?.action === 'build') {
       if (busy) throw new Error('Project scan in progress.');
-      busy = true;
-      try {
+      void run(async ()=>{
         const root = await workspaceRoot(uri);
-        const valid = async () => current() && await workspaceRoot(uri) === root;
+        const valid = async () => current() && vscode.workspace.isTrusted && await workspaceRoot(uri) === root;
         const {buildProject,reviewProject} = await import('./project-review');
         if (!await valid()) throw new Error('Project changed.');
-        const work = body.action === 'changes' ? reviewProject(root,state,valid) : buildProject(root,valid);
-        void work.catch(error=>{ if (current()) void vscode.window.showErrorMessage(error.message); })
-          .finally(()=>{ busy=false; });
-      } catch (error) {
-        busy = false;
-        throw error;
-      }
+        if (body.action === 'changes') await reviewProject(root,state,valid,run);
+        else await buildProject(root,valid);
+      });
       return null;
     }
     if (body?.action === 'open' || body?.action === 'recheck') {
