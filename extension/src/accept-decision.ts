@@ -1,4 +1,5 @@
-import {createHash} from 'node:crypto';
+import {createHash, randomUUID} from 'node:crypto';
+import * as path from 'node:path';
 import type * as vscode from 'vscode';
 import type {Reply} from './backend';
 
@@ -9,7 +10,7 @@ export interface Candidate {sha256: string; insert_after_line: number; block: st
 export interface Insertion {line: number; character: number; text: string}
 
 /** The parts of the VS Code API that accepting uses, so tests can pass a double. */
-export type EditorApi = Pick<typeof vscode, 'Position' | 'WorkspaceEdit'> & {workspace: Pick<typeof vscode.workspace, 'applyEdit'>};
+export type EditorApi = Pick<typeof vscode, 'Position' | 'WorkspaceEdit'> & {workspace: Pick<typeof vscode.workspace, 'applyEdit' | 'isTrusted'>};
 
 const SHA256 = /^[0-9a-f]{64}$/;
 const MAX_BLOCK_BYTES = 200_000;
@@ -63,16 +64,46 @@ export function insertion(text: string, dirty: boolean, candidate: Candidate): I
   return {line: after - 1, character: lines[after - 1].length, text: '\n' + candidate.block};
 }
 
+/** Display the exact saved proposal as inert text, including blocks too long for a dialog. */
+export async function reviewDecision(vscode: typeof import('vscode'), document: vscode.TextDocument,
+  candidate: Readonly<Candidate>, confirm = (message: string, accept: string) => vscode.window.showWarningMessage(message, accept, 'Cancel')): Promise<boolean> {
+  const scheme = `glitnir-proposal-${randomUUID()}`;
+  const uri = vscode.Uri.from({scheme, path: `/${path.basename(document.fileName)} — proposal at line ${candidate.insert_after_line}.txt`});
+  const provider = vscode.workspace.registerTextDocumentContentProvider(scheme, {
+    provideTextDocumentContent: () => candidate.block,
+  });
+  try {
+    const proposal = await vscode.workspace.openTextDocument(uri);
+    await vscode.window.showTextDocument(proposal, {viewColumn: vscode.ViewColumn.Beside, preview: true});
+    if (proposal.getText() !== candidate.block) throw new Error('The proposal could not be displayed exactly.');
+    const accept = 'Insert and Save';
+    const action = await confirm(
+      `Insert this saved proposal after line ${candidate.insert_after_line} of ${path.basename(document.fileName)}? Review the code first. Run Check after saving.`,
+      accept);
+    return action === accept && !proposal.isClosed && !document.isClosed &&
+      vscode.window.visibleTextEditors.some(editor => editor.document === proposal);
+  } finally { provider.dispose(); }
+}
+
 /**
- * Insert a decision's checked block into the notebook and save it. This is the
+ * Review and insert a decision's proposed block into the notebook and save it. This is the
  * only edit the extension makes to a notebook: the block comes from the backend,
  * never from the preview, and goes only into the saved text it was checked against.
  */
 export async function acceptDecision(api: EditorApi, document: vscode.TextDocument,
-  request: (path: string) => Promise<Reply>, key: unknown): Promise<void> {
+  request: (path: string) => Promise<Reply>, key: unknown,
+  review: (candidate: Readonly<Candidate>) => Promise<boolean>): Promise<boolean> {
   const name = decisionKey(key);
   if (document.isDirty) throw new Error(DIRTY);
-  const candidate = servedCandidate(await request(`/api/decide/candidate?key=${name}`));
+  const url = `/api/decide/candidate?key=${name}`;
+  const candidate = servedCandidate(await request(url));
+  insertion(document.getText(), document.isDirty, candidate);
+  if (!await review(candidate)) return false;
+  const latest = servedCandidate(await request(url));
+  if (latest.sha256 !== candidate.sha256 || latest.insert_after_line !== candidate.insert_after_line ||
+      latest.block !== candidate.block || document.isClosed || !api.workspace.isTrusted) {
+    throw new Error('The decision or workspace changed during review. Reopen the preview and review the proposal again.');
+  }
   // Read the text and edit it without yielding in between.
   const version = document.version;
   const at = insertion(document.getText(), document.isDirty, candidate);
@@ -82,4 +113,5 @@ export async function acceptDecision(api: EditorApi, document: vscode.TextDocume
   // Exactly our edit happened since reading: anything else is not ours to save.
   if (document.version !== version + 1) throw new Error(RACED);
   if (!await document.save()) throw new Error('The decision was inserted but the notebook was not saved. Save it to accept the decision.');
+  return true;
 }

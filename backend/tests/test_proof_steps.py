@@ -286,6 +286,9 @@ def test_a_foreign_recorder_observation_leaves_the_preview_idle(tmp_path):
     try:
         assert service.snapshot() == {"status": "idle", "nodes": []}
         assert service._freshness_worker is None
+        with pytest.raises(ValueError, match="different proof recorder"):
+            service.start("a" * 64)
+        assert (project / foreign.name).read_bytes() == foreign.read_bytes()
     finally:
         service.close()
 

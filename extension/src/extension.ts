@@ -16,7 +16,7 @@ import {projectHealthSession, projectImpactSession, searchProject} from './proje
 import {projectRoot, RecheckPlan} from './project-claims';
 import {runChecks} from './project-recheck';
 import {GitHistory} from './git-history';
-import {acceptDecision} from './accept-decision';
+import {acceptDecision, reviewDecision} from './accept-decision';
 
 const executionSettings = ['pythonPath', 'executionBackend', 'elaborationTimeoutMs', 'memoryLimitMb'];
 
@@ -470,8 +470,10 @@ export function activate(context: vscode.ExtensionContext) {
         try {
           if (!vscode.workspace.isTrusted) throw new Error('The workspace is no longer trusted.');
           const document = await vscode.workspace.openTextDocument(uri);
-          await acceptDecision(vscode, document, path => backend.request(path), message.key);
-          void vscode.window.showInformationMessage('Decision accepted: its checked block was inserted and the notebook saved.');
+          const accepted = await acceptDecision(vscode, document, path => backend.request(path), message.key,
+            proposal => reviewDecision(vscode, document, proposal));
+          if (!accepted) return;
+          void vscode.window.showInformationMessage('Proposal saved. Run Check to verify the updated notebook.');
         } catch (error) { void vscode.window.showErrorMessage(String(error)); }
         finally { preview.accepting = false; }
         return;

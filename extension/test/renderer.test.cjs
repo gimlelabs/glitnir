@@ -843,7 +843,7 @@ test('decision cards show each status, the saved outcome and only the allowed ac
     ['running', decisionOutcome(), checkedVerification(), 'Running', ['Stop'], /Running the provider/],
     ['unknown', unknown, null, 'Unknown', ['Run again', 'Discard'], /Not decided: nonlinear goal\. This is not a refutation/],
     ['rejected', decisionOutcome(), checkedVerification({status: 'rejected', message: 'type mismatch', type: null, axioms: []}), 'Rejected', ['Run again', 'Discard'], /The kernel check rejected it: type mismatch/],
-    ['candidate', decisionOutcome(), checkedVerification(), 'Candidate', ['Accept', 'Run again', 'Discard'], /Nothing is written until it is accepted/],
+    ['candidate', decisionOutcome(), checkedVerification(), 'Candidate', ['Accept', 'Run again', 'Discard'], /saved record reports a kernel check.*Review the proposal/],
     ['accepted', decisionOutcome(), checkedVerification(), 'Accepted', ['Discard'], /Accepted: this block follows the directive/],
     ['stale', decisionOutcome(), checkedVerification(), 'Out of date', ['Run again', 'Discard'], /Out of date: the source through this directive or its environment changed/],
   ];

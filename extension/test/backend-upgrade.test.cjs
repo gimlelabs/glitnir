@@ -33,7 +33,7 @@ function fakeVscode() {
         state.infos.push([message, ...rest]);
         return typeof state.infoAction === 'function' ? state.infoAction(message, ...rest) : state.infoAction;
       },
-      showWarningMessage: async message => { state.warnings.push(message); },
+      showWarningMessage: async (message, ...actions) => { state.warnings.push(message); return actions.find(action => action === state.warningAction); },
       showErrorMessage: async (message, ...actions) => { state.errors.push([message, ...actions]); return state.errorActions.shift(); },
       withProgress: async (options, work) => {
         state.progress++;
@@ -168,6 +168,7 @@ async function upgradeFlow(t, options = {}) {
     {name: 'acme-views', version: '2.0', entryPoints: ['acme']},
   ];
   const packages = {
+    installInto: async python => { state.target = python; },
     packages: async (python, signal) => {
       calls.reports.push(python);
       if (python !== newPython && options.unreadable) throw new Error('Python is gone');
@@ -507,4 +508,14 @@ test('the command and setting are contributed without changing existing identifi
   assert.equal(manifest.contributes.commands.find(c => c.command === 'glitnir.setupBackendForThisVersion').title, 'Set Up Backend for This Version');
   const setting = manifest.contributes.configuration.properties['glitnir.offerBackendUpdate'];
   assert.deepEqual([setting.type, setting.default], ['boolean', true]);
+});
+
+test('manual package recovery opens the installer only when requested', async t => {
+  const f = await upgradeFlow(t, {noPluginPin: true});
+  f.state.warningAction = 'Install Extension Package…';
+  assert.equal(await f.upgrade.run(), f.newPython);
+  assert.equal(f.state.target, f.newPython);
+  const dismissed = await upgradeFlow(t, {noPluginPin: true});
+  await dismissed.upgrade.run();
+  assert.equal(dismissed.state.target, undefined);
 });

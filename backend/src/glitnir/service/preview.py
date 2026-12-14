@@ -41,6 +41,7 @@ from glitnir.notebook.document import (
     NotebookError,
 )
 from glitnir.notebook.records_lock import records_transaction
+from glitnir.notebook.records_schema import well_formed
 from glitnir.preview import assets
 from glitnir.preview.linked import (
     project_root,
@@ -65,6 +66,11 @@ from glitnir.providers import Providers, load_providers
 from glitnir.service.context import CLOSED, PreviewContext
 from glitnir.service.freshness import CHECKING, BackgroundFreshness
 from glitnir.service.proof_steps import ProofSteps
+from glitnir.service.remote_results import (
+    progress_line,
+    valid_editor_result,
+    validated_result,
+)
 from glitnir.service.research import ResearchProvider, load_research
 from glitnir.service.runs import Candidate, DirectiveRuns
 from glitnir.service.views import ViewDrawing
@@ -462,21 +468,43 @@ class SourcePreviewService:
                     )
 
             result: CheckOutcome
-            if from_environment() is not None:
+            remote = from_environment() is not None
+            if remote:
+                context_invalid = False
 
                 def remote_acquired(context_sha256: str) -> None:
+                    nonlocal context_invalid
                     acquired()
                     if compiled[0].get("compute_context") != context_sha256:
+                        context_invalid = True
                         raise ValueError("Dependency context changed before submission")
 
-                result = check_remote(
-                    self.path,
-                    expected_sha256=sha256,
-                    cancel=cancel,
-                    progress=progress,
-                    through_line=through_line,
-                    acquired=remote_acquired,
-                )
+                try:
+                    raw = check_remote(
+                        self.path,
+                        expected_sha256=sha256,
+                        cancel=cancel,
+                        progress=lambda message: progress(progress_line(message)),
+                        through_line=through_line,
+                        acquired=remote_acquired,
+                    )
+                    validated = validated_result(raw, sha256)
+                except (Exception, SystemExit):
+                    raise ValueError("Remote execution provider failed.") from None
+                if (
+                    validated is None
+                    or (
+                        validated["status"] == "checked_snapshot"
+                        and (not compiled or context_invalid)
+                    )
+                    or not valid_editor_result(
+                        validated, len(text.splitlines()), through_line
+                    )
+                ):
+                    raise ValueError(
+                        "Remote execution provider returned an invalid result."
+                    )
+                result = validated
             else:
                 result = check_project(
                     self.path,
@@ -527,6 +555,8 @@ class SourcePreviewService:
                         records = records_from_check(
                             text, result, fingerprint, previous
                         )
+                        if remote and not well_formed(dict(records)):
+                            raise RuntimeError("Invalid remote check records")
                         unmapped = _publish_inputs(self.path, manifest)
                         save_records(self.path, records)
                     if unmapped:

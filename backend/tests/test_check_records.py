@@ -1414,14 +1414,20 @@ def test_a_whole_check_replaces_every_result():
     assert full["withheld"] is None
     assert all("fingerprint" not in c for c in full["claims"])
     assert all("not_rechecked" not in v for v in claim_views(THREE, full, FP))
-    # One that stops at a failing command keeps nothing after it either.
+    # A failed whole-file check keeps later results only as history.
     failing = {
         **RESULT,
         "theorems": [_theorem("one", 2)],
         "withheld": {"from_line": 3, "message": "bad"},
     }
     stopped = records_from_check(THREE, failing, FP, partial)
-    assert [c["name"] for c in stopped["claims"]] == ["one"]
+    assert [c["name"] for c in stopped["claims"]] == ["one", "two", "three"]
+    views = _views(THREE, stopped, FP)
+    assert views["one"]["current"]
+    assert views["two"]["not_rechecked"] and not views["two"]["current"]
+    failing["withheld"]["from_line"] = 4
+    stopped = records_from_check(THREE, failing, FP, partial)
+    assert [c["name"] for c in stopped["claims"]] == ["one", "three"]
 
 
 def test_a_check_through_a_claim_keeps_later_non_claims_only_in_the_same_environment():
@@ -2645,3 +2651,26 @@ def test_malformed_statement_displays_are_rejected(expansion):
     records = records_from_check(TEXT, RESULT, FP)
     records["claims"][0]["statement_expansion"] = expansion
     assert not check_records.well_formed(records)
+
+
+def test_failure_skips_the_rest_of_a_mutual_command():
+    text = (
+        "mutual\ntheorem one : True := trivial\ntheorem two : True := trivial\n"
+        "end\ntheorem three : True := trivial\n"
+    )
+    previous = records_from_check(
+        text,
+        {
+            **RESULT,
+            "theorems": [_theorem("one", 2), _theorem("two", 3), _theorem("three", 5)],
+        },
+        FP,
+    )
+    failure = {
+        **RESULT,
+        "theorems": [],
+        "withheld": {"from_line": 1, "message": "failed"},
+    }
+    records = records_from_check(text, failure, FP, previous)
+    assert [claim["name"] for claim in records["claims"]] == ["three"]
+    assert not _views(text, records, FP)["three"]["current"]
