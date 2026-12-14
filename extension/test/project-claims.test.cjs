@@ -353,6 +353,9 @@ test('project comparison separates checked regressions from gaps, detects record
   assert.equal(report.limited,false);
   assert.deepEqual(report.rows.map(row=>row.file).sort(),['A.lean','B.lean','C.lean','D.lean','Deleted.lean','E.lean','New.lean']);
   assert.deepEqual(report.rows.flatMap(row=>row.regressions),['proof → admitted']);
+  const filesWith = status=>report.rows.filter(row=>row.comparison===status).map(row=>row.file);
+  assert.deepEqual(filesWith('recheck'),['B.lean','C.lean','D.lean','E.lean']);
+  assert.deepEqual(filesWith('unavailable'),['Deleted.lean','New.lean']);
   await save('Same',[{name:'proof',example:true,status:'admitted'}]);
   assert.deepEqual((await scan()).rows.flatMap(row=>row.regressions),['proof → admitted']);
   const before = report.rows.find(row=>row.file==='A.lean');
@@ -390,26 +393,60 @@ test('empty commit subject stays HEAD and unavailable checks preserve the source
 test('native review uses inert diff snapshots and only saves progress after explicit action',async t=>{
   const {root,save} = await project(t);
   const git = (...args) => require('node:child_process').execFileSync('git',args,{cwd:root});
-  await save('Main',[{name:'proof'}]);
+  await save('Main',[{name:'proof'},{name:'other'}]);
   git('init','-q');
   git('add','--','Main.lean','Main.glitnir.json');
   git('-c','user.name=Test','-c','user.email=test@example.org','-c','commit.gpgsign=false','commit','-qm','Initial');
   await fs.appendFile(path.join(root,'Main.lean'),' -- edit');
-  const keys = [],tasks = [];
+  const keys = [],tasks = [],commands = new Map(),bars = [];
+  let active,close,changed,reviewError;
+  const disposable = {dispose(){}};
+  const opened = Promise.withResolvers();
   let provider,step=0,confirm=false;
   const fake = {
     Uri:{from:input=>input},ProgressLocation:{Notification:1},
     window:{
       withProgress:(_,fn)=>fn({},{}),
-      showQuickPick:async items=>{
-        if (++step===4) {assert.match(items[0].description,/Reviewed/);return;}
+      tabGroups:{all:[],onDidChangeTabs:fn=>{close=fn;return disposable;}},
+      showErrorMessage:message=>{reviewError=message;opened.reject(new Error(message));},
+      get activeTextEditor(){return active;},
+      onDidChangeActiveTextEditor:fn=>{changed=fn;return disposable;},
+      createStatusBarItem:()=>{
+        const bar={show(){this.visible=true;},hide(){this.visible=false;},dispose(){this.hide();}};
+        bars.push(bar);
+        return bar;
+      },
+      showQuickPick:async (items,options)=>{
+        step++;
+        if (step===2) {
+          assert.match(options.title,/1 file needs recheck/);
+          assert.doesNotMatch(options.title,/0 saved regressions/);
+        }
+        if (step===4) {
+          assert.match(items[0].description,/Reviewed/);
+          assert.ok(bars.some(bar=>bar.visible && bar.text==='Mark unreviewed'));
+          return;
+        }
+        if (step===5) {
+          assert.doesNotMatch(items[0].description,/Reviewed/);
+          assert.match(options.title,/2 saved regressions/);
+          assert.match(items[0].description,/2 regressions/);
+          assert.match(items[0].detail,/proof → admitted.*other → assumptions/);
+          return;
+        }
         return items[0];
       },
-      showInformationMessage:async (_,label)=>{assert.equal(keys.length,0);return label;},
+      showInformationMessage:()=>assert.fail('diff must not wait on a notification'),
       showWarningMessage:async (text,options,label)=>{assert.equal(options.modal,true);return confirm?label:undefined;},
     },
-    workspace:{registerTextDocumentContentProvider:(_,value)=>{provider=value;return {dispose(){provider=null;}};}},
-    commands:{executeCommand:async (command,left,right)=>{
+    StatusBarAlignment:{Left:1},
+    env:{},TabInputTextDiff:class {constructor(modified){this.modified=modified;}},
+    workspace:{isTrusted:true,getWorkspaceFolder:()=>({uri:{scheme:'file',fsPath:root}}),
+      registerTextDocumentContentProvider:(_,value)=>{provider=value;return {dispose(){provider=null;}};}},
+    commands:{registerCommand:(id,fn)=>{commands.set(id,fn);return {dispose(){commands.delete(id);}};},
+      executeCommand:async (command,left,right)=>{
+      active={document:{uri:right}};
+      setImmediate(opened.resolve);
       assert.equal(command,'vscode.diff');
       assert.match(left.scheme,/^glitnir-changes-/);
       assert.equal(provider.provideTextDocumentContent(left)+' -- edit',provider.provideTextDocumentContent(right));
@@ -421,13 +458,40 @@ test('native review uses inert diff snapshots and only saves progress after expl
   const Module = require('node:module');
   const original = Module._load;
   const key = require.resolve('../../dist/project-review');
-  const cached = require.cache[key];
-  delete require.cache[key];
+  const search = require.resolve('../../dist/project-search');
+  for (const id of [key,search]) {
+    const cached = require.cache[id];
+    delete require.cache[id];
+    t.after(()=>{delete require.cache[id];if(cached) require.cache[id]=cached;});
+  }
   Module._load = function(name,...args) {return name==='vscode' ? fake : original.call(this,name,...args);};
-  let api;
-  try {api=require(key);} finally {Module._load=original;delete require.cache[key];if(cached) require.cache[key]=cached;}
-  await api.reviewProject(await fs.realpath(root),{get:()=>keys,update:(_,values)=>keys.push(...values)},async()=>true);
+  let api,session;
+  const state={get:()=>keys,update:(_,values)=>keys.splice(0,keys.length,...values)};
+  const uri={scheme:'file',fsPath:path.join(root,'Main.lean')};
+  try {
+    api=require(key);
+    session=require(search).projectHealthSession(uri,()=>true,()=>{},state);
+  } finally {Module._load=original;}
+  await session({action:'changes'});
+  await opened.promise;
+  assert.equal((await session({action:'scan'})).rows.length,1);
+  assert.equal(step,3);
+  assert.equal(keys.length,0);
+  const editor=active;
+  active=undefined;
+  changed();
+  assert.ok(bars.every(bar=>!bar.visible));
+  active=editor;
+  changed();
+  const click = label=>commands.get(bars.find(bar=>bar.visible && bar.text.includes(label)).command)();
+  await click('Mark reviewed');
   assert.equal(step,4);
+  await save('Main',[{name:'proof',status:'admitted'},{name:'other',status:'assumptions'}]);
+  await click('Back to changes');
+  assert.equal(step,5);
+  assert.equal(reviewError,undefined);
+  close({closed:[{input:new fake.TabInputTextDiff(editor.document.uri)}]});
+  assert.equal(commands.size,0);
   assert.equal(provider,null);
   assert.match(keys[0],/^[0-9a-f]{64}$/);
   await api.buildProject(root,async()=>true);

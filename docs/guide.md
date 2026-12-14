@@ -108,7 +108,12 @@ A regression means a previously checked claim with the same name and file now ha
 `sorry` or extra assumptions. Anonymous examples are excluded. Missing, stale or incomplete records can leave
 the comparison inconclusive. The comparison does not run Lean or verify imports.
 
-Choose a file to see claim changes or open a read-only source diff.
+The list shows the regression count per file. **Needs recheck** means the
+current results are missing or outdated. **No comparison** means a recheck
+alone cannot establish a comparison, for example when a file was added or removed.
+
+Choose a file to see claim changes or open a read-only source diff. While the
+diff is active, use **Back to changes** or **Mark reviewed** in the status bar.
 **Mark reviewed** remembers this exact comparison in your workspace.
 Changing the source, saved results or baseline starts a new review for that file.
 An incomplete scan can omit files, including large Git blobs. The list shows
