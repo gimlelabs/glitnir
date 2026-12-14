@@ -168,6 +168,7 @@ export function projectHealthSession(uri: vscode.Uri, current: () => boolean,
       return null;
     }
     if (body?.action === 'open' || body?.action === 'recheck') {
+      if (busy) throw new Error('Another project action is in progress.');
       const shown = report;
       const id = body.id;
       if (!shown || body.token !== shown.token || typeof id !== 'number' || !Number.isSafeInteger(id) ||

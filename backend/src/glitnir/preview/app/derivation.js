@@ -200,7 +200,33 @@
 
   const stepDetailsButton = '<button type="button" class="ghost derivation-compact-action" data-act="derivation-details" aria-controls="derivation-details">Details</button>';
 
-  function branchStepsHTML(nodes, sourceOrder, selected, button) {
+  // Some induction recordings contain the cases inside a single transition.
+  // Show the recorded tactic hierarchy separately from the goal-ID tree.
+  function inductionOutline(nodes, sourceOrder, tree) {
+    if (!tree || tree.unlinked.length !== nodes.length - 1) return null;
+    const root = nodes[sourceOrder[0] - 1];
+    if (root.kind !== 'Lean.Parser.Tactic.induction' || tree.roots.length !== 1 ||
+        tree.roots[0].step !== sourceOrder[0] || tree.roots[0].premises.length) return null;
+    const titles = new Map(), depths = new Map([[root.id, 0]]);
+    const names = new Set(), path = [root.id];
+    for (const step of sourceOrder.slice(1)) {
+      const node = nodes[step - 1];
+      if (!depths.has(node.parent)) return null;
+      path.length = depths.get(node.parent) + 1;
+      if (path.at(-1) !== node.parent) return null;
+      path.push(node.id);
+      if (node.parent === root.id) {
+        const name = node.before[0]?.match(/^case [^\n]+/)?.[0];
+        if (!name || names.has(name)) return null;
+        names.add(name);
+        titles.set(step, name);
+      }
+      depths.set(node.id, depths.get(node.parent) + 1);
+    }
+    return titles.size >= 2 ? {titles, depths} : null;
+  }
+
+  function branchStepsHTML(nodes, sourceOrder, selected, button, outline) {
     // Recorded parents precede their children. Count branch ancestors without
     // nesting the markup, so long proofs retain one scrollable list.
     const branchDepth = new Map();
@@ -209,12 +235,14 @@
     }
     const items = sourceOrder.map(value => {
       const node = nodes[value - 1];
-      const depth = branchDepth.get(node.parent) || 0;
+      const depth = outline ? outline.depths.get(node.id) : branchDepth.get(node.parent) || 0;
+      const caseName = outline?.titles.get(value);
+      const group = caseName ? `<li><h4 class="case-title">${esc(caseName)}</h4></li>` : '';
       const heading = `h${Math.min(depth + 3, 6)}`;
       const body = isBranchMarker(node)
         ? `<${heading} class="derivation-branch-heading">${button(value, 'derivation-branch-button')}</${heading}>`
         : button(value, 'derivation-list-step');
-      return `<li data-branch-depth="${Math.min(depth, 5)}">${body}${value === selected ? stepDetailsButton : ''}</li>`;
+      return group + `<li data-branch-depth="${Math.min(depth, 5)}">${body}${value === selected ? stepDetailsButton : ''}</li>`;
     }).join('');
     return `<ol class="derivation-steps-region derivation-step-list" role="list" aria-label="Tactics in source order">${items}</ol>`;
   }
@@ -301,7 +329,12 @@
       return `<button type="button" class="secondary ${css}" data-act="derivation-step" value="${value}" aria-description="${esc(target(tactic.before[0] || ''))}" aria-pressed="${step === value}" aria-controls="derivation-details">${content}</button>`;
     };
     let browser, extra = '';
-    if (showTree) {
+    const outline = inductionOutline(nodes, sourceOrder, tree);
+    if (outline) {
+      browser = '<section class="derivation-case-outline"><h4>Induction cases</h4>' +
+        '<p class="small muted">The recording does not link the induction step to its cases. Indentation shows how the tactics are nested.</p>' +
+        branchStepsHTML(nodes, sourceOrder, step, button, outline) + '</section>';
+    } else if (showTree) {
       const {roots, unlinked} = tree;
       browser = `<div class="tree-stage"><div class="tree-toolbar">
         <span class="small muted">Read from the bottom up</span>
@@ -493,7 +526,9 @@
     renderedHTML = html;
     const next = root.querySelector('.derivation-steps-region');
     const moved = next?.classList.contains('derivation-tree') && setupTree(next, !previous?.classList.contains('derivation-tree'));
-    if (next && previous?.tagName === next.tagName && key === next.closest('.goal-results')?.dataset.goalKey) {
+    if (next && previous?.tagName === next.tagName &&
+        !!previous.closest('.derivation-case-outline') === !!next.closest('.derivation-case-outline') &&
+        key === next.closest('.goal-results')?.dataset.goalKey) {
       [next.scrollLeft, next.scrollTop] = scroll;
       if (moved) revealTactic(next);
       if (focusedTool) root.querySelector(`[data-tree="${focusedTool}"]`)?.focus({preventScroll:true});
@@ -501,7 +536,7 @@
       if (focused) next.focus({preventScroll: true});
       if (detailsFocused) root.querySelector('#derivation-details h4')?.focus({preventScroll: true});
     } else if (next) {
-      if (showTree) { revealTactic(next); return; }
+      if (next.classList.contains('derivation-tree')) { revealTactic(next); return; }
       const selected = next.querySelector('[data-act="derivation-step"][aria-pressed="true"]');
       if (selected) {
         // Reveal the step inside its pane without moving the focused toggle.

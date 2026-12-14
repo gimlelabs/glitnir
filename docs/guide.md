@@ -40,6 +40,10 @@ to bring it into view. Drag empty space to pan. Pinch or hold Ctrl or ⌘
 while scrolling to zoom around the pointer. The percentage resets zoom to
 100%. Choose **⛶** to fill the editor and press **Esc** to return.
 
+For induction proofs, **Tree** can show named cases when Lean records their
+tactics without linking the goals. Indentation then shows nested tactics.
+Select a step to read its goals and jump to the source.
+
 ## Finding claims across notebooks
 
 In VS Code, open a local Lake project and go to **Explore → Claim graph**.
@@ -81,6 +85,10 @@ to filter the file list, then choose a filename to open its Lean source.
 The scan compares saved source and recorded local Lean inputs when available.
 These can include other project files beyond direct imports.
 It cannot verify all dependencies, the toolchain or unsaved edits.
+**Unverified after edit** means the source through a claim still matches
+its saved check, but the file changed. Recheck to confirm the result.
+**Current inputs unverified** in the toolbar means Glitnir cannot confirm
+the current source and dependencies match the last check.
 A failed check can still have checked claims before the failure.
 Files without records have unknown claim counts. The scan skips
 nested projects, hidden folders and dependencies under `.lake`.
@@ -112,6 +120,7 @@ In a project notebook, read the saved file and choose **Changes → Mark noteboo
 reviewed**. After you or an agent saves edits, reopen **Changes** to compare
 claims with that version. Expand a row to compare source, assumptions and
 recorded dependencies. Minus and plus signs show removed and added lines.
+Select **unchanged lines** to show more context.
 Expand **Recorded Lean results** to compare assumptions and check status.
 **Check** never replaces your review point.
 

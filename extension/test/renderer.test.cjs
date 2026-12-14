@@ -20,10 +20,11 @@ test('review queue distinguishes unverified provenance from a missing comparison
     const reasons = () => [...d.querySelectorAll('#review-items .review-item-reason')].map(el => el.textContent);
     assert.deepEqual(reasons(), ['Unverified', 'Unverified · Contains sorry']);
     const lastCheck = d.querySelector('#subline [aria-label="Last check"]');
-    const verification = d.querySelector('#subline [aria-label="Input verification"]');
+    const verification = d.querySelector('#subline [aria-label="Current inputs"]');
     assert.match(lastCheck?.textContent || '', /Last check.*1 kernel checked/);
-    assert.match(verification?.textContent || '', /Input verification.*2 unverified/);
-    assert.match(d.getElementById('status-summary').getAttribute('aria-label'), /Last check.*contains sorry Input verification.*2 unverified/);
+    assert.match(verification?.textContent || '', /Current inputs.*unverified/);
+    assert.match(d.getElementById('status-summary').getAttribute('aria-label'), /Last check.*contains sorry Current inputs.*unverified/);
+    assert.doesNotMatch(verification.textContent,/2 unverified/);
     assert.ok(d.querySelectorAll('#doc .pill').length > 0);
     assert.match(d.getElementById('doc').textContent, /Unverified/);
     for (const claim of snapshot.project_claims) delete claim.input_verification_message;
@@ -7717,6 +7718,17 @@ test('review compares the changed statement, removed dependency and escaped sour
     await new Promise(resolve => setTimeout(resolve, 10));
     assert.equal(dialog.querySelectorAll('.change-removed').length, 0);
     assert.equal(dialog.querySelectorAll('.change-added').length, 30);
+    current.cells[3].text = previous.cells[3].text.replace('  unfold','  -- one edit\n'+'  -- unchanged\n'.repeat(29)+'  unfold');
+    previous.cells[3].text = current.cells[3].text.replace('one edit','before');
+    previous.cells[3].end += 30;
+    for (const cell of previous.cells.slice(4)) { cell.start += 30; cell.end += 30; }
+    d.getElementById('review-changes').click();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const context = dialog.querySelector('.change-context');
+    assert.ok(context);
+    assert.equal(context.open,false);
+    assert.match(context.querySelector('pre').textContent,/  -- unchanged/);
+    assert.ok(dialog.querySelector('.change-added').closest('details').open);
   } finally { w.close(); }
 });
 
@@ -8106,7 +8118,7 @@ test('project health shows saved coverage, filters files and opens the original 
       calls.push(body);
       return {token:'scope',limited:true,rows:[
         {file:'A.lean',state:'saved',checked:3,stale:0,review:0},
-        {file:'<B>.lean',state:'stale',checked:0,stale:2,review:0},
+        {file:'<B>.lean',state:'stale',checked:0,stale:2,unverified:1,review:0},
         {file:'C.lean',state:'missing',checked:0,stale:0,review:0},
       ]};
     };
@@ -8131,6 +8143,8 @@ test('project health shows saved coverage, filters files and opens the original 
     assert.equal(d.activeElement,refresh);
     assert.equal(dialog.querySelector('input').value,'B');
     assert.equal(dialog.querySelector('[data-health="stale"]').getAttribute('aria-pressed'),'true');
+    assert.deepEqual([...dialog.querySelectorAll('tbody td')].map(cell=>cell.textContent),
+      ['<B>.lean','Source changed','0','2','1','0','Recheck']);
     assert.equal(dialog.querySelector('[data-recheck]').textContent,'Recheck');
     assert.equal(dialog.querySelector('#health-changes').textContent,'Project changes…');
     assert.equal(dialog.querySelector('#health-build').textContent,'Build project…');
@@ -8146,8 +8160,11 @@ test('project health shows saved coverage, filters files and opens the original 
       assert.equal(dialog.querySelector('#health-changes').disabled,true);
       await new Promise(resolve=>setTimeout(resolve,20));
       const button = dialog.querySelector(action==='recheck'?'[data-recheck]':'#health-'+action);
+      const before = calls.length;
       button.click();
+      dialog.querySelector('[data-recheck]').click();
       await new Promise(resolve=>setTimeout(resolve,20));
+      assert.equal(calls.length,before+1);
       assert.equal(calls.at(-1).action,action);
       assert.equal(dialog.open,false);
     }
@@ -8178,4 +8195,50 @@ test('project health reuses a pending scan after closing and reopening and handl
     await new Promise(resolve=>setTimeout(resolve,10));
     assert.equal(dialog.querySelector('section').textContent,'');
   } finally { w.close(); }
+});
+
+test('induction without goal links shows recorded cases with nested steps and no inferred goal edges',async()=>{
+  const snapshot = projectNotebook();
+  const trace = goalTrace(snapshot.sha256);
+  const [root,zero,succ] = trace.nodes;
+  Object.assign(root,{kind:'Lean.Parser.Tactic.induction',text:'induction n with',before_ids:['root'],after:[],after_ids:[]});
+  Object.assign(zero,{parent:0,text:'rfl',before:['case zero\n⊢ P'],before_ids:['z'],after_ids:[]});
+  Object.assign(succ,{parent:0,text:'calc',before:['case succ\nk : Nat\n⊢ Q'],before_ids:['s'],after_ids:[]});
+  trace.nodes.push({...succ,id:3,start:40,end:45,parent:2,text:'rw [ih]',before:['⊢ Q'],before_ids:['nested']});
+  const w = await renderSnapshot(snapshot,{onProof:()=>trace}),d=w.document;
+  try {
+    d.querySelector('[data-mode="graph"]').click();
+    d.querySelector('[data-act="explore-derivation"]').click();
+    d.querySelector('#graph-view [data-act="goal"]').click();
+    await new Promise(resolve=>setTimeout(resolve,30));
+    d.querySelector('[data-act="derivation-layout"][data-id="tree"]').click();
+    const list = d.querySelector('.derivation-case-outline');
+    assert.ok(list);
+    assert.deepEqual([...list.querySelectorAll('.case-title')].map(e=>e.textContent),['case zero','case succ']);
+    assert.equal(list.querySelectorAll('[data-act="derivation-step"]').length,4);
+    assert.equal(d.querySelector('.derivation-premises'),null);
+    list.querySelector('[value="4"]').click();
+    assert.match(d.querySelector('.derivation-details').textContent,/rw \[ih\]/);
+  } finally {w.close();}
+});
+
+test('ambiguous induction cases keep the original goal tree',async()=>{
+  for (const repeated of [true,false]) {
+    const snapshot=projectNotebook(),trace=goalTrace(snapshot.sha256);
+    const [root,zero,succ]=trace.nodes;
+    Object.assign(root,{kind:'Lean.Parser.Tactic.induction',text:'induction n with',before_ids:['root'],after:[],after_ids:[]});
+    Object.assign(zero,{parent:0,before:['case zero\n⊢ P'],before_ids:['z'],after_ids:[]});
+    Object.assign(succ,{parent:0,before:['case '+(repeated?'zero':'succ')+'\n⊢ Q'],before_ids:['s'],after_ids:[]});
+    if (!repeated) trace.nodes.push({...succ,id:3,start:40,end:45,parent:1,text:'rw [ih]'});
+    const w=await renderSnapshot(snapshot,{onProof:()=>trace}),d=w.document;
+    try {
+      d.querySelector('[data-mode="graph"]').click();
+      d.querySelector('[data-act="explore-derivation"]').click();
+      d.querySelector('#graph-view [data-act="goal"]').click();
+      await new Promise(resolve=>setTimeout(resolve,30));
+      d.querySelector('[data-act="derivation-layout"][data-id="tree"]').click();
+      assert.equal(d.querySelector('.derivation-case-outline'),null);
+      assert.ok(d.querySelector('.derivation-unlinked'));
+    } finally {w.close();}
+  }
 });

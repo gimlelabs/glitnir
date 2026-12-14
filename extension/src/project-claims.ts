@@ -10,6 +10,7 @@ export interface ProjectClaim {
   line: number;
   status: string;
   changed: boolean;
+  intactPrefix?: boolean;
   digest: string;
 }
 type FileState = 'inputs' | 'saved' | 'stale' | 'partial' | 'failed' | 'missing' | 'unreadable';
@@ -67,6 +68,29 @@ export async function readSaved(file: string, remaining = 16 * 1024 * 1024) {
   } finally { await handle.close(); }
 }
 
+// Hash each byte at most once in source order. A matching prefix alone cannot
+// establish command boundaries or dependency freshness after a file edit.
+function prefixMatcher(bytes: Buffer) {
+  const source = bytes.includes('\r\n') ? Buffer.from(bytes.toString('utf8').replace(/\r\n/g,'\n')) : bytes;
+  const hash = createHash('sha256');
+  let line = 0, offset = 0;
+  return (end:number, expected:string) => {
+    if (!Number.isSafeInteger(end) || end <= line || !/^[a-f0-9]{64}$/.test(expected)) return false;
+    let next = offset;
+    while (line < end) {
+      if (next > source.length) { offset = next; return false; }
+      const newline = source.indexOf(10,next);
+      next = (newline === -1 ? source.length : newline) + 1;
+      line++;
+    }
+    hash.update(source.subarray(offset,next-1));
+    const matches = hash.copy().digest('hex') === expected;
+    hash.update(source.subarray(next-1,next));
+    offset = next;
+    return matches;
+  };
+}
+
 export async function indexProject(root: string, cancelled = () => false, compareInputs = false): Promise<ProjectIndex> {
   const index: ProjectIndex = {coverage:new Map(), limited:false, changedInputs:new Set(), modules:new Map(), claims:[], users:new Map(), partial:false};
   const digests = new Map<string,string>();
@@ -118,6 +142,7 @@ export async function indexProject(root: string, cancelled = () => false, compar
     index.coverage.set(file, changed ? 'stale' : !stop ? 'saved' : prefix ? 'partial' : 'failed');
     const local = new Map<string, ProjectClaim>();
     files.set(file, local);
+    const matches = changed && compareInputs ? prefixMatcher(bytes) : undefined;
     for (const item of record.claims) {
       if (index.claims.length >= 20000) { index.limited = index.partial = true; break; }
       if (!item || typeof item.name !== 'string' || !item.name || local.has(item.name) ||
@@ -126,8 +151,10 @@ export async function indexProject(root: string, cancelled = () => false, compar
         index.partial = true;
         continue;
       }
-      const claim = {file, name:item.name, line:item.start_line, status:item.status, digest,
+      const claim: ProjectClaim = {file, name:item.name, line:item.start_line, status:item.status, digest,
         changed:changed || 'fingerprint' in item};
+      if (matches && !('fingerprint' in item) && item.end_line >= item.start_line &&
+          matches(item.end_line,item.prefix_sha256)) claim.intactPrefix = true;
       index.claims.push(claim);
       local.set(item.name, claim);
       if (claim.changed || item.uses_truncated || !Array.isArray(item.uses)) index.partial = true;
@@ -162,7 +189,7 @@ export async function indexProject(root: string, cancelled = () => false, compar
   async function checkInputs() {
     for (const [file,state] of index.coverage) {
       if (cancelled()) return;
-      if (!digests.has(file) || state === 'stale' || state === 'unreadable') continue;
+      if (!digests.has(file) || state === 'unreadable') continue;
       if (bytes >= maxBytes) { index.limited = true; break; }
       try {
         const manifest = path.join(root, file.slice(0,-5) + '.glitnir-inputs.json');
@@ -220,11 +247,13 @@ export async function indexProject(root: string, cancelled = () => false, compar
 /* Coverage counts describe saved results only. We do not infer claims from unchecked source. */
 export function healthRows(index: ProjectIndex) {
   const rows = new Map([...index.coverage].map(([file,state]) =>
-    [file, {file,state,checked:0,stale:0,review:0}]));
+    [file, {file,state,checked:0,stale:0,review:0,unverified:0}]));
   for (const claim of index.claims) {
     const row = rows.get(claim.file)!;
     if (row.state === 'unreadable') continue;
-    if (claim.changed || index.changedInputs.has(claim.file)) row.stale++;
+    if (index.changedInputs.has(claim.file)) row.stale++;
+    else if (claim.intactPrefix) row.unverified++;
+    else if (claim.changed) row.stale++;
     else if (claim.status === 'checked') row.checked++;
     else row.review++;
   }

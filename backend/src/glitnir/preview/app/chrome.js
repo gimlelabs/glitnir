@@ -526,9 +526,11 @@
     if (covered) lastCheck.push(`<span class="stat project-covered">through line ${esc(covered)}</span>`);
     if (notRechecked) lastCheck.push(stat(notRechecked, 'muted', 'not rechecked'));
     const inputVerification = [outOfDate && stat(outOfDate, 'amber', 'out of date'),
-      uncompared && stat(uncompared, '', 'not compared'), unverified && stat(unverified, '', 'unverified')].filter(Boolean);
+      uncompared && stat(uncompared, '', 'not compared'), unverified && (unverified === cs.length
+        ? '<span class="stat">unverified</span>'
+        : stat(unverified, '', 'unverified'))].filter(Boolean);
     const results = walkthroughUnchecked() ? '' : project
-      ? [group('Last check', lastCheck), group('Input verification', inputVerification)].filter(Boolean).join(' ')
+      ? [group('Last check', lastCheck), group('Current inputs', inputVerification)].filter(Boolean).join(' ')
       : [['checked', 'green'], ['refuted', 'red'], ['conditional', 'amber'], ['stale', 'amber'], ['open', ''], ['failed', 'red'], ['unknown', 'amber']]
         .filter(([k]) => count(k)).map(([k, t]) => stat(count(k), t, LABEL[k].toLowerCase())).join(' ');
     $('subline').innerHTML = (results || (project && !walkthroughUnchecked() && !d.preview.check && !d.checking.length ? '<span class="stat">No check results</span>' : '')) + (d.checking.length ? ` <span class="stat checking-badge">Checking ${d.checking.length}</span>` : '');

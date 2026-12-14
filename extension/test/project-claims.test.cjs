@@ -246,7 +246,7 @@ test('project health detects changed local inputs even for unchanged importing f
   const rows = async () => require('../../dist/project-claims').healthRows(await indexProject(root, undefined, true));
   assert.equal((await rows())[1].checked,1);
   await fs.writeFile(path.join(root,'Base.lean'),'edited');
-  assert.deepEqual((await rows())[1],{file:'Review.lean',state:'inputs',stale:1,checked:0,review:0});
+  assert.deepEqual((await rows())[1],{file:'Review.lean',state:'inputs',stale:1,checked:0,review:0,unverified:0});
   assert.equal((await indexProject(root)).claims[0].changed,false);
 });
 
@@ -436,4 +436,39 @@ test('native review uses inert diff snapshots and only saves progress after expl
   assert.equal(tasks.length,0);
   await api.buildProject(root,async()=>true);
   assert.deepEqual(tasks,[['lake',['build'],{cwd:root}]]);
+});
+
+test('health distinguishes intact prefixes above a prose edit from stale results without marking them checked',async t=>{
+  const {root,save} = await project(t);
+  await save('Main',[{name:'first'},{name:'later'}]);
+  const source = path.join(root,'Main.lean');
+  const record = path.join(root,'Main.glitnir.json');
+  const data = JSON.parse(await fs.readFile(record,'utf8'));
+  const lines = (await fs.readFile(source,'utf8')).split('\n');
+  data.claims.forEach((claim,i)=>{
+    claim.end_line=i+1;
+    claim.prefix_sha256=createHash('sha256').update(lines.slice(0,i+1).join('\n')).digest('hex');
+  });
+  await fs.writeFile(record,JSON.stringify(data));
+  await fs.writeFile(source,[lines[0],'-- prose',lines[1]].join('\r\n'));
+  const health = async()=>require('../../dist/project-claims').healthRows(await indexProject(root,undefined,true))[0];
+  assert.deepEqual(await health(),{file:'Main.lean',state:'stale',checked:0,review:0,stale:1,unverified:1});
+  data.claims[0].fingerprint='old';
+  await fs.writeFile(record,JSON.stringify(data));
+  assert.equal((await health()).stale,2);
+});
+
+test('health stops matching prefixes at EOF even when a later record repeats the missing line',async t=>{
+  const {root,save} = await project(t);
+  await save('Short',[{name:'first'},{name:'later'}]);
+  const record=path.join(root,'Short.glitnir.json');
+  const data=JSON.parse(await fs.readFile(record,'utf8'));
+  for (const claim of data.claims) {
+    claim.end_line=2;
+    claim.prefix_sha256=createHash('sha256').update('short').digest('hex');
+  }
+  await fs.writeFile(record,JSON.stringify(data));
+  await fs.writeFile(path.join(root,'Short.lean'),'short');
+  const index=await indexProject(root,undefined,true);
+  assert.equal(require('../../dist/project-claims').healthRows(index)[0].stale,2);
 });
