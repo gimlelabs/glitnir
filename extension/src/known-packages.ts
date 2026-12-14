@@ -33,7 +33,7 @@ export const KNOWN_PACKAGES: readonly KnownPackage[] = [{
   distribution: 'glitnir-gimle',
   asset: version => `glitnir_gimle-${version}-py3-none-any.whl`,
   extras: [solver],
-  notes: ['Gimle is privately distributed. Version 0.2.0 includes Forseti.', iteration],
+  notes: ['Gimle includes Forseti. Choose the private wheel matching your Glitnir backend.', iteration],
 }, {
   label: 'Forseti',
   description: 'Legacy standalone package for earlier backends',
