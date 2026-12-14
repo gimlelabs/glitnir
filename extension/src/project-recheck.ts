@@ -12,7 +12,7 @@ export async function checkSaved(server: Pick<Backend,'request'>, digest: string
         json.preview.mode !== 'project' || json.preview.lean?.supported === false) {
       throw new Error('This notebook is unavailable for a Lake check.');
     }
-    if (json.sha256 !== digest) throw new Error('Saved source changed. Reopen the impact graph.');
+    if (json.sha256 !== digest) throw new Error('Saved source changed. Refresh Project health or reopen the impact graph.');
     return json.preview.check;
   }
   await snapshot();

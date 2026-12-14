@@ -13,6 +13,20 @@ interface RepositoryHistory {
 type History = RepositoryHistory | {state: 'no_repository' | 'unavailable'; reason: string};
 const LIMIT = 30;
 
+/** Bound subprocesses, discard inherited Git routing, and disable executable helpers. */
+export function gitRead(cwd: string, args: string[], executable = 'git'): Promise<string> {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
+  return new Promise((resolve, reject) => {
+    execFile(executable, ['--no-pager', '--literal-pathspecs', '-c', 'core.fsmonitor=false', '-c', 'log.showSignature=false', ...args], {
+      cwd, env: {...env, LC_ALL: 'C', GIT_NO_REPLACE_OBJECTS: '1', GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: ''},
+      encoding: 'utf8', timeout: 5000, maxBuffer: 512 * 1024,
+    }, (error, stdout, stderr) => {
+      if (error) reject(Object.assign(error, {stderr}));
+      else resolve(stdout);
+    });
+  });
+}
+
 /** Read local Git observations for one fixed preview file, without changing it. */
 export class GitHistory {
   private commits = new Set<string>();
@@ -21,18 +35,8 @@ export class GitHistory {
 
   constructor(private readonly file: string, private readonly executable = 'git') {}
 
-  /** Bound subprocesses, discard inherited Git routing, and disable executable helpers. */
-  private git(args: string[]): Promise<string> {
-    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
-    return new Promise((resolve, reject) => {
-      execFile(this.executable, ['--no-pager', '--literal-pathspecs', '-c', 'core.fsmonitor=false', '-c', 'log.showSignature=false', ...args], {
-        cwd: path.dirname(this.file), env: {...env, LC_ALL: 'C', GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: ''},
-        encoding: 'utf8', timeout: 5000, maxBuffer: 512 * 1024,
-      }, (error, stdout, stderr) => {
-        if (error) reject(Object.assign(error, {stderr}));
-        else resolve(stdout);
-      });
-    });
+  private git(args: string[]) {
+    return gitRead(path.dirname(this.file), args, this.executable);
   }
 
   /** Coalesce refreshes; only commits from a successful read can be selected. */

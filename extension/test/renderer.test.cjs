@@ -8118,7 +8118,7 @@ test('project health shows saved coverage, filters files and opens the original 
       calls.push(body);
       return {token:'scope',limited:true,rows:[
         {file:'A.lean',state:'saved',checked:3,stale:0,review:0},
-        {file:'<B>.lean',state:'stale',checked:0,stale:2,review:0},
+        {file:'<B>.lean',state:'stale',checked:0,stale:2,unverified:1,review:0},
         {file:'C.lean',state:'missing',checked:0,stale:0,review:0},
       ]};
     };
@@ -8143,6 +8143,11 @@ test('project health shows saved coverage, filters files and opens the original 
     assert.equal(d.activeElement,refresh);
     assert.equal(dialog.querySelector('input').value,'B');
     assert.equal(dialog.querySelector('[data-health="stale"]').getAttribute('aria-pressed'),'true');
+    assert.deepEqual([...dialog.querySelectorAll('tbody td')].map(cell=>cell.textContent),
+      ['<B>.lean','Source changed','0','2','1','0','Recheck']);
+    assert.equal(dialog.querySelector('[data-recheck]').textContent,'Recheck');
+    assert.equal(dialog.querySelector('#health-changes').textContent,'Project changes…');
+    assert.equal(dialog.querySelector('#health-build').textContent,'Build project…');
     const file = dialog.querySelector('tbody button');
     assert.equal(file.textContent,'<B>.lean');
     file.click();
@@ -8150,6 +8155,19 @@ test('project health shows saved coverage, filters files and opens the original 
     assert.equal(calls[2].id,1);
     assert.equal(calls[2].token,'scope');
     assert.equal(calls[2].file,undefined);
+    for (const action of ['recheck','changes','build']) {
+      open.click();
+      assert.equal(dialog.querySelector('#health-changes').disabled,true);
+      await new Promise(resolve=>setTimeout(resolve,20));
+      const button = dialog.querySelector(action==='recheck'?'[data-recheck]':'#health-'+action);
+      const before = calls.length;
+      button.click();
+      dialog.querySelector('[data-recheck]').click();
+      await new Promise(resolve=>setTimeout(resolve,20));
+      assert.equal(calls.length,before+1);
+      assert.equal(calls.at(-1).action,action);
+      assert.equal(dialog.open,false);
+    }
   } finally { w.close(); }
 });
 

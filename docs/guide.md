@@ -69,7 +69,7 @@ In an impact graph, choose **Recheck affected proofs**. Review the file order
 and confirm in VS Code. Glitnir checks the whole starting notebook and each
 known downstream notebook once, using recorded dependencies. Partial graphs
 can miss uses. Save your Lean files and rebuild changed Lake imports first.
-Glitnir uses existing compiled imports and never runs `lake build` for you.
+Recheck uses existing compiled imports. It does not rebuild dependencies automatically.
 
 Use **Cancel** in the progress notification to stop. A failed check also
 stops the queue. Completed checks keep their records. Check **Project health**
@@ -92,6 +92,27 @@ the current source and dependencies match the last check.
 A failed check can still have checked claims before the failure.
 Files without records have unknown claim counts. The scan skips
 nested projects, hidden folders and dependencies under `.lake`.
+
+Choose **Recheck** beside a file to check its saved source after confirmation.
+If imports changed, choose **Build project…** first. Confirm only for a trusted
+project. This runs `lake build` locally outside the checker sandbox and can
+download dependencies. Wait for the task to finish before rechecking.
+
+### Compare a project with Git
+
+In **Project health**, choose **Project changes…** and select HEAD, a local
+branch or a recent commit. Glitnir compares saved Lean files and check records
+with that snapshot. It leaves the working tree alone.
+
+A regression means a previously checked claim with the same name and file now has
+`sorry` or extra assumptions. Anonymous examples are excluded. Missing, stale or incomplete records can leave
+the comparison inconclusive. The comparison does not run Lean or verify imports.
+
+Choose a file to see claim changes or open a read-only source diff.
+**Mark reviewed** remembers this exact comparison in your workspace.
+Changing the source, saved results or baseline starts a new review for that file.
+An incomplete scan can omit files, including large Git blobs. The list shows
+up to 200 changed files.
 
 ## Reviewing edits
 
