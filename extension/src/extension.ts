@@ -12,6 +12,7 @@ import {setupAgent} from './agent-setup';
 import {sourceCell, sourceTactic, cellAtLine} from './navigation';
 import {validationCommand} from './validation-command';
 import {markReviewed, ProtectedTheorem, ReviewMarks, ReviewPoint, reviewProgress, reviewSource, updateProtection} from './review';
+import {readSession} from './review-session';
 import {projectHealthSession, projectImpactSession, searchProject} from './project-search';
 import {projectRoot, RecheckPlan} from './project-claims';
 import {runChecks} from './project-recheck';
@@ -204,6 +205,10 @@ export function activate(context: vscode.ExtensionContext) {
     // workspace are included. Match the filename literally, not as a glob.
     const source = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(path.dirname(uri.fsPath), '*'));
     const sourceChanged = (changed: vscode.Uri) => {
+      if (changed.fsPath === uri.fsPath + '.glitnir-session.json') {
+        void panel.webview.postMessage({type: 'reviewSessionChanged'});
+        return;
+      }
       if (changed.fsPath !== uri.fsPath) return;
       void panel.webview.postMessage({type: 'environmentChanged'});
       void panel.webview.postMessage({type: 'sourceChanged'});
@@ -386,7 +391,8 @@ export function activate(context: vscode.ExtensionContext) {
           const progress = reviewProgress(current, stored?.marks ?? []);
           let json: object = {};
           if (action === 'read') {
-            json = {current, previous, token, pins, comparisonId, reviewed: progress.names};
+            const session = previous && await readSession(key, previous.source.sha256, current.sha256, previous.history[0]?.at);
+            json = {current, previous, token, pins, comparisonId, reviewed: progress.names, session};
           } else if (action === 'mark' || action === 'unmark') {
             if (token !== message.body.token) throw new Error('Comparison changed. Refresh Review before marking this item.');
             const marks = progress.update(action, message.body.name);

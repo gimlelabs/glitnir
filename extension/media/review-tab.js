@@ -258,6 +258,32 @@
     if (target) select(target.dataset.claim);
   };
 
+  function showSession(data) {
+    find('.review-session')?.remove();
+    if (data.session) {
+      const session = document.createElement('details');
+      session.className = 'review-session';
+      const heading = document.createElement('summary');
+      heading.textContent = 'Self-reported session · ' + data.session.agent + ' · ' + new Date(data.session.at).toLocaleString();
+      const description = document.createElement('p');
+      description.textContent = data.session.summary;
+      session.append(heading, description);
+      find('.risk').after(session);
+    }
+  }
+
+  let sessionRequest = 0;
+  async function refreshSession() {
+    const id = ++sessionRequest;
+    const version = request;
+    try {
+      const data = await host.reviewPoint('read');
+      if (id === sessionRequest && version === request && data.token === identity && !dirty && !tab.hidden) showSession(data);
+    } catch {
+      if (id === sessionRequest && version === request) find('.review-session')?.remove();
+    }
+  }
+
   function draw(data) {
     const query = find('input')?.value || '';
     const running = data.current.preview?.check?.status === 'running';
@@ -287,6 +313,7 @@
       '</div><div class="review-layout"><aside><input type="search" aria-label="Search all theorems" placeholder="Find a theorem to review or protect">' +
       '<p class="progress-count muted"></p><div class="review-list"></div></aside><article>' +
       '<p>Search for a theorem to protect its statement and monitor its assumptions.</p></article></div>';
+    showSession(data);
     find('[data-save]').disabled = running;
     find('input').value = query;
     find('input').oninput = showQueue;
@@ -355,6 +382,10 @@
   }
 
   window.addEventListener('message', ({data}) => {
+    if (data?.type === 'reviewSessionChanged') {
+      if (!tab.hidden && !dirty) void refreshSession();
+      return;
+    }
     if (data?.type === 'protectedTheorems') pins = data.pins;
     else if (data?.type === 'editorState' && dirty !== data.dirty) {
       dirty = data.dirty;

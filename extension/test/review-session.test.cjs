@@ -1,0 +1,36 @@
+const assert = require('node:assert/strict');
+const {execFileSync} = require('node:child_process');
+const {createHash} = require('node:crypto');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const {test} = require('node:test');
+const {readSession} = require('../../dist/review-session.js');
+
+test('agent report applies only to the exact notebook comparison and cannot follow links', async t => {
+  const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'glitnir-session-')));
+  t.after(() => fs.rm(dir, {recursive:true, force:true}));
+  const file = path.join(dir,'Demo.lean'), report = file + '.glitnir-session.json';
+  const script = path.resolve(__dirname, '../../skills/glitnir-notebooks/scripts/session.py');
+  const run = (...args) => execFileSync(process.env.GLITNIR_BUILD_PYTHON || 'python3', [script, file, ...args], {encoding:'utf8'}).trim();
+  await fs.writeFile(file, 'theorem t : True := by sorry\r\n');
+  const baselineAt = new Date().toISOString();
+  const before = run();
+  assert.equal(before, createHash('sha256').update('theorem t : True := by sorry\n').digest('hex'));
+  await fs.writeFile(file, 'theorem t : True := by trivial\n');
+  const after = run();
+  assert.equal(await readSession(file, before, after, baselineAt), undefined);
+  run('--before', before, '--agent', 'Codex', '--summary', 'Proved t');
+  const session = await readSession(file, before, after, baselineAt);
+  assert.equal(await readSession(file, before, after, new Date(Date.now()+10000).toISOString()), undefined);
+  assert.equal(session.agent, 'Codex');
+  assert.equal(session.summary, 'Proved t');
+  assert.equal(await readSession(file, after, before, baselineAt), undefined);
+  assert.equal(await readSession(file, undefined, after, baselineAt), undefined);
+  await fs.rename(report, report + '.original');
+  await fs.symlink(report + '.original', report);
+  assert.equal(await readSession(file, before, after, baselineAt), undefined);
+  await fs.unlink(report);
+  await fs.writeFile(report, 'invalid');
+  assert.equal(await readSession(file, before, after, baselineAt), undefined);
+});

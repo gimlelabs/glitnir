@@ -8438,3 +8438,26 @@ test('Review keeps the impact origin after a recheck and avoids ambiguous proof 
     assert.equal(d.activeElement, tab.querySelector('[data-impact]'));
   } finally { w.close(); }
 });
+
+test('Review adds a self-reported session without losing focus, warnings or diff context', async () => {
+  const current = projectNotebook(), previous = projectNotebook();
+  previous.cells[4].text = previous.cells[4].text.replace('sorry', 'positivity');
+  const w = await renderSnapshot(current), d = w.document;
+  try {
+    let session;
+    w.glitnirHost.reviewPoint = async () => ({current, previous:{source:previous}, token:'same', session});
+    d.querySelector('[data-mode=review]').click();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const tab = d.querySelector('#review-tab'), input = tab.querySelector('input');
+    const diff = tab.querySelector('.review-diff');
+    input.focus();
+    session = {agent:'Test agent', summary:'<img src=x> Checked', at:'2026-01-01T10:00:00Z'};
+    w.dispatchEvent(new w.MessageEvent('message',{data:{type:'reviewSessionChanged'}}));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(d.activeElement, input);
+    assert.ok(diff.isConnected);
+    assert.match(tab.querySelector('.review-session').textContent, /Test agent.*<img/);
+    assert.equal(tab.querySelector('.review-session img'), null);
+    assert.match(tab.querySelector('article').textContent, /sorryAx/);
+  } finally { w.close(); }
+});

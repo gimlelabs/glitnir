@@ -13,3 +13,4 @@ release/
 .claude/
 .superpowers/
 docs/superpowers/
+*.lean.glitnir-session.json
