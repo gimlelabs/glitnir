@@ -373,7 +373,7 @@ export function activate(context: vscode.ExtensionContext) {
       }
       if (message.type === 'odinRun' && Number.isSafeInteger(message.id)) {
         try {
-          const run = await odin.handle(message.body, cwd, key);
+          const run = await odin.handle(message.body, cwd, key, dirty);
           await replyToPreview(message.id, 200, run);
         } catch (error) {
           await replyToPreview(message.id, 400, {error:error instanceof Error ? error.message : 'Odin unavailable.'});
