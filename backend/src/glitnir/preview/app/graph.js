@@ -102,12 +102,13 @@
   }
 
   function canReviewImpact() {
-    return UI.mode === 'doc' && canSearch(UI.data) && !workbench.heldRendering();
+    return (UI.mode === 'doc' || UI.mode === 'review') && canSearch(UI.data) && !workbench.heldRendering();
   }
 
   function showReviewImpact(map, backToChanges) {
+    const origin = UI.mode;
     Object.assign(UI, {mode:'graph', exploreDerivation:false, exploreHoare:false});
-    displayImpact(map, 'review', backToChanges);
+    displayImpact(map, origin, backToChanges);
   }
 
   async function projectAction(action) {
@@ -115,7 +116,7 @@
       const previous = impact;
       leaveImpact();
       if (previous?.backToChanges) {
-        UI.mode = 'doc';
+        UI.mode = previous.action;
         render();
         previous.backToChanges();
         return;
@@ -188,7 +189,7 @@
       <span class="muted">${map.partial ? 'Partial · ' : ''}Saved checks only</span>
       ${map.historical ? '<span>Earlier graph · Reopen impact for updated results.</span>' :
         '<button type="button" class="secondary" data-act="impact-recheck">Recheck affected proofs</button>'}
-      <button type="button" class="secondary" data-act="impact-back">${impact?.backToChanges ? 'Back to Changes' : 'Back to notebook graph'}</button></div>` : '';
+      <button type="button" class="secondary" data-act="impact-back">${impact?.action === 'review' ? 'Back to Review' : impact?.backToChanges ? 'Back to Changes' : 'Back to notebook graph'}</button></div>` : '';
     return summary + (impactError ? `<p class="warn-text" role="alert">${esc(impactError)}</p>` : '');
   }
 

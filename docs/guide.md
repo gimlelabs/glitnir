@@ -140,6 +140,14 @@ for this workspace and file. Changing the baseline or clearing review
 history keeps protection. Choose **Unprotect** to remove it. Paths use
 recorded references within the notebook and can be incomplete.
 
+**Compare proofs** focuses on the two proof bodies and hides comments.
+Choose **Show full source** to inspect the statements and surrounding text.
+If Glitnir cannot separate both proofs, it keeps the source visible.
+
+In a local Lake project, **Show impact** opens the saved downstream
+dependencies in Explore. They may predate your edits. **Back to Review**
+returns to the selected claim and refreshes its evidence.
+
 ### Changes dialog
 
 **Changes** shares the same baseline as **Review**.

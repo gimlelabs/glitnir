@@ -8365,3 +8365,76 @@ test('review marks reset when an indirect dependency changes under an unchanged 
   snapshot.project_claims[2].uses = [{name:'Demo.alt', in_notebook:true}];
   assert.deepEqual(reviewProgress(reviewSource(snapshot), saved).names, []);
 });
+
+test('Review compares proof bodies and returns from saved impact to the same filtered claim', async () => {
+  const previous = projectNotebook(), current = projectNotebook();
+  previous.cells[4].text = previous.cells[4].text.replace('sorry', 'positivity');
+  const w = await renderSnapshot(current), d = w.document;
+  const tick = () => new Promise(resolve => setTimeout(resolve, 20));
+  try {
+    const calls = [];
+    w.glitnirHost.reviewPoint = async action => {
+      calls.push(action);
+      return {current, previous:{source:previous}, token:'first'};
+    };
+    w.glitnirHost.projectImpact = async body => {
+      calls.push(body.name);
+      return {token:'test', direct:0, indirect:0, edges:[], nodes:[{name:body.name,file:'Demo.lean',distance:0,line:15}]};
+    };
+    d.querySelector('[data-mode=review]').click();
+    await tick();
+    const tab = d.querySelector('#review-tab');
+    const input = tab.querySelector('input');
+    input.value = 'floor';
+    input.dispatchEvent(new w.Event('input'));
+    tab.querySelector('[data-compare]').click();
+    const diff = () => tab.querySelector('.review-diff > .change-columns').textContent;
+    assert.doesNotMatch(diff(), /theorem floor/);
+    assert.match(diff(), /positivity.*sorry/s);
+    tab.querySelector('[data-impact]').click();
+    await tick();
+    assert.match(d.querySelector('.impact-summary').textContent, /Demo.floor.*Back to Review/s);
+    d.querySelector('[data-act=impact-back]').click();
+    await tick();
+    assert.equal(tab.hidden, false);
+    assert.equal(tab.querySelector('input').value, 'floor');
+    assert.equal(d.activeElement, tab.querySelector('[data-impact]'));
+    assert.doesNotMatch(diff(), /theorem floor/);
+    tab.querySelector('[data-compare]').click();
+    assert.match(diff(), /theorem floor/);
+    assert.deepEqual(calls, ['read','Demo.floor','read']);
+  } finally { w.close(); }
+});
+
+test('Review keeps the impact origin after a recheck and avoids ambiguous proof boundaries', async () => {
+  const previous = projectNotebook(), current = projectNotebook();
+  for (const source of [previous,current]) {
+    source.cells[3].text = 'theorem k_pos : let x := 1; x = 1 := by rfl\n';
+  }
+  current.cells[3].text = current.cells[3].text.replaceAll('1','2');
+  const w = await renderSnapshot(current), d = w.document;
+  const tick = () => new Promise(resolve => setTimeout(resolve, 20));
+  try {
+    let comparisonId = 'before';
+    w.glitnirHost.reviewPoint = async () => ({current, previous:{source:previous}, comparisonId});
+    w.glitnirHost.projectImpact = async () => ({token:'test', direct:0, indirect:0, edges:[], nodes:[
+      {name:'Demo.k_pos',file:'Demo.lean',distance:0,line:11}]});
+    d.querySelector('[data-mode=review]').click();
+    await tick();
+    const tab = d.querySelector('#review-tab');
+    const input = tab.querySelector('input');
+    input.value = 'k_pos';
+    input.dispatchEvent(new w.Event('input'));
+    tab.querySelector('.review-row').click();
+    assert.equal(tab.querySelector('[data-compare]'), null);
+    tab.querySelector('[data-impact]').click();
+    await tick();
+    comparisonId = 'after';
+    current.project_claims[0].current = false;
+    d.querySelector('[data-act=impact-back]').click();
+    await tick();
+    assert.equal(tab.querySelector('article h2').textContent, 'Demo.k_pos');
+    assert.match(tab.querySelector('article').textContent, /Recheck required/);
+    assert.equal(d.activeElement, tab.querySelector('[data-impact]'));
+  } finally { w.close(); }
+});
