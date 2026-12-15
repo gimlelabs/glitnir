@@ -118,7 +118,7 @@ body[data-view="review"] :is(.review-nav,.live-bar,.live-follow-control,.noteboo
 #review-tab .risk button, #review-tab .proof-path button { font:13px var(--mono) }
 #review-tab .review-layout { display:grid; grid-template-columns: minmax(245px,26%) minmax(0,1fr); gap:22px; margin-top:14px }
 #review-tab aside { padding-right:14px; border-right:1px solid var(--border); min-width:0 }
-#review-tab input { width:100%; padding:8px; background:var(--paper); color:var(--ink); border:1px solid var(--border); border-radius:6px }
+#review-tab input[type=search] { width:100%; padding:8px; background:var(--paper); color:var(--ink); border:1px solid var(--border); border-radius:6px }
 #review-tab .progress-count { font-size:12px }
 #review-tab .review-list { position:relative; overflow:auto; max-height:57vh }
 #review-tab summary { padding:9px 5px; font-size:13px; font-weight:600; cursor:pointer }
@@ -135,3 +135,6 @@ body[data-view="review"] :is(.review-nav,.live-bar,.live-follow-control,.noteboo
   #review-tab .review-list { max-height:23vh }
   #review-tab .risk { position:static }
 }
+#review-tab .feedback-panel { background:var(--chrome); padding:14px; border-radius:7px }
+#review-tab .feedback-panel textarea { display:block; box-sizing:border-box; width:100%; margin:6px 0 12px; padding:9px; resize:vertical; border:1px solid var(--border); background:var(--paper); color:var(--ink); font:inherit }
+#review-tab textarea[data-handoff] { font:13px/1.5 var(--mono) }

@@ -148,6 +148,12 @@ In a local Lake project, **Show impact** opens the saved downstream
 dependencies in Explore. They may predate your edits. **Back to Review**
 returns to the selected claim and refreshes its evidence.
 
+Choose **Leave feedback** to draft a request for the selected claim.
+Check the handoff preview before choosing **Copy handoff**. It includes
+the notebook filename, claim, saved hashes, check status, assumptions and
+any recorded path to a protected theorem. Paste it into your agent yourself.
+Glitnir sends nothing and discards drafts when you close the preview.
+
 ### Changes dialog
 
 **Changes** shares the same baseline as **Review**.

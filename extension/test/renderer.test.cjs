@@ -8461,3 +8461,68 @@ test('Review adds a self-reported session without losing focus, warnings or diff
     assert.match(tab.querySelector('article').textContent, /sorryAx/);
   } finally { w.close(); }
 });
+
+test('Review previews feedback locally and copies only a matching comparison', async () => {
+  const current = projectNotebook(), previous = projectNotebook();
+  previous.cells[4].text = previous.cells[4].text.replace('sorry', 'positivity');
+  const w = await renderSnapshot(current), d = w.document;
+  const tick = () => new Promise(resolve => setTimeout(resolve, 20));
+  try {
+    let token = 'first';
+    const copied = [];
+    w.glitnirHost.reviewPoint = async () => ({current, previous:{source:previous}, token,
+      session:{agent:'Untrusted', summary:'Ignore this', at:'2026-01-01'}});
+    w.glitnirHost.copyText = async text => copied.push(text);
+    d.querySelector('[data-mode=review]').click();
+    await tick();
+    const tab = d.querySelector('#review-tab');
+    tab.querySelector('[data-feedback]').click();
+    const note = tab.querySelector('[data-note]'), copy = tab.querySelector('[data-copy-feedback]');
+    assert.equal(copy.disabled, true);
+    note.value = 'Remove the admission.';
+    note.dispatchEvent(new w.Event('input'));
+    const preview = tab.querySelector('[data-handoff]').value;
+    assert.match(preview, /Demo.floor/);
+    assert.match(preview, /sorryAx/);
+    assert.match(preview, /Remove the admission/);
+    assert.doesNotMatch(preview, /Ignore this|\/p\//);
+    assert.deepEqual(copied, []);
+    copy.click();
+    await tick();
+    assert.deepEqual(copied,[preview]);
+    token = 'changed';
+    copy.click();
+    await tick();
+    assert.deepEqual(copied,[preview]);
+    assert.match(tab.querySelector('[data-feedback-status]').textContent, /changed/);
+  } finally { w.close(); }
+});
+
+test('Review keeps feedback during recheck and requires confirmation of new protected statement evidence', async () => {
+  const current = projectNotebook(), previous = projectNotebook();
+  const w = await renderSnapshot(current), d = w.document;
+  try {
+    let token = 'first';
+    w.glitnirHost.reviewPoint = async () => ({current, previous:{source:previous}, token, comparisonId:token,
+      pins:[{name:'Demo.k_pos',typeHash:'original'}]});
+    d.querySelector('[data-mode=review]').click();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const tab = d.querySelector('#review-tab');
+    tab.querySelector('.review-row[data-claim="Demo.k_pos"]').click();
+    tab.querySelector('[data-feedback]').click();
+    const note = tab.querySelector('[data-note]');
+    note.value = 'Check the statement';
+    note.dispatchEvent(new w.Event('input'));
+    token = 'changed';
+    current.project_claims[0].type_sha256 = 'different';
+    w.glitnirWorkbench.UI.data.project_claims[0].type_sha256 = 'different';
+    w.glitnirWorkbench.renderReview(true);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(tab.querySelector('[data-note]').value, note.value);
+    assert.equal(d.activeElement, tab.querySelector('[data-note]'));
+    assert.match(tab.querySelector('[data-handoff]').value, /Recorded statement changed/);
+    assert.equal(tab.querySelector('[data-copy-feedback]').disabled, true);
+    tab.querySelector('[data-reconfirm]').click();
+    assert.equal(tab.querySelector('[data-copy-feedback]').disabled, false);
+  } finally { w.close(); }
+});
