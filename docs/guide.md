@@ -154,6 +154,26 @@ the notebook filename, claim, saved hashes, check status, assumptions and
 any recorded path to a protected theorem. Paste it into your agent yourself.
 Glitnir sends nothing and discards drafts when you close the preview.
 
+### Read an Odin Prover run
+
+In **Review**, choose **Open Odin run…**. Paste a Gimle Prover link or run ID
+and enter a Gimle client API key in the VS Code password prompt. The extension
+reads your account, the run and its linked checks from `https://api.gimlelabs.com`.
+It sends no notebook content. The key stays in memory for this preview.
+Choose **Disconnect**, close the preview or run **Glitnir: Disconnect All Odin Runs**
+to forget it. You can disconnect from the Command Palette even with unsaved edits.
+
+**Refresh** reads the latest results. Each attempt shows the proposed proof
+when Glitnir recognizes Odin’s wrapper. Expand **Verification block** to inspect
+the exact Lean block sent to the worker, including generated declarations.
+One attempt can pass while another is queued.
+For Lake runs, Glitnir compares the saved file, project-relative path and Lake
+manifest at refresh. Matching those inputs does not establish that the local
+environment or the theorem is unchanged. Standalone runs have no notebook binding.
+
+The run is read-only. It cannot start agents, apply edits or clear local
+warnings. Use **Check** to verify the notebook itself.
+
 ### Changes dialog
 
 **Changes** shares the same baseline as **Review**.

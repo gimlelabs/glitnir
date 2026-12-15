@@ -87,6 +87,11 @@
       const reply = await request('', {body: id}, 'stopLeanJob');
       return reply.json?.cancelled === true;
     },
+    async odinRun(action) {
+      const reply = await request('', {body:action}, 'odinRun');
+      if (reply.status !== 200) throw new Error(reply.json?.error || 'Odin unavailable.');
+      return reply.json;
+    },
     async reviewPoint(action, token, name) {
       const reply = await request('', {body: {action, token, name, sha256: window.glitnirWorkbench.UI.data.sha256}}, 'reviewPoint');
       if (reply.status !== 200) throw new Error(reply.json?.error || 'Review point unavailable.');

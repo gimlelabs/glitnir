@@ -8579,3 +8579,80 @@ test('Review keeps expanded Lean results on the selected claim through evidence 
     assert.notEqual(d.activeElement, results().querySelector('summary'));
   } finally { w.close(); }
 });
+
+test('Odin shows separate worker attempts without changing Review and drops details on disconnect', async () => {
+  const current = projectNotebook();
+  const w = await renderSnapshot(current), d = w.document;
+  try {
+    w.glitnirHost.reviewPoint = async () => ({current, pins:[], reviewed:[]});
+    const calls = [];
+    w.glitnirHost.odinRun = async action => {
+      calls.push(action);
+      return action === 'disconnect' ? null : {
+        id:'f1e2d3c4',origin:'https://api.gimlelabs.com',login:'reader',theorem:'foo',state:'completed',
+        proposition:'<img src=x>',readAt:Date.now(),matches:false,
+        attempts:[{agent:'First',status:'checked',axioms:[],proofPreview:'by\n  exact h <;> done',block:'<script>bad()</script>'},
+          {agent:'Other',status:'queued'}],
+      };
+    };
+    d.querySelector('[data-mode=review]').click();
+    const settle = () => new Promise(resolve=>setTimeout(resolve,25));
+    await settle();
+    const tab=d.querySelector('#review-tab'), risk=tab.querySelector('.risk').textContent;
+    assert.deepEqual(calls,[]);
+    tab.querySelector('[data-odin-open]').click();
+    await settle();
+    const panel=tab.querySelector('.odin-run');
+    assert.match(panel.textContent,/Worker checked/);
+    assert.equal(panel.querySelector('.odin-proof').textContent,'by\n  exact h <;> done');
+    assert.equal(panel.querySelector('summary').textContent,'Verification block');
+    assert.equal(panel.querySelector('summary').getAttribute('aria-label'),'Verification block for First');
+    assert.equal(panel.querySelector('details').open,false);
+    assert.equal(panel.querySelector('details pre').textContent,'<script>bad()</script>');
+    assert.match(panel.textContent,/Queued/);
+    assert.match(panel.textContent,/independent|Standalone/);
+    assert.equal(panel.querySelector('img,script'),null);
+    assert.equal(tab.querySelector('.risk').textContent,risk);
+    panel.querySelector('[data-odin-refresh]').click();
+    await settle();
+    panel.querySelector('[data-odin-close]').click();
+    await settle();
+    assert.deepEqual(calls,['open','refresh','disconnect']);
+    assert.equal(panel.textContent,'');
+  } finally {w.close();}
+});
+
+test('Odin keeps the expanded check when another agent finishes and handles disconnect during refresh', async () => {
+  const current=projectNotebook(), w=await renderSnapshot(current), d=w.document;
+  try {
+    w.glitnirHost.reviewPoint=async()=>({current,pins:[],reviewed:[]});
+    const result={id:'12345678',origin:'https://api.gimlelabs.com',login:'reader',theorem:'foo',
+      proposition:'True',state:'completed',readAt:Date.now(),attempts:[
+        {agent:'A',checkId:'one',status:'queued'},
+        {agent:'B',checkId:'two',status:'checked',block:'proof B'},
+      ]};
+    w.glitnirHost.odinRun=async()=>result;
+    const settle=()=>new Promise(resolve=>setTimeout(resolve,30));
+    d.querySelector('[data-mode=review]').click();
+    await settle();
+    const tab=d.querySelector('#review-tab');
+    tab.querySelector('[data-odin-open]').click();
+    await settle();
+    assert.equal(tab.querySelector('.odin-proof'),null);
+    assert.match(tab.querySelector('.odin-run').textContent,/Proof preview unavailable/);
+    assert.equal(tab.querySelector('.odin-run details pre').textContent,'proof B');
+    tab.querySelector('.odin-run details').open=true;
+    await settle();
+    result.attempts[0]={agent:'A',checkId:'one',status:'checked',block:'proof A'};
+    tab.querySelector('[data-odin-refresh]').click();
+    await settle();
+    assert.equal(tab.querySelector('.odin-run details[open]').dataset.check,'two');
+    let complete;
+    w.glitnirHost.odinRun=()=>new Promise(resolve=>{complete=resolve;});
+    tab.querySelector('[data-odin-refresh]').click();
+    w.dispatchEvent(new w.MessageEvent('message',{data:{type:'odinDisconnected'}}));
+    complete(result);
+    await settle();
+    assert.equal(tab.querySelector('.odin-run').textContent,'');
+  } finally {w.close();}
+});

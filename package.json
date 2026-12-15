@@ -119,6 +119,11 @@
         "category": "Glitnir"
       },
       {
+        "command": "glitnir.disconnectOdin",
+        "title": "Disconnect All Odin Runs",
+        "category": "Glitnir"
+      },
+      {
         "command": "glitnir.openSettings",
         "title": "Open Settings",
         "category": "Glitnir"

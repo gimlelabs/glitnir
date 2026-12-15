@@ -333,6 +333,103 @@
     if (target) select(target.dataset.claim);
   };
 
+  // Worker observations are separate from the local comparison and its review marks.
+  let odin, odinError = '', readingOdin = false;
+  const odinLabels = {
+    checked:'Worker checked', rejected:'Rejected', queued:'Queued', running:'Checking',
+    interrupted:'Interrupted', waiting:'Awaiting proof', unavailable:'Unavailable', cancelled:'Cancelled', timed_out:'Timed out',
+    no_proof:'No proof', agent_error:'Agent error', project_changed:'Project changed',
+    candidate_too_large:'Candidate too large',
+  };
+
+  function attemptCard(item) {
+    const {agent,status,axioms,block,proofPreview,message,verifier} = item;
+    const label = odinLabels[status] || 'Unknown';
+    const reason = status === 'rejected' && axioms?.includes('sorryAx')
+      ? 'This proof depends on an admission (sorry).' : message;
+    const tone = status === 'checked' ? 'positive' : status === 'rejected' ? 'negative' : '';
+    return '<section class="odin-attempt"><div class="odin-line"><strong>' + esc(agent) +
+      '</strong><span class="odin-label ' + tone + '">' + esc(label) + '</span></div>' +
+      (proofPreview ? '<pre class="odin-proof">' + esc(proofPreview) + '</pre>' :
+        block ? '<p class="muted">Proof preview unavailable. See the verification block below.</p>' : '') +
+      (reason && status !== 'checked' ? '<p>' + esc(reason) + '</p>' : '') +
+      (axioms ? '<p class="muted">Axioms · ' + (axioms.map(esc).join(', ') || 'None reported') + '</p>' : '') +
+      (block ? '<details data-check="' + esc(item.checkId) + '"><summary aria-label="Verification block for ' + esc(agent) + '">Verification block</summary><pre>' + esc(block) + '</pre>' +
+        (verifier ? '<p class="muted">Verifier · ' + esc(verifier) + '</p>' : '') + '</details>' : '') +
+      '</section>';
+  }
+
+  const expandedChecks = new Set();
+  function showOdin() {
+    const panel = find('.odin-run'), open = find('[data-odin-open]');
+    if (!panel || !open) return;
+    open.hidden = Boolean(odin);
+    open.disabled = readingOdin;
+    open.onclick = () => readOdin('open');
+    panel.hidden = !odin && !odinError && !readingOdin;
+    if (!odin) {
+      panel.textContent = readingOdin ? 'Opening Odin run…' : odinError;
+      return;
+    }
+    const {id,login,origin,readAt,attempts,project,sourceSha,matches,theorem,proposition,state} = odin;
+    const matched = project && matches && sourceSha === model.after.sha && !dirty;
+    const context = !project ? 'Standalone run · independent of this notebook' :
+      !sourceSha ? 'Waiting for source evidence' : matched ?
+      'Saved source and Lake manifest matched at refresh' : 'Source or project mismatch · for reference only';
+
+    const pending = attempts.filter(item => ['waiting','queued','running'].includes(item.status)).length;
+    const progress = attempts.length
+      ? (attempts.length - pending) + ' of ' + attempts.length + ' attempts finished'
+      : odinLabels[state] || state.replaceAll('_',' ');
+    panel.innerHTML = '<div class="odin-line"><strong>Odin · ' + esc(theorem) + '</strong>' +
+      '<span class="muted">' + esc(progress) + '</span><button class="secondary" data-odin-refresh>' +
+      (readingOdin ? 'Refreshing…' : 'Refresh') + '</button><button class="secondary" data-odin-close>Disconnect</button></div>' +
+      '<p class="muted">' + esc(login) + ' · ' + esc(origin) + ' · Run ' + esc(id.slice(0,8)) + ' · ' +
+      esc(new Date(readAt).toLocaleTimeString()) + '</p><pre class="odin-goal">' + esc(proposition) + '</pre>' +
+      '<p class="' + (matched || !project ? 'muted' : 'odin-warning') + '">' +
+      (project ? esc(project.name) + ' / ' + esc(project.path) + ' · ' : '') + context + '</p>' +
+      '<div class="odin-attempts">' + attempts.map(attemptCard).join('') + '</div>' +
+      '<p class="muted">Read only · Worker results do not change the notebook’s Lean checks.</p>';
+    panel.querySelectorAll('details').forEach(item => {
+      item.open = expandedChecks.has(item.dataset.check);
+      item.ontoggle = () => {
+        if (!item.isConnected) return;
+        if (item.open) expandedChecks.add(item.dataset.check);
+        else expandedChecks.delete(item.dataset.check);
+      };
+    });
+    const refresh = find('[data-odin-refresh]');
+    refresh.disabled = readingOdin;
+    refresh.onclick = () => readOdin('refresh');
+    find('[data-odin-close]').onclick = () => readOdin('disconnect');
+  }
+
+  let odinRequest = 0;
+  async function readOdin(action) {
+    const id = ++odinRequest;
+    if (action !== 'refresh') expandedChecks.clear();
+    odinError = '';
+    readingOdin = true;
+    showOdin();
+    try {
+      const result = await host.odinRun(action);
+      if (id === odinRequest) odin = result;
+    } catch (error) {
+      if (id === odinRequest) {
+        odin = undefined;
+        odinError = error.message || 'Odin unavailable.';
+      }
+    } finally {
+      if (id === odinRequest) {
+        readingOdin = false;
+        showOdin();
+        if (!tab.hidden && document.activeElement === document.body) {
+          find(odin ? '[data-odin-refresh]' : '[data-odin-open]')?.focus({preventScroll:true});
+        }
+      }
+    }
+  }
+
   function showSession(data) {
     find('.review-session')?.remove();
     if (data.session) {
@@ -380,15 +477,16 @@
     const unchecked = [...after.claims.values()].filter(c => !c.axiom && (!c.status || historical(c))).length;
     const unverified = !uncertain && [...after.claims.values()].some(c => c.current === null);
     tab.innerHTML = '<div class="review-tools"><strong>' + (data.previous ? 'Since baseline · ' + esc(data.previous.source.sha256.slice(0,8)) : 'No review baseline') +
-      '</strong><span>' + guards.size + ' protected</span><button class="secondary" data-save>' +
+      '</strong><button class="secondary" data-odin-open>Open Odin run…</button><span>' + guards.size + ' protected</span><button class="secondary" data-save>' +
       (data.previous ? 'Replace baseline' : 'Set baseline') + '</button></div>' +
       '<div class="risk' + (regression ? ' regression' : '') + '" role="status">' + (warnings.length ? '<strong>Protected theorems need attention</strong>' +
         warnings.map(w => '<div>' + w + '</div>').join('') : '<strong>Saved Lean results</strong>') +
       (incomplete ? ' · ' + esc(incomplete) : '') + (unchecked ? ' · ' + unchecked + ' require a recheck' : '') + (unverified ? ' · Some inputs unverified' : '') +
-      '</div><div class="review-layout"><aside><input type="search" aria-label="Search all theorems" placeholder="Find a theorem to review or protect">' +
+      '</div><div class="odin-run" role="region" aria-label="Odin run" aria-live="polite" hidden></div><div class="review-layout"><aside><input type="search" aria-label="Search all theorems" placeholder="Find a theorem to review or protect">' +
       '<p class="progress-count muted"></p><div class="review-list"></div></aside><article>' +
       '<p>Search for a theorem to protect its statement and monitor its assumptions.</p></article></div>';
     showSession(data);
+    showOdin();
     find('[data-save]').disabled = running;
     find('input').value = query;
     find('input').oninput = showQueue;
@@ -473,6 +571,15 @@
   }
 
   window.addEventListener('message', ({data}) => {
+    if (data?.type === 'odinDisconnected') {
+      ++odinRequest;
+      odin = undefined;
+      readingOdin = false;
+      odinError = '';
+      expandedChecks.clear();
+      showOdin();
+      return;
+    }
     if (data?.type === 'reviewSessionChanged') {
       if (!tab.hidden && !dirty) void refreshSession();
       return;

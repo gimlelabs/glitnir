@@ -12,6 +12,7 @@ import {setupAgent} from './agent-setup';
 import {sourceCell, sourceTactic, cellAtLine} from './navigation';
 import {validationCommand} from './validation-command';
 import {markReviewed, ProtectedTheorem, ReviewMarks, ReviewPoint, reviewProgress, reviewSource, updateProtection} from './review';
+import {OdinSession} from './odin-session';
 import {readSession} from './review-session';
 import {projectHealthSession, projectImpactSession, searchProject} from './project-search';
 import {projectRoot, RecheckPlan} from './project-claims';
@@ -22,6 +23,7 @@ import {acceptDecision, reviewDecision} from './accept-decision';
 const executionSettings = ['pythonPath', 'executionBackend', 'elaborationTimeoutMs', 'memoryLimitMb'];
 
 interface Preview {
+  odin: OdinSession;
   panel: vscode.WebviewPanel;
   backend: Backend;
   uri: vscode.Uri;
@@ -198,7 +200,8 @@ export function activate(context: vscode.ExtensionContext) {
         enableScripts: true, localResourceRoots: [media, ...[...integrations.entries.values()].map(item => item.resources)], retainContextWhenHidden: true,
       });
     } catch (error) { await backend.close(); throw error; }
-    const preview: Preview = {panel, backend, uri, python: environment.python, ready: false, accepting: false};
+    const odin = new OdinSession(context.extensionMode !== undefined && context.extensionMode === vscode.ExtensionMode.Development);
+    const preview: Preview = {odin, panel, backend, uri, python: environment.python, ready: false, accepting: false};
     previews.set(key, preview);
     const gitHistory = new GitHistory(key);
     // Watch the parent so atomic replacements and loose files outside the
@@ -215,6 +218,7 @@ export function activate(context: vscode.ExtensionContext) {
     };
     const sourceEvents = [source.onDidChange(sourceChanged), source.onDidCreate(sourceChanged), source.onDidDelete(sourceChanged)];
     panel.onDidDispose(() => {
+      odin.dispose();
       source.dispose(); sourceEvents.forEach(event => event.dispose());
       previews.delete(key); stop(preview);
     });
@@ -365,6 +369,15 @@ export function activate(context: vscode.ExtensionContext) {
           if (previews.get(key) === preview) void vscode.window.showErrorMessage(String(error));
         }
         await replyToPreview(message.id, status, {cancelled});
+        return;
+      }
+      if (message.type === 'odinRun' && Number.isSafeInteger(message.id)) {
+        try {
+          const run = await odin.handle(message.body, cwd, key);
+          await replyToPreview(message.id, 200, run);
+        } catch (error) {
+          await replyToPreview(message.id, 400, {error:error instanceof Error ? error.message : 'Odin unavailable.'});
+        }
         return;
       }
       if (message.type === 'reviewPoint' && Number.isSafeInteger(message.id)) {
@@ -662,6 +675,12 @@ export function activate(context: vscode.ExtensionContext) {
       else void vscode.window.showInformationMessage('Focus a Glitnir notebook to use its review commands.');
     }));
   }
+  context.subscriptions.push(vscode.commands.registerCommand('glitnir.disconnectOdin', () => {
+    for (const preview of previews.values()) {
+      preview.odin.disconnect();
+      void preview.panel.webview.postMessage({type:'odinDisconnected'});
+    }
+  }));
   context.subscriptions.push(vscode.commands.registerCommand('glitnir.openSettings',
     () => vscode.commands.executeCommand('workbench.action.openSettings', `@ext:${context.extension.id}`)));
   context.subscriptions.push(
