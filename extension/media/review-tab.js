@@ -127,6 +127,7 @@
     button.setAttribute('aria-label', alert ? 'Review — check protected theorems' : 'Review');
   }
 
+  let proofOnly = false, restoreImpact = false;
   let model, identity, selected, signature, request = 0;
   let reviewed = new Set();
   const find = selector => tab.querySelector(selector);
@@ -186,6 +187,7 @@
   }
 
   function showDetail(name) {
+    if (selected !== name) proofOnly = false;
     selected = name;
     const {rows, after, before, parent, guards} = model;
     const row = rows.get(name) || {name, old:before.claims.get(name), next:after.claims.get(name), reason:'Saved theorem'};
@@ -199,7 +201,14 @@
     const pin = guards.has(name);
     const protect = pin || (next?.typeHash && !historical(next));
     const same = old && old.text === next?.text;
-    const evidence = workbench().comparison(row, true, 0, true);
+    // A top-level let in the proposition can contain its own := delimiter.
+    const comparable = old?.value && next?.value && !same &&
+      ![old.head, next.head].some(head => /\blet\b/.test(head));
+    const statementChanged = old?.head !== next?.head || old?.typeHash !== next?.typeHash;
+    const impact = next?.start && (next.status || old?.status) && workbench().canReviewImpact();
+    const bodies = comparable && proofOnly;
+    const comparison = bodies ? {...row, old:{...old, text:old.value}, next:{...next, text:next.value}} : row;
+    const evidence = workbench().comparison(comparison, true, 0, true);
     find('article').innerHTML = '<div class="review-tools"><h2 tabindex="-1">' + esc(name) + '</h2>' +
       (next?.start ? '<button class="secondary" data-jump>Go to line ' + next.start + '</button>' : '') +
       (protect ? '<button class="secondary" data-pin>' + (pin ? 'Unprotect' : 'Protect theorem') + '</button>' : '') +
@@ -209,9 +218,29 @@
       (path.length > 1 ? '<h3>Recorded path to protected theorem</h3><div class="proof-path">' + path.map(link).join(' → ') + '</div>' : '') +
       (affected.length ? '<p>Recorded assumption of ' + affected.map(link).join(' ') + '</p>' : '') +
       (same ? '<p>Source unchanged</p>' : '') +
+      (comparable || impact ? '<div class="review-tools">' +
+        (comparable ? '<button class="secondary" data-compare>' + (bodies ? 'Show full source' : 'Compare proofs') + '</button>' : '') +
+        (impact ? '<button class="secondary" data-impact>Show impact</button><span class="muted" role="status">Saved dependencies may predate this edit</span>' : '') +
+        '</div>' : '') +
+      (bodies ? '<p class="muted">Proof bodies only · comments hidden' +
+        (statementChanged ? ' · Statement or type evidence changed. See full source.' : '') + '</p>' : '') +
       '<div class="review-diff' + (same ? ' same' : '') + '">' + evidence + '</div>' +
       (rows.has(name) ? '<div class="review-tools"><button class="primary" data-mark>' +
         (reviewed.has(name) ? 'Mark unread' : 'Mark reviewed') + '</button><button class="secondary" data-next>Next unread</button></div>' : '');
+    if (comparable) find('[data-compare]').onclick = () => {
+      proofOnly = !proofOnly;
+      showDetail(name);
+      find('[data-compare]').focus();
+    };
+    if (impact) {
+      const control = find('[data-impact]');
+      control.onclick = () => {
+        const version = request;
+        void workbench().traceChange(control, name, after.sha,
+          () => version === request && control.isConnected && !tab.hidden && !dirty,
+          (map, show) => show(map, () => { restoreImpact = true; }));
+      };
+    }
     if (find('[data-jump]')) find('[data-jump]').onclick = () => workbench().showSourceLines(next.start, next.end);
     if (protect) find('[data-pin]').onclick = () => load(pin ? 'unprotect' : 'protect', name);
     if (find('[data-mark]')) {
@@ -266,7 +295,12 @@
       find('[data-save]').textContent = 'Confirm replacing baseline';
       find('[data-save]').onclick = () => load('save');
     };
-    if (!model.rows.has(selected) && !after.claims.has(selected)) selected = (ordered.find(row => !reviewed.has(row.name)) || ordered[0])?.name;
+    if (!model.rows.has(selected) && !after.claims.has(selected)) {
+      if (restoreImpact) {
+        selected = undefined;
+        find('article').textContent = 'This claim is no longer available. Search for another theorem.';
+      } else selected = (ordered.find(row => !reviewed.has(row.name)) || ordered[0])?.name;
+    }
     if (selected) showDetail(selected);
     else showQueue();
   }
@@ -291,15 +325,23 @@
       }
       const data = await host.reviewPoint('read');
       if (id !== request) return;
-      if (comparisonId !== data.comparisonId) {
-        reviewed.clear();
-        selected = undefined;
-      }
+      const changed = comparisonId !== data.comparisonId;
+      if (changed && !restoreImpact) selected = undefined;
       reviewed = new Set(data.reviewed || []);
       comparisonId = data.comparisonId;
       identity = data.token;
       draw(data);
-      if (name) find('[data-pin]')?.focus();
+      tab.inert = dirty;
+      if (restoreImpact) {
+        restoreImpact = false;
+        if (changed && selected) {
+          const note = document.createElement('p');
+          note.setAttribute('role', 'status');
+          note.textContent = 'Comparison updated while viewing impact.';
+          find('article').prepend(note);
+        }
+        (find('[data-impact]') || find('article h2') || find('input')).focus();
+      } else if (name) find('[data-pin]')?.focus();
     } catch (error) {
       if (id !== request) return;
       tab.textContent = String(error) + ' ';

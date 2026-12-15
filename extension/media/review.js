@@ -425,26 +425,22 @@
       column('Reviewed', left, removed, 'removed', before) + column('Saved', right, added, 'added', after) + '</div>' + records + '</details>';
   }
 
-  async function traceChange(button, name, sha, request, identity) {
+  async function traceChange(button, name, sha, active, openImpact) {
     const {UI, canReviewImpact, showReviewImpact} = window.glitnirWorkbench;
     const message = button.nextElementSibling;
     const valid = () => canReviewImpact() && UI.data.sha256 === sha;
-    const outdated = 'Notebook changed. Reopen Changes to refresh.';
+    const outdated = 'Notebook changed. Refresh the comparison.';
     if (!valid()) { message.textContent = outdated; return; }
     if (button.hasAttribute('aria-disabled')) return;
     button.setAttribute('aria-disabled', 'true');
     message.textContent = 'Reading saved checks…';
     try {
       const map = await window.glitnirHost.projectImpact({action:'impact', name});
-      if (request !== version || !dialog.open) return;
+      if (!active()) return;
       if (!valid()) { message.textContent = outdated; return; }
+      if (!map?.nodes?.length) { message.textContent = 'No saved impact available.'; return; }
       message.textContent = 'Saved dependencies may predate this edit';
-      if (!map?.nodes?.length) return;
-      dialog.close();
-      showReviewImpact(map, () => {
-        dialog.showModal();
-        void load('read', identity, button);
-      });
+      openImpact(map, showReviewImpact);
     } catch (error) {
       message.textContent = error.message || 'Could not read saved checks.';
     } finally {
@@ -480,7 +476,14 @@
           '</p><button class="secondary" id="forget-review">Clear review history</button></details>' : '');
       for (const button of list.querySelectorAll('.change-impact')) {
         const change = changes[Number(button.dataset.index)];
-        button.onclick = () => traceChange(button, change.name, current.sha256, request, identity);
+        button.onclick = () => traceChange(button, change.name, current.sha256,
+          () => request === version && dialog.open, (map, show) => {
+            dialog.close();
+            show(map, () => {
+              dialog.showModal();
+              void load('read', identity, button);
+            });
+          });
       }
       $('mark-reviewed').onclick = () => load('save', identity);
       if (previous) $('forget-review').onclick = () => {
@@ -495,7 +498,7 @@
   }
   open.onclick = () => { dialog.showModal(); void load(); };
   document.addEventListener('glitnir-snapshot', event => {
-    Object.assign(window.glitnirWorkbench, {reviewSnapshot, reviewChanges, comparison});
+    Object.assign(window.glitnirWorkbench, {reviewSnapshot, reviewChanges, comparison, traceChange});
     open.hidden = event.detail?.preview?.mode !== 'project';
   });
 })();
