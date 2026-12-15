@@ -171,6 +171,10 @@
     if (active && (active.offsetTop < scroll || active.offsetTop + active.offsetHeight > scroll + list.clientHeight)) {
       list.scrollTop = active.offsetTop - list.clientHeight / 2;
     }
+    updateProgress();
+  }
+
+  function updateProgress() {
     const next = find('[data-next]');
     if (next) {
       const index = filtered.findIndex(row => row.name === selected);
@@ -178,7 +182,7 @@
       next.disabled = !unread;
       next.onclick = () => select(unread.name);
     }
-    find('.progress-count').textContent = reviewed.size + ' of ' + model.ordered.length + ' reviewed this session';
+    find('.progress-count').textContent = reviewed.size + ' of ' + model.ordered.length + ' reviewed';
   }
 
   function showDetail(name) {
@@ -211,12 +215,7 @@
     if (find('[data-jump]')) find('[data-jump]').onclick = () => workbench().showSourceLines(next.start, next.end);
     if (protect) find('[data-pin]').onclick = () => load(pin ? 'unprotect' : 'protect', name);
     if (find('[data-mark]')) {
-      find('[data-mark]').onclick = () => {
-        if (reviewed.has(name)) reviewed.delete(name);
-        else reviewed.add(name);
-        showDetail(name);
-        find('[data-mark]').focus();
-      };
+      find('[data-mark]').onclick = () => load(reviewed.has(name) ? 'unmark' : 'mark', name);
     }
     showQueue();
   }
@@ -267,7 +266,7 @@
       find('[data-save]').textContent = 'Confirm replacing baseline';
       find('[data-save]').onclick = () => load('save');
     };
-    if (!model.rows.has(selected) && !after.claims.has(selected)) selected = ordered[0]?.name;
+    if (!model.rows.has(selected) && !after.claims.has(selected)) selected = (ordered.find(row => !reviewed.has(row.name)) || ordered[0])?.name;
     if (selected) showDetail(selected);
     else showQueue();
   }
@@ -276,13 +275,27 @@
     const id = ++request;
     tab.inert = true;
     try {
-      if (action !== 'read') await host.reviewPoint(action, identity, name);
+      if (action !== 'read') {
+        const result = await host.reviewPoint(action, identity, name);
+        if (id !== request) return;
+        if (action === 'mark' || action === 'unmark') {
+          reviewed = new Set(result.reviewed.filter(item => model.rows.has(item)));
+          const row = find('.review-row[aria-current=true]');
+          if (row) row.firstChild.textContent = (reviewed.has(name) ? '✓ ' : '') + name;
+          find('[data-mark]').textContent = reviewed.has(name) ? 'Mark unread' : 'Mark reviewed';
+          updateProgress();
+          tab.inert = dirty;
+          find('[data-mark]').focus();
+          return;
+        }
+      }
       const data = await host.reviewPoint('read');
       if (id !== request) return;
       if (comparisonId !== data.comparisonId) {
         reviewed.clear();
         selected = undefined;
       }
+      reviewed = new Set(data.reviewed || []);
       comparisonId = data.comparisonId;
       identity = data.token;
       draw(data);

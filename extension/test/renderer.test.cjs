@@ -8253,7 +8253,7 @@ test('Review prioritizes a new admission reaching an unchanged protected theorem
   current.project_claims[0].status = 'admitted';
   const w = await renderSnapshot(current), d = w.document;
   try {
-    w.glitnirHost.reviewPoint = async () => ({current, previous:{source:previous}, pins:[{name:'Demo.k_pos'}]});
+    w.glitnirHost.reviewPoint = async action => ({current, previous:{source:previous}, pins:[{name:'Demo.k_pos'}], reviewed:action === 'mark' ? ['Demo.floor'] : []});
     d.querySelector('[data-mode=review]').click();
     await new Promise(resolve => setTimeout(resolve, 20));
     const tab = d.querySelector('#review-tab');
@@ -8262,6 +8262,7 @@ test('Review prioritizes a new admission reaching an unchanged protected theorem
     assert.match(tab.querySelector('.change-added').textContent, /sorry/);
     assert.match(tab.querySelector('.proof-path').textContent, /Demo.floor.*Demo.k_pos/);
     tab.querySelector('[data-mark]').click();
+    await new Promise(resolve => setTimeout(resolve, 10));
     assert.match(tab.querySelector('.risk').textContent, /sorryAx/);
     d.querySelector('[data-mode=source]').click();
     assert.equal(tab.hidden, true);
@@ -8312,16 +8313,18 @@ test('Review keeps marks across protection changes and confines Next unread to s
   current.project_claims[0].type_sha256 = 'a'.repeat(64);
   const w = await renderSnapshot(current), d = w.document;
   try {
-    let pins = [];
+    let pins = [], reviewed = [];
     w.glitnirHost.reviewPoint = async (action, token, name) => {
       if (action === 'protect') pins = [{name}];
-      return {current, previous:{source:previous}, pins, comparisonId:'same', token:String(pins.length)};
+      if (action === 'mark') reviewed = [name];
+      return {current, previous:{source:previous}, pins, reviewed, comparisonId:'same', token:String(pins.length)};
     };
     d.querySelector('[data-mode=review]').click();
     await new Promise(resolve => setTimeout(resolve, 20));
     const tab = d.querySelector('#review-tab');
     tab.querySelector('[data-claim="Demo.k_pos"]').click();
     tab.querySelector('[data-mark]').click();
+    await new Promise(resolve => setTimeout(resolve, 10));
     tab.querySelector('[data-pin]').click();
     await new Promise(resolve => setTimeout(resolve, 20));
     assert.match(tab.querySelector('.progress-count').textContent, /^1 of/);
@@ -8331,4 +8334,34 @@ test('Review keeps marks across protection changes and confines Next unread to s
     assert.equal(tab.querySelector('[data-next]').disabled, true);
     assert.equal(tab.querySelector('[data-pin]').textContent, 'Unprotect');
   } finally { w.close(); }
+});
+
+test('review marks survive reopening and unrelated edits but track proof text and recorded assumptions', () => {
+  const {reviewProgress, reviewSource} = require('../../dist/review.js');
+  const snapshot = projectNotebook();
+  const load = saved => reviewProgress(reviewSource(snapshot), saved);
+  const original = load([]);
+  const marks = original.update('mark', 'Demo.k_pos');
+  assert.deepEqual(load(marks).names, ['Demo.k_pos']);
+  assert.deepEqual(load(marks).update('unmark', 'Demo.k_pos'), []);
+  snapshot.sha256 = 'b'.repeat(64);
+  snapshot.cells[4].text += '-- another claim';
+  assert.deepEqual(load(marks).names, ['Demo.k_pos']);
+  snapshot.project_claims[0].axioms.push({name:'sorryAx'});
+  assert.deepEqual(load(marks).names, []);
+  snapshot.project_claims[0].axioms.pop();
+  snapshot.cells[3].text += '-- proof changed';
+  assert.deepEqual(load(marks).names, []);
+  assert.throws(() => original.update('mark', ''));
+});
+
+test('review marks reset when an indirect dependency changes under an unchanged theorem', () => {
+  const {reviewProgress, reviewSource} = require('../../dist/review.js');
+  const snapshot = projectNotebook();
+  snapshot.project_claims[0].uses = [{name:'Demo.floor', in_notebook:true}];
+  snapshot.project_claims[1].uses = [{name:'Demo.base', in_notebook:true}];
+  snapshot.project_claims.push({name:'Demo.base', status:'admitted', current:true, axioms:[{name:'sorryAx'}]});
+  const saved = reviewProgress(reviewSource(snapshot), []).update('mark', 'Demo.k_pos');
+  snapshot.project_claims[2].uses = [{name:'Demo.alt', in_notebook:true}];
+  assert.deepEqual(reviewProgress(reviewSource(snapshot), saved).names, []);
 });

@@ -1,3 +1,5 @@
+import {createHash} from 'node:crypto';
+
 /** A user-selected saved-source comparison point, independent of check status. */
 interface ReviewSource {
   project_withheld?: {through_line?: number};
@@ -58,4 +60,50 @@ export function updateProtection(source: ReviewSource, pins: ProtectedTheorem[],
   }
   if (others.length !== pins.length) return pins;
   return [...pins, {name, typeHash: claim.type_sha256}];
+}
+
+export type ReviewMarks = [string, string][];
+
+/** Bind each mark to the evidence the reader saw. Unmapped rows use the full saved source. */
+export function reviewProgress(source: ReviewSource, saved: ReviewMarks) {
+  const cells = new Map(source.cells.filter(cell => cell.claim).map(cell => [cell.claim, cell.text]));
+  const claims = new Map(source.project_claims.map(claim => [claim.name, claim]));
+  // Hash dependencies before their users without recursing down long proofs.
+  const hashes = new Map<string, string>();
+  function fingerprint(name: string): string {
+    const stack = [name];
+    const visiting = new Set<string>();
+    while (stack.length) {
+      const item = stack[stack.length - 1];
+      if (hashes.has(item)) {
+        stack.pop();
+        continue;
+      }
+      const claim = claims.get(item);
+      const uses = claim?.uses?.filter(use => use.in_notebook).map(use => use.name) ?? [];
+      if (!visiting.has(item)) {
+        visiting.add(item);
+        stack.push(...uses.filter(dep => !visiting.has(dep) && !hashes.has(dep)));
+        continue;
+      }
+      const evidence = [cells.get(item) ?? source.sha256, claim, uses.map(dep => hashes.get(dep) ?? source.sha256)];
+      hashes.set(item, createHash('sha256').update(JSON.stringify(evidence)).digest('hex'));
+      visiting.delete(item);
+      stack.pop();
+    }
+    return hashes.get(name)!;
+  }
+  const valid = new Map(saved.filter(([name, hash]) => fingerprint(name) === hash));
+  return {
+    names: [...valid.keys()],
+    update(action: 'mark' | 'unmark', name: string): ReviewMarks {
+      if (typeof name !== 'string' || !name || name.length > 4096) throw new Error('Invalid review item.');
+      const marks = new Map(valid);
+      if (action === 'mark') marks.set(name, fingerprint(name));
+      else marks.delete(name);
+      const entries = [...marks.entries()];
+      if (Buffer.byteLength(JSON.stringify(entries)) > 1_000_000) throw new Error('Review marks exceed 1 MB.');
+      return entries;
+    },
+  };
 }

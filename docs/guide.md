@@ -127,8 +127,11 @@ and return to **Review**. Start with **Check first**, then follow a recorded
 path to a protected theorem. A proof can inherit an admission or an axiom
 even when its own source is unchanged.
 
-**Go to line** opens the saved source. **Mark reviewed** tracks your place
-for this comparison while the preview is open. It leaves warnings in place.
+**Go to line** opens the saved source. **Mark reviewed** saves your place
+in this workspace. Reopen Review to resume at the first unread item.
+Changes to a proof or its recorded evidence reset that mark. Rows without
+a mapped claim reset on any saved edit. Replacing or clearing the baseline
+clears all marks. Marking a proof reviewed leaves warnings in place.
 **Next unread** follows the current search. Run a full check when only part
 of the notebook was checked. Unverified inputs still need investigation.
 
