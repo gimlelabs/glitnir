@@ -8,7 +8,7 @@ const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const digest = /^[0-9a-f]{64}$/;
 const sha = (data: string | Buffer) => createHash('sha256').update(data).digest('hex');
 const standard = new Set(['propext', 'Classical.choice', 'Quot.sound']);
-const production = 'https://api.gimlelabs.com';
+export const production = 'https://api.gimlelabs.com';
 
 export function odinTarget(input: string, development = false) {
   const local = /^(http:\/\/127\.0\.0\.1:([1-9]\d{0,4}))\/v1\/odin\/runs\/([a-f0-9-]+)$/i.exec(input);
@@ -79,10 +79,10 @@ interface Attempt {
   verifier?: string;
 }
 
-export async function readOdin(target: ReturnType<typeof odinTarget>, key: string, signal: AbortSignal, fetcher = fetch) {
-  const get = async (route: string) => {
+function odinReader(origin:string, key:string, signal:AbortSignal, fetcher:typeof fetch) {
+  return async (route: string) => {
     try {
-      return await boundedJson(await fetcher(target.origin + route, {
+      return await boundedJson(await fetcher(origin + route, {
         method:'GET', redirect:'error', credentials:'omit', cache:'no-store', signal,
         headers:{Authorization:'Bearer ' + key, Accept:'application/json'},
       }));
@@ -91,9 +91,19 @@ export async function readOdin(target: ReturnType<typeof odinTarget>, key: strin
       throw new OdinError('Could not read Odin. Check your connection and try again.');
     }
   };
+}
+
+export async function odinAccount(origin:string, key:string, signal:AbortSignal, fetcher=fetch) {
+  const get = odinReader(origin,key,signal,fetcher);
   const account = await get('/v1/me');
   const login = field(account.login,128,/^[^\n\t]+$/);
   const owner = field(account.id,128);
+  return {login,owner};
+}
+
+export async function readOdin(target: ReturnType<typeof odinTarget>, key: string, signal: AbortSignal, fetcher = fetch) {
+  const get = odinReader(target.origin,key,signal,fetcher);
+  const {login,owner} = await odinAccount(target.origin,key,signal,fetcher);
   const run = await get('/v1/odin/runs/' + target.id);
   requireField(run.id === target.id && Array.isArray(run.attempts) && run.attempts.length <= 4);
   const theorem = field(run.theorem,80,/^[a-zA-Z][a-zA-Z0-9_]*$/);
@@ -163,4 +173,50 @@ export async function notebookMatch(run: Awaited<ReturnType<typeof readOdin>>, f
       sha(await readSaved(path.join(root,'lake-manifest.json'))) === run.project.manifest_sha256 &&
       sha(await readSaved(file)) === run.sourceSha;
   } catch { return false; }
+}
+
+/** Standalone arithmetic only. Never include a notebook prefix or infer section variables. */
+export function odinGoal(saved: Buffer, selection: {name:unknown; sha:unknown; line:unknown}) {
+  if (sha(saved) !== selection.sha) throw new Error('Notebook changed. Refresh Review first.');
+  const unsupported = new Error('Ask Odin supports one-line arithmetic goals with at most one Nat binder. Use Leave feedback to copy a handoff.');
+  if (typeof selection.line !== 'number' || !Number.isSafeInteger(selection.line)) throw unsupported;
+  const line = saved.toString('utf8').split(/\r?\n/)[selection.line - 1];
+  const declaration = /^(?:theorem|lemma) +([A-Za-z][A-Za-z0-9_]{0,79}) +(.+)$/.exec(line);
+  if (!declaration || declaration[1] !== selection.name) throw unsupported;
+  const [,theorem,signature] = declaration;
+  const parts = /^(?:\(([a-z]) *: *Nat\) *)?: *([^:]+) :=/.exec(signature);
+  if (!parts) throw unsupported;
+  const [,binder,body] = parts;
+  const expression = body.trim();
+  const arithmetic = binder ? expression.replace(/\b[a-z]\b/g, token => token === binder ? '0' : token) : expression;
+  if (!/^[0-9 ()+*%^=<>≤≥≠∨∧-]+$/.test(arithmetic) || !/[=<>≤≥≠]/.test(arithmetic) || arithmetic.includes('--')) throw unsupported;
+  const proposition = binder ? '∀ ' + binder + ' : Nat, ' + expression : expression;
+  if (proposition.length > 1500) throw unsupported;
+  return {theorem,proposition};
+}
+
+export function odinRequest(goal: ReturnType<typeof odinGoal>, options: {agents:unknown; seconds:unknown}, id:string) {
+  const agents = typeof options.agents === 'string' ? options.agents.split(',').map(name => name.trim()) : [];
+  const seconds = options.seconds;
+  if (!agents.length || agents.length > 4 || new Set(agents).size !== agents.length ||
+      agents.some(name => !/^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/.test(name))) {
+    throw new Error('Enter one to four distinct runner agent names, separated by commas.');
+  }
+  if (typeof seconds !== 'number' || !Number.isInteger(seconds) || seconds < 5 || seconds > 300) {
+    throw new Error('Choose 5 to 300 seconds per attempt.');
+  }
+  return {request_id:id,theorem:goal.theorem,proposition:goal.proposition,agents,attempt_timeout_seconds:seconds};
+}
+
+export async function submitOdin(origin:string, key:string, request:ReturnType<typeof odinRequest>, signal:AbortSignal, fetcher=fetch) {
+  try {
+    const response = await fetcher(origin + '/v1/odin/runs', {
+      method:'POST', redirect:'error', credentials:'omit', cache:'no-store', signal,
+      headers:{Authorization:'Bearer ' + key, 'Content-Type':'application/json'}, body:JSON.stringify(request),
+    });
+    const data = await boundedJson(response);
+    return field(data.id,36,uuid);
+  } catch {
+    throw new OdinError('Submission unconfirmed. Check Odin before starting another run. Request ' + request.request_id);
+  }
 }

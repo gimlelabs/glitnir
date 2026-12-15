@@ -281,7 +281,8 @@
       (next?.start ? '<button class="secondary" data-jump>Go to line ' + next.start + '</button>' : '') +
       (protect ? '<button class="secondary" data-pin>' + (pin ? 'Unprotect' : 'Protect theorem') + '</button>' : '') +
       (next?.start || old?.start ? '<button class="secondary" data-feedback aria-expanded="false">Leave feedback</button>' : '') +
-      '</div><div class="feedback-panel" hidden>' +
+      (next?.start && !next.axiom ? '<button class="secondary" data-ask aria-expanded="false">Ask Odin…</button>' : '') +
+      '</div><div class="odin-draft" role="region" aria-label="Ask Odin" hidden></div><div class="feedback-panel" hidden>' +
       '<label>Request for your agent<textarea data-note rows="2" maxlength="4000"></textarea></label>' +
       '<label>Handoff preview<textarea data-handoff rows="8" readonly></textarea></label>' +
       '<label hidden><input type="checkbox" data-reconfirm> The comparison changed. I reviewed the updated handoff.</label>' +
@@ -301,6 +302,7 @@
       '<div class="review-diff' + (same ? ' same' : '') + '">' + evidence + '</div>' +
       (rows.has(name) ? '<div class="review-tools"><button class="primary" data-mark>' +
         (reviewed.has(name) ? 'Mark unread' : 'Mark reviewed') + '</button><button class="secondary" data-next>Next unread</button></div>' : '');
+    askOdin(name, after.sha, next);
     if (find('[data-feedback]')) feedback(row, path, reopenFeedback);
     if (comparable) find('[data-compare]').onclick = () => {
       proofOnly = !proofOnly;
@@ -334,6 +336,47 @@
   };
 
   // Worker observations are separate from the local comparison and its review marks.
+  function askOdin(name, sha, claim) {
+    const button = find('[data-ask]'), panel = find('.odin-draft');
+    if (!button) return;
+    button.hidden = Boolean(odin) || readingOdin;
+    button.onclick = async () => {
+      if (!panel.hidden) {
+        panel.hidden = true;
+        button.setAttribute('aria-expanded','false');
+        button.focus();
+        return;
+      }
+      button.setAttribute('aria-expanded','true');
+      panel.hidden = false;
+      panel.textContent = 'Preparing goal…';
+      try {
+        const {commands,cellEntries} = workbench();
+        const line = commands(cellEntries(claim)).find(command => command.body.length)?.body[0][0];
+        const goal = await host.odinRun({kind:'preview', name, sha, line});
+        if (!panel.isConnected || panel.hidden || odin || readingOdin) return;
+        panel.innerHTML = '<strong>Ask Odin · ' + esc(goal.theorem) + '</strong>' +
+          '<pre class="odin-proof">' + esc(goal.proposition) + '</pre>' +
+          '<div class="odin-options"><label>Runner agents<input data-agents required placeholder="Codex, Local" maxlength="140"></label>' +
+          '<label>Seconds per agent<input data-seconds required type="number" min="5" max="300" value="60"></label></div>' +
+          '<p>Use the exact names of up to four agents on your configured Odin runner. Separate names with commas.</p>' +
+          '<p class="muted">Only the goal, name and run settings are shared. Standalone Lean may interpret notation differently.</p>' +
+          '<button class="primary" data-send-ask>Continue…</button> <button class="secondary" data-dismiss-ask>Cancel</button>';
+        const agents = panel.querySelector('[data-agents]');
+        const seconds = panel.querySelector('[data-seconds]');
+        agents.focus();
+        panel.querySelector('[data-dismiss-ask]').onclick = () => button.click();
+        panel.querySelector('[data-send-ask]').onclick = () => {
+          if (!agents.reportValidity()) return;
+          if (!seconds.reportValidity()) return;
+          void readOdin({kind:'ask',name,sha,line,agents:agents.value,seconds:seconds.valueAsNumber});
+        };
+      } catch (error) {
+        panel.textContent = error.message;
+      }
+    };
+  }
+
   let odin, odinError = '', readingOdin = false;
   const odinLabels = {
     checked:'Worker checked', rejected:'Rejected', queued:'Queued', running:'Checking',
@@ -363,6 +406,15 @@
   function showOdin() {
     const panel = find('.odin-run'), open = find('[data-odin-open]');
     if (!panel || !open) return;
+    const ask = find('[data-ask]');
+    if (ask) {
+      ask.hidden = Boolean(odin) || readingOdin;
+      find('.odin-draft').querySelectorAll('button,input').forEach(el => { el.disabled = readingOdin; });
+      if (odin) {
+        ask.setAttribute('aria-expanded','false');
+        find('.odin-draft').hidden = true;
+      }
+    }
     open.hidden = Boolean(odin);
     open.disabled = readingOdin;
     open.onclick = () => readOdin('open');
@@ -384,12 +436,12 @@
     panel.innerHTML = '<div class="odin-line"><strong>Odin · ' + esc(theorem) + '</strong>' +
       '<span class="muted">' + esc(progress) + '</span><button class="secondary" data-odin-refresh>' +
       (readingOdin ? 'Refreshing…' : 'Refresh') + '</button><button class="secondary" data-odin-close>Disconnect</button></div>' +
-      '<p class="muted">' + esc(login) + ' · ' + esc(origin) + ' · Run ' + esc(id.slice(0,8)) + ' · ' +
+      '<p class="muted">' + esc(login) + ' · ' + esc(origin) + ' · Run ' + esc(id) + ' · ' +
       esc(new Date(readAt).toLocaleTimeString()) + '</p><pre class="odin-goal">' + esc(proposition) + '</pre>' +
       '<p class="' + (matched || !project ? 'muted' : 'odin-warning') + '">' +
       (project ? esc(project.name) + ' / ' + esc(project.path) + ' · ' : '') + context + '</p>' +
       '<div class="odin-attempts">' + attempts.map(attemptCard).join('') + '</div>' +
-      '<p class="muted">Read only · Worker results do not change the notebook’s Lean checks.</p>';
+      '<p class="muted">Refresh to check progress. Worker results do not change the notebook’s Lean checks.</p>';
     panel.querySelectorAll('details').forEach(item => {
       item.open = expandedChecks.has(item.dataset.check);
       item.ontoggle = () => {
@@ -406,11 +458,13 @@
 
   let odinRequest = 0;
   async function readOdin(action) {
+    if (action?.kind === 'ask' && (readingOdin || odin)) return;
     const id = ++odinRequest;
     if (action !== 'refresh') expandedChecks.clear();
     odinError = '';
     readingOdin = true;
     showOdin();
+    if (action?.kind === 'ask') find('.odin-run').textContent = 'Waiting for Odin confirmation and results…';
     try {
       const result = await host.odinRun(action);
       if (id === odinRequest) odin = result;
@@ -423,6 +477,7 @@
       if (id === odinRequest) {
         readingOdin = false;
         showOdin();
+        if (action?.kind === 'ask' && (odin || odinError)) find('.odin-run')?.scrollIntoView?.({block:'center'});
         if (!tab.hidden && document.activeElement === document.body) {
           find(odin ? '[data-odin-refresh]' : '[data-odin-open]')?.focus({preventScroll:true});
         }
@@ -510,6 +565,9 @@
     const editing = find('[data-note]');
     const restoreNote = editing && document.activeElement === editing && action === 'read';
     const openNote = editing && !find('.feedback-panel').hidden && action === 'read';
+    const draft = action === 'read' && find('.odin-draft:not([hidden])');
+    const askButton = draft && find('[data-ask]');
+    const draftFocus = draft && draft.contains(document.activeElement) && document.activeElement;
     const origin = selected;
     const results = find('.change-evidence details');
     const keepResults = action === 'read' && results?.open;
@@ -533,11 +591,17 @@
       const data = await host.reviewPoint('read');
       if (id !== request) return;
       const changed = comparisonId !== data.comparisonId;
-      if (changed && !restoreImpact && !openNote && !keepResults) selected = undefined;
+      const keepDraft = draft && !odin && model.after.sha === data.current.sha256;
+      if (changed && !keepDraft && !restoreImpact && !openNote && !keepResults) selected = undefined;
       reviewed = new Set(data.reviewed || []);
       comparisonId = data.comparisonId;
       identity = data.token;
       draw(data, openNote ? origin : undefined);
+      if (keepDraft && origin === selected && find('[data-ask]')) {
+        find('[data-ask]').replaceWith(askButton);
+        find('.odin-draft').replaceWith(draft);
+        showOdin();
+      }
       const refreshed = keepResults && origin === selected && find('.change-evidence details');
       if (refreshed) refreshed.open = true;
       tab.inert = dirty;
@@ -552,7 +616,8 @@
         (find('[data-impact]') || find('article h2') || find('input')).focus();
       } else if (name) find('[data-pin]')?.focus();
       else if (!tab.hidden && document.activeElement === document.body && origin === selected) {
-        if (focusResults && refreshed) refreshed.querySelector('summary').focus({preventScroll:true});
+        if (draftFocus && draftFocus.isConnected) draftFocus.focus({preventScroll:true});
+        else if (focusResults && refreshed) refreshed.querySelector('summary').focus({preventScroll:true});
         else if (restoreNote && find('[data-note]')) {
           find('[data-note]').focus({preventScroll:true});
           find('[data-note]').setSelectionRange(editing.selectionStart, editing.selectionEnd);

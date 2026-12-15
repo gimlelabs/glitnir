@@ -143,3 +143,83 @@ test('Odin displays the whole proof term while keeping the original verification
     }
   }
 });
+
+test('Ask Odin closes a simple Nat binder and refuses stale or ambiguous source', () => {
+  const {odinGoal}=require('../../dist/odin');
+  const source='-- private\ntheorem square (n : Nat) : n * n % 4 = 0 ∨ n * n % 4 = 1 := by\n  sorry';
+  const goal=(text,hash=sha(text),line=2)=>odinGoal(Buffer.from(text),{name:'square',sha:hash,line});
+  assert.deepEqual(goal(source),{theorem:'square',proposition:'∀ n : Nat, n * n % 4 = 0 ∨ n * n % 4 = 1'});
+  assert.throws(()=>goal('/-!\ntheorem square : 1 = 2 := by sorry\n-/\ntheorem square\n : True := by trivial',undefined,4),/handoff/);
+  assert.throws(()=>goal(source,sha('old')),/changed/);
+  for(const text of [source.replace('n * n','nn'),source.replace('n * n','n2'),source.replace('n * n','oddSum n'),source.replace('Nat','Real'),
+    source.replace('n * n','n\n * n'),source.replace('n * n','n -- hidden'),source.replace('n * n','2'.repeat(1501))]){
+    assert.throws(()=>goal(text),/handoff/);
+  }
+  assert.equal(goal('lemma square : 1 + 1 = 2 := by decide',undefined,1).proposition,'1 + 1 = 2');
+});
+
+test('Ask Odin sends only the previewed standalone request to the fixed API', async () => {
+  const {odinRequest,submitOdin}=require('../../dist/odin');
+  const goal={theorem:'square',proposition:'2 * 2 = 4'};
+  const id=randomUUID(), request=odinRequest(goal,{agents:'A, B',seconds:60,source:'private'},randomUUID());
+  assert.deepEqual(Object.keys(request).sort(),['agents','attempt_timeout_seconds','proposition','request_id','theorem']);
+  for(const agents of ['','A,A','a,b,c,d,e','A/B','A,']) assert.throws(()=>odinRequest(goal,{agents,seconds:60},id));
+  for(const seconds of [0,301,6.1,'30']) assert.throws(()=>odinRequest(goal,{agents:'A',seconds},id));
+  const result=await submitOdin(odinTarget(id).origin,'key',request,new AbortController().signal,async(url,options)=>{
+    assert.equal(url,'https://api.gimlelabs.com/v1/odin/runs');
+    assert.equal(options.method,'POST');
+    assert.equal(options.redirect,'error');
+    assert.deepEqual(JSON.parse(options.body),request);
+    return Response.json({id},{status:202});
+  });
+  assert.equal(result,id);
+});
+
+test('Ask Odin requires confirmation on unchanged trusted source and reuses an uncertain POST', async t => {
+  const Module=require('node:module'), fs=require('node:fs/promises'), path=require('node:path');
+  const dir=await fs.realpath(await fs.mkdtemp(path.join(require('node:os').tmpdir(),'ask-')));
+  const file=path.join(dir,'Notebook.lean'), source='theorem square : 2 * 2 = 4 := by decide';
+  await fs.writeFile(file,source);
+  t.after(()=>fs.rm(dir,{force:true,recursive:true}));
+  let confirm, dirty=false;
+  const vscode={workspace:{isTrusted:true}, CancellationTokenSource:class {cancel(){} dispose(){}},
+    window:{showInputBox:async()=>'gimle_'+'a'.repeat(43),showWarningMessage:async(_,opts)=>{
+      assert.match(opts.detail,/reader · https:\/\/api.gimlelabs.com/);
+      return confirm();
+    }}};
+  const original=Module._load;
+  Module._load=function(name,...args){ return name==='vscode' ? vscode : original.call(this,name,...args); };
+  let OdinSession;
+  try { ({OdinSession}=require('../../dist/odin-session')); } finally { Module._load=original; }
+  const posts=[], id=randomUUID();
+  t.mock.method(global,'fetch',async(url,options)=>{
+    if (url.endsWith('/me')) return Response.json({login:'reader',id:'user'});
+    if (options.method==='POST') {
+      posts.push(JSON.parse(options.body));
+      if (posts.length===1) throw new Error('dropped');
+      return Response.json({id},{status:202});
+    }
+    throw new Error('read failed');
+  });
+  const session=new OdinSession(false);
+  const ask=()=>session.handle({kind:'ask',sha:sha(source),line:1,name:'square',agents:'A',seconds:60},dir,file,()=>dirty);
+  confirm=()=>undefined;
+  assert.equal(await ask(),null);
+  confirm=()=>{dirty=true;return 'Start run';};
+  await assert.rejects(ask(),/Save/);
+  dirty=false;
+  confirm=()=>{vscode.workspace.isTrusted=false;return 'Start run';};
+  assert.equal(await ask(),null);
+  vscode.workspace.isTrusted=true;
+  confirm=async()=>{await fs.writeFile(file,source+' ');return 'Start run';};
+  await assert.rejects(ask(),/changed/);
+  await fs.writeFile(file,source);
+  assert.equal(posts.length,0);
+  confirm=()=>'Start run';
+  await assert.rejects(ask(),/unconfirmed/);
+  await assert.rejects(ask(),new RegExp(id));
+  assert.deepEqual(posts[0],posts[1]);
+  confirm=()=>{session.dispose(); return 'Start run';};
+  assert.equal(await ask(),null);
+  assert.equal(posts.length,2);
+});

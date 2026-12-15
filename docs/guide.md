@@ -154,6 +154,26 @@ the notebook filename, claim, saved hashes, check status, assumptions and
 any recorded path to a protected theorem. Paste it into your agent yourself.
 Glitnir sends nothing and discards drafts when you close the preview.
 
+### Ask Odin for a proof
+
+Select a theorem in **Review** and choose **Ask Odin…**. This first version
+supports one-line arithmetic statements with a simple name and at most one
+single-letter natural number argument, such as `theorem square (n : Nat) : n * n ≥ 0 := by`.
+For goals that need imports, local definitions or more binders, use **Leave feedback**
+to copy a handoff.
+
+Check the standalone goal, enter up to four agent names from your configured
+Odin runner and choose 5–300 seconds per agent. **Continue** asks for your
+Gimle client key and shows the account and destination. **Start run** sends
+the theorem name, proposition, agent names, timeout and request ID. It can
+start paid work. No proof, other notebook text or project files are sent.
+
+Use **Refresh** to see attempts. Standalone Lean can interpret notation
+differently from your project. A worker check leaves the notebook and its
+local warnings unchanged. Save the run ID to reopen it later. Disconnecting
+does not stop remote work. If submission is uncertain, check Odin before
+trying again. Identical requests in the same preview reuse the same run ID.
+
 ### Read an Odin Prover run
 
 In **Review**, choose **Open Odin run…**. Paste a Gimle Prover link or run ID
@@ -171,7 +191,7 @@ For Lake runs, Glitnir compares the saved file, project-relative path and Lake
 manifest at refresh. Matching those inputs does not establish that the local
 environment or the theorem is unchanged. Standalone runs have no notebook binding.
 
-The run is read-only. It cannot start agents, apply edits or clear local
+Opening an existing run is read-only. It cannot start agents, apply edits or clear local
 warnings. Use **Check** to verify the notebook itself.
 
 ### Changes dialog
