@@ -22,7 +22,7 @@ export function previewHtml(webview: vscode.Webview, media: vscode.Uri, atlasPos
       + (integration.scripts ?? []).map(name => `<script nonce="${nonce}" src="${asset(name)}"></script>`).join('');
   }).join('');
   html = html.replace('<!-- extension scripts -->', () => pluginAssets);
-  html = html.replace('<!-- host scripts -->', script('bridge.js') + script('review.js'));
+  html = html.replace('<!-- host scripts -->', script('bridge.js') + script('review.js') + script('review-tab.js'));
   if (atlasPosition) {
     html = html.replace('</head>', () => `<meta name="atlas-position" content="${encodeURIComponent(atlasPosition)}"></head>`);
   }

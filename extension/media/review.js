@@ -288,7 +288,7 @@
       const record = records.get(name);
       const assumptions = record?.axioms?.map(a => a.name).sort();
       const dependencies = record?.uses?.map(use => use.name).sort();
-      claims.set(name, {text, ...parts, assumptions, dependencies, status:record?.status, current:record?.current,
+      claims.set(name, {text, ...range, localUses:record?.uses?.filter(use => use.in_notebook).map(use => use.name), ...parts, assumptions, dependencies, status:record?.status, current:record?.current,
         typeHash:record?.type_sha256, kernel:record?.kernel_statement, shortened:record?.kernel_statement_shortened,
         truncated:record?.uses_truncated, skipped:record?.not_rechecked});
       for (let n = range.start; n <= range.end; n++) lines.delete(n);
@@ -364,7 +364,7 @@
     return {removed, added, before, after};
   }
 
-  function comparison(change, expanded, index) {
+  function comparison(change, expanded, index, focused = false) {
     const {esc} = window.glitnirWorkbench;
     const left = change.old?.text.split('\n') || [], right = change.next?.text.split('\n') || [];
     const {removed, added, before, after} = changedLines(left, right);
@@ -411,13 +411,15 @@
     }
     const freshness = entry => !entry?.status ? 'No saved check' : entry.skipped ? 'Not rechecked' :
       entry.current === false ? 'Out of date' : entry.current === true ? 'Current' : 'Inputs unverified';
-    const impact = change.next && (change.next.status || change.old?.status) && window.glitnirWorkbench.canReviewImpact()
+    const impact = !focused && change.next && (change.next.status || change.old?.status) && window.glitnirWorkbench.canReviewImpact()
       ? '<p class="change-action"><button type="button" class="secondary change-impact" data-index="' + index + '" aria-label="Show impact of ' +
         esc(change.name) + '">Show impact</button> <span role="status">Saved dependencies may predate this edit</span></p>' : '';
     const records = change.old?.status || change.next?.status
       ? '<div class="change-evidence"><p class="muted">Reviewed · ' + freshness(change.old) + ' &nbsp; / &nbsp; Saved · ' + freshness(change.next) + '</p>' + differences.map(item => '<p>' + item + '</p>').join('') +
         '<details><summary>Recorded Lean results</summary><div class="change-columns"><section><h4>Reviewed</h4>' + evidence(change.old) +
         '</section><section><h4>Saved</h4>' + evidence(change.next) + '</section></div></details></div>' : '';
+    if (focused) return '<div class="change-columns">' +
+      column('Baseline', left, removed, 'removed', before) + column('Saved', right, added, 'added', after) + '</div>' + records;
     return '<details class="change-card"' + (expanded ? ' open' : '') + '><summary><strong>' + esc(change.name) +
       '</strong><span class="change-tags">' + tags + '</span></summary>' + impact + '<div class="change-columns">' +
       column('Reviewed', left, removed, 'removed', before) + column('Saved', right, added, 'added', after) + '</div>' + records + '</details>';
@@ -493,7 +495,7 @@
   }
   open.onclick = () => { dialog.showModal(); void load(); };
   document.addEventListener('glitnir-snapshot', event => {
-    Object.assign(window.glitnirWorkbench, {reviewSnapshot, reviewChanges});
+    Object.assign(window.glitnirWorkbench, {reviewSnapshot, reviewChanges, comparison});
     open.hidden = event.detail?.preview?.mode !== 'project';
   });
 })();

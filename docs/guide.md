@@ -121,6 +121,26 @@ up to 200 changed files.
 
 ## Reviewing edits
 
+In VS Code, choose **Review → Set baseline** before an edit. Search for the
+main theorem and choose **Protect theorem**. After the edit, run **Check**
+and return to **Review**. Start with **Check first**, then follow a recorded
+path to a protected theorem. A proof can inherit an admission or an axiom
+even when its own source is unchanged.
+
+**Go to line** opens the saved source. **Mark reviewed** tracks your place
+for this comparison while the preview is open. It leaves warnings in place.
+**Next unread** follows the current search. Run a full check when only part
+of the notebook was checked. Unverified inputs still need investigation.
+
+Protection remembers the theorem name and recorded statement fingerprint
+for this workspace and file. Changing the baseline or clearing review
+history keeps protection. Choose **Unprotect** to remove it. Paths use
+recorded references within the notebook and can be incomplete.
+
+### Changes dialog
+
+**Changes** shares the same baseline as **Review**.
+
 In a project notebook, read the saved file and choose **Changes → Mark notebook
 reviewed**. After you or an agent saves edits, reopen **Changes** to compare
 claims with that version. Expand a row to compare source, assumptions and

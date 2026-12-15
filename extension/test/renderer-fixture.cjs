@@ -9,7 +9,7 @@ function rendererScripts(media, {katex = false, bridge = false, extensions = []}
   const scripts = [];
   for (const match of html.matchAll(/<!-- host scripts -->|<!-- extension scripts -->|<script src="\/([^"]+)"><\/script>/g)) {
     if (match[0] === '<!-- extension scripts -->') scripts.push(...extensions);
-    else if (match[1] === undefined) { if (bridge) scripts.push('bridge.js', 'review.js'); }
+    else if (match[1] === undefined) { if (bridge) scripts.push('bridge.js', 'review.js', 'review-tab.js'); }
     else if (katex || !match[1].startsWith('katex/')) scripts.push(match[1]);
   }
   return scripts;

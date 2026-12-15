@@ -6149,7 +6149,7 @@ for (const browser of [false, true]) {
       assert.equal(d.getElementById('location').hidden, true);
       assert.equal(d.getElementById('location').textContent, '');
       assert.deepEqual([...header.children].map(el => el.className), ['brand', 'seg view-switcher', 'bar-right', 'header-status-row']);
-      assert.deepEqual([...d.querySelector('.view-switcher').querySelectorAll('button')].map(b => b.textContent), ['Notebook', 'Source', 'Explore']);
+      assert.deepEqual([...d.querySelector('.view-switcher').querySelectorAll('button')].map(b => b.textContent), ['Notebook', 'Source', 'Explore', ...(browser ? [] : ['Review'])]);
       const row = d.querySelector('.live-bar');
       assert.equal(row.querySelector('.live-follow-control'), null);
       assert.ok(header.querySelector('#notebook-view-options #live-follow'));
@@ -8241,4 +8241,94 @@ test('ambiguous induction cases keep the original goal tree',async()=>{
       assert.ok(d.querySelector('.derivation-unlinked'));
     } finally {w.close();}
   }
+});
+
+test('Review prioritizes a new admission reaching an unchanged protected theorem', async () => {
+  const previous = projectNotebook(), current = projectNotebook();
+  previous.project_claims[1].status = 'checked';
+  previous.project_claims[1].axioms = [];
+  previous.cells[4].text = previous.cells[4].text.replace('sorry', 'positivity');
+  current.project_claims[0].uses = [{name:'Demo.floor', in_notebook:true}];
+  current.project_claims[0].axioms.push({name:'sorryAx'});
+  current.project_claims[0].status = 'admitted';
+  const w = await renderSnapshot(current), d = w.document;
+  try {
+    w.glitnirHost.reviewPoint = async () => ({current, previous:{source:previous}, pins:[{name:'Demo.k_pos'}]});
+    d.querySelector('[data-mode=review]').click();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const tab = d.querySelector('#review-tab');
+    assert.match(tab.querySelector('.risk').textContent, /Demo.k_pos.*sorryAx/);
+    assert.equal(tab.querySelector('.review-row').textContent.includes('Demo.floor'), true);
+    assert.match(tab.querySelector('.change-added').textContent, /sorry/);
+    assert.match(tab.querySelector('.proof-path').textContent, /Demo.floor.*Demo.k_pos/);
+    tab.querySelector('[data-mark]').click();
+    assert.match(tab.querySelector('.risk').textContent, /sorryAx/);
+    d.querySelector('[data-mode=source]').click();
+    assert.equal(tab.hidden, true);
+  } finally { w.close(); }
+});
+
+test('Review retains the original protected fingerprint and refuses stale records', () => {
+  const {reviewSource, updateProtection} = require('../../dist/review.js');
+  const current = projectNotebook();
+  const claim = current.project_claims[0];
+  claim.type_sha256 = 'a'.repeat(64);
+  const pins = updateProtection(reviewSource(current), [], 'protect', claim.name);
+  claim.type_sha256 = 'b'.repeat(64);
+  assert.equal(updateProtection(reviewSource(current), pins, 'protect', claim.name)[0].typeHash, 'a'.repeat(64));
+  claim.not_rechecked = true;
+  assert.throws(() => updateProtection(reviewSource(current), [], 'protect', claim.name));
+  current.project_claims = [];
+  assert.deepEqual(updateProtection(reviewSource(current), pins, 'unprotect', claim.name), []);
+});
+
+test('Review reports partial coverage, missing pins and replacement axioms before and after opening', async () => {
+  const current = projectNotebook(), previous = projectNotebook();
+  current.cells[4].text = 'axiom floor (x : ℝ) : 0 ≤ x ^ 2\n';
+  delete current.cells[4].claim;
+  current.project_claims.pop();
+  current.preview.check = {status:'checked_snapshot', through_line:14, withheld:{from_line:15}};
+  const w = await renderSnapshot(current), d = w.document;
+  try {
+    const pins = [{name:'Demo.floor'}, {name:'Demo.removed'}, {name:'Demo.k_pos',typeHash:'other'}];
+    w.dispatchEvent(new w.MessageEvent('message', {data:{type:'protectedTheorems', pins}}));
+    const review = d.querySelector('[data-mode=review]');
+    assert.match(review.textContent, /!/);
+    w.glitnirHost.reviewPoint = async () => ({current, previous:{source:previous}, pins});
+    review.click();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const risk = d.querySelector('#review-tab .risk').textContent;
+    assert.match(risk, /through line 14/);
+    assert.match(risk, /Demo.floor.*Axiom declaration/);
+    assert.match(risk, /Demo.removed.*Missing theorem/);
+    w.dispatchEvent(new w.MessageEvent('message', {data:{type:'editorState',dirty:true}}));
+    assert.equal(d.querySelector('#review-tab').inert, true);
+  } finally { w.close(); }
+});
+
+test('Review keeps marks across protection changes and confines Next unread to search results', async () => {
+  const current = projectNotebook(), previous = projectNotebook();
+  current.cells[3].text += '-- changed';
+  current.project_claims[0].type_sha256 = 'a'.repeat(64);
+  const w = await renderSnapshot(current), d = w.document;
+  try {
+    let pins = [];
+    w.glitnirHost.reviewPoint = async (action, token, name) => {
+      if (action === 'protect') pins = [{name}];
+      return {current, previous:{source:previous}, pins, comparisonId:'same', token:String(pins.length)};
+    };
+    d.querySelector('[data-mode=review]').click();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const tab = d.querySelector('#review-tab');
+    tab.querySelector('[data-claim="Demo.k_pos"]').click();
+    tab.querySelector('[data-mark]').click();
+    tab.querySelector('[data-pin]').click();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.match(tab.querySelector('.progress-count').textContent, /^1 of/);
+    const input = tab.querySelector('input');
+    input.value = 'k_pos';
+    input.dispatchEvent(new w.Event('input'));
+    assert.equal(tab.querySelector('[data-next]').disabled, true);
+    assert.equal(tab.querySelector('[data-pin]').textContent, 'Unprotect');
+  } finally { w.close(); }
 });

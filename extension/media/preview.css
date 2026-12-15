@@ -103,3 +103,35 @@ body.glitnir-linked-view #review-changes { display:none }
 .health-scroll tr:hover { background:var(--chrome) }
 .health-scroll :is(.health-failed,.health-unreadable) { color:var(--red) }
 .health-scroll :is(.health-stale,.health-inputs,.health-partial,.health-missing) { color:var(--amber) }
+
+/* Saved notebook review */
+body[data-view="review"] :is(.review-nav,.live-bar,.live-follow-control,.notebook-preferences) { display:none }
+#review-tab { max-width:1420px; margin:auto; overflow-wrap:anywhere; font-size:14px }
+#review-tab .review-tools, #review-tab .proof-path { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-block:12px }
+#review-tab .review-tools > :first-child { margin-right:auto }
+#review-tab h2 { font:600 18px var(--mono); margin:0 }
+#review-tab h3 { font-size:14px; margin:16px 0 0 }
+#review-tab button { white-space:normal; overflow-wrap:anywhere; max-width:100% }
+#review-tab .risk { position:sticky; top:0; z-index:1; padding:12px 16px; border-radius:6px; background:var(--amber-soft); color:var(--amber); max-height:28vh; overflow:auto }
+#review-tab .risk.regression { background:var(--red-soft); color:var(--red) }
+#review-tab .risk div { display:inline; margin-inline:10px }
+#review-tab .risk button, #review-tab .proof-path button { font:13px var(--mono) }
+#review-tab .review-layout { display:grid; grid-template-columns: minmax(245px,26%) minmax(0,1fr); gap:22px; margin-top:14px }
+#review-tab aside { padding-right:14px; border-right:1px solid var(--border); min-width:0 }
+#review-tab input { width:100%; padding:8px; background:var(--paper); color:var(--ink); border:1px solid var(--border); border-radius:6px }
+#review-tab .progress-count { font-size:12px }
+#review-tab .review-list { position:relative; overflow:auto; max-height:57vh }
+#review-tab summary { padding:9px 5px; font-size:13px; font-weight:600; cursor:pointer }
+#review-tab .review-row { display:block; width:100%; padding:9px; text-align:left; font:13px var(--mono); color:var(--ink); background:transparent; border:0 }
+#review-tab .review-row small { display:block; color:var(--muted); font:12px/1.5 system-ui }
+#review-tab .review-row:hover, #review-tab .review-row[aria-current=true] { background:var(--blue-soft); color:var(--blue) }
+#review-tab .review-diff { border:1px solid var(--border); border-radius:7px; overflow:hidden }
+#review-tab .same > .change-columns { display:none }
+#review-tab .statement { background:var(--chrome); padding:12px; color:var(--ink); font:14px/1.6 var(--mono); white-space:pre-wrap }
+#review-tab h2 { scroll-margin-top:30vh }
+@media(max-width:820px) {
+  #review-tab .review-layout { display:block }
+  #review-tab aside { border:0; padding:0 }
+  #review-tab .review-list { max-height:23vh }
+  #review-tab .risk { position:static }
+}
