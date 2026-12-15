@@ -11,7 +11,7 @@ import {BackendUpgrade} from './backend-upgrade';
 import {setupAgent} from './agent-setup';
 import {sourceCell, sourceTactic, cellAtLine} from './navigation';
 import {validationCommand} from './validation-command';
-import {markReviewed, ProtectedTheorem, ReviewPoint, reviewSource, updateProtection} from './review';
+import {markReviewed, ProtectedTheorem, ReviewMarks, ReviewPoint, reviewProgress, reviewSource, updateProtection} from './review';
 import {projectHealthSession, projectImpactSession, searchProject} from './project-search';
 import {projectRoot, RecheckPlan} from './project-claims';
 import {runChecks} from './project-recheck';
@@ -321,6 +321,7 @@ export function activate(context: vscode.ExtensionContext) {
     };
     const projectImpact = projectImpactSession(uri,currentPreview,requestRecheck);
     const projectHealth = projectHealthSession(uri,currentPreview,requestRecheck,context.workspaceState);
+    let reviewWritePending = false;
     panel.webview.onDidReceiveMessage(async message => {
       if (!message || typeof message !== 'object') return;
       if (message.type === 'integration' || message.type === 'openNotebookRequest') {
@@ -363,6 +364,7 @@ export function activate(context: vscode.ExtensionContext) {
       }
       if (message.type === 'reviewPoint' && Number.isSafeInteger(message.id)) {
         const storageKey = 'review.v1.' + uri.toString();
+        let writing = false;
         try {
           if (!vscode.workspace.isTrusted) throw new Error('Workspace trust is required.');
           const action = message.body?.action;
@@ -372,24 +374,37 @@ export function activate(context: vscode.ExtensionContext) {
           }
           if (!vscode.workspace.isTrusted || previews.get(key) !== preview) throw new Error('Review unavailable.');
           const current = reviewSource(response.json);
-          const previous = context.workspaceState.get<ReviewPoint>(storageKey);
+          if (reviewWritePending) throw new Error('Review is being updated. Please retry.');
+          writing = action !== 'read';
+          reviewWritePending = writing;
+          const stored = context.workspaceState.get<Partial<ReviewPoint> & {marks?: ReviewMarks}>(storageKey);
+          const previous = stored?.source && stored.history ? {source: stored.source, history: stored.history} : undefined;
           const pinKey = 'protected.v1.' + uri.toString();
           const pins = context.workspaceState.get<ProtectedTheorem[]>(pinKey, []);
           const comparisonId = createHash('sha256').update(JSON.stringify([current, previous?.history])).digest('hex');
           const token = createHash('sha256').update(JSON.stringify([comparisonId, pins])).digest('hex');
+          const progress = reviewProgress(current, stored?.marks ?? []);
           let json: object = {};
           if (action === 'read') {
-            json = {current, previous, token, pins, comparisonId};
+            json = {current, previous, token, pins, comparisonId, reviewed: progress.names};
+          } else if (action === 'mark' || action === 'unmark') {
+            if (token !== message.body.token) throw new Error('Comparison changed. Refresh Review before marking this item.');
+            const marks = progress.update(action, message.body.name);
+            await context.workspaceState.update(storageKey, {...previous, marks});
+            json = {reviewed: marks.map(([name]) => name)};
           } else if (action === 'protect' || action === 'unprotect') {
             if (token !== message.body.token) throw new Error('Review changed. Refresh before updating protection.');
             await context.workspaceState.update(pinKey, updateProtection(current, pins, action, message.body.name));
           } else if (action === 'save' || action === 'clear') {
             if (token !== message.body.token) throw new Error('Notebook or review point changed. Reopen Changes before confirming.');
-            await context.workspaceState.update(storageKey, action === 'save' ? markReviewed(current, previous) : undefined);
+            const point = action === 'save' ? markReviewed(current, previous) : undefined;
+            await context.workspaceState.update(storageKey, point);
           } else throw new Error('Unknown review action.');
           await panel.webview.postMessage({type: 'response', id: message.id, status: 200, json});
         } catch (error) {
           await panel.webview.postMessage({type: 'response', id: message.id, status: 409, json: {error: String(error)}});
+        } finally {
+          if (writing) reviewWritePending = false;
         }
         return;
       }
