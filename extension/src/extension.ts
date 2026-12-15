@@ -11,7 +11,7 @@ import {BackendUpgrade} from './backend-upgrade';
 import {setupAgent} from './agent-setup';
 import {sourceCell, sourceTactic, cellAtLine} from './navigation';
 import {validationCommand} from './validation-command';
-import {markReviewed, ReviewPoint, reviewSource} from './review';
+import {markReviewed, ProtectedTheorem, ReviewPoint, reviewSource, updateProtection} from './review';
 import {projectHealthSession, projectImpactSession, searchProject} from './project-search';
 import {projectRoot, RecheckPlan} from './project-claims';
 import {runChecks} from './project-recheck';
@@ -373,10 +373,16 @@ export function activate(context: vscode.ExtensionContext) {
           if (!vscode.workspace.isTrusted || previews.get(key) !== preview) throw new Error('Review unavailable.');
           const current = reviewSource(response.json);
           const previous = context.workspaceState.get<ReviewPoint>(storageKey);
-          const token = createHash('sha256').update(JSON.stringify([current, previous?.history])).digest('hex');
+          const pinKey = 'protected.v1.' + uri.toString();
+          const pins = context.workspaceState.get<ProtectedTheorem[]>(pinKey, []);
+          const comparisonId = createHash('sha256').update(JSON.stringify([current, previous?.history])).digest('hex');
+          const token = createHash('sha256').update(JSON.stringify([comparisonId, pins])).digest('hex');
           let json: object = {};
           if (action === 'read') {
-            json = {current, previous, token};
+            json = {current, previous, token, pins, comparisonId};
+          } else if (action === 'protect' || action === 'unprotect') {
+            if (token !== message.body.token) throw new Error('Review changed. Refresh before updating protection.');
+            await context.workspaceState.update(pinKey, updateProtection(current, pins, action, message.body.name));
           } else if (action === 'save' || action === 'clear') {
             if (token !== message.body.token) throw new Error('Notebook or review point changed. Reopen Changes before confirming.');
             await context.workspaceState.update(storageKey, action === 'save' ? markReviewed(current, previous) : undefined);
@@ -396,6 +402,10 @@ export function activate(context: vscode.ExtensionContext) {
       }
       if (message.type === 'ready') {
         preview.ready = true;
+        if (vscode.workspace.isTrusted) {
+          const pins = context.workspaceState.get<ProtectedTheorem[]>('protected.v1.' + uri.toString());
+          if (pins?.length) void panel.webview.postMessage({type: 'protectedTheorems', pins});
+        }
         updateState();
         for (const integration of integrations.entries.values()) {
           void integration.ready?.({uri, python: environment.python, post: value => panel.webview.postMessage(value)}).catch(() => {});

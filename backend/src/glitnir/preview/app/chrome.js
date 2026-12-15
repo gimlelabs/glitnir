@@ -646,7 +646,8 @@
     document.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.mode === UI.mode)));
     $('doc').hidden = UI.mode !== 'doc';
     $('source').hidden = UI.mode !== 'source';
-    $('reading-view').hidden = UI.mode === 'graph';
+    $('reading-view').hidden = UI.mode === 'graph' || UI.mode === 'review';
+    workbench.renderReview?.(project && !linked && !recorded());
     $('graph-view').hidden = UI.mode !== 'graph';
     const exploreTabs = $('explore-tabs');
     exploreTabs.hidden = UI.mode !== 'graph' || !hasExploreDerivation();
@@ -809,7 +810,7 @@
         $('doc').dataset.sourceHash = UI.data.sha256;
       }
       else if (UI.mode === 'source') renderSource();
-      else renderProofGraph({openClaimGraph, openExplore});
+      else if (UI.mode === 'graph') renderProofGraph({openClaimGraph, openExplore});
     }
     renderInspector();
     if (!inspectorOnly) renderChrome();

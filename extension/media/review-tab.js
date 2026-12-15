@@ -1,0 +1,326 @@
+// Notebook-local comparison. Only Lean's recorded axioms establish assumption use.
+(() => {
+  const host = window.glitnirHost;
+  if (!host?.reviewPoint) return;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.dataset.mode = 'review';
+  button.textContent = 'Review';
+  button.hidden = true;
+  document.querySelector('.view-switcher').append(button);
+  const tab = document.createElement('section');
+  tab.id = 'review-tab';
+  tab.hidden = true;
+  document.getElementById('graph-view').after(tab);
+  const standard = new Set(['propext', 'Classical.choice', 'Quot.sound']);
+  const extra = claim => (claim?.assumptions || []).filter(name => !standard.has(name));
+  const historical = claim => claim?.skipped || claim?.current === false;
+  const workbench = () => window.glitnirWorkbench;
+  const esc = text => workbench().esc(String(text));
+
+  function notebook(source) {
+    const {reviewSnapshot, commands, cellEntries, namespaceScopes} = workbench();
+    const snapshot = reviewSnapshot(source);
+    // A replacement axiom has no theorem record. Keep source hints separate
+    // from recorded assumptions, including when a partial run skipped it.
+    const scopes = namespaceScopes(source.cells);
+    for (const cell of source.cells) {
+      if (cell.kind !== 'source' || cell.claim) continue;
+      for (const {body} of commands(cellEntries(cell))) {
+        if (!body.length) continue;
+        const [start, line] = body[0];
+        const match = /^\s*axiom\s+([^\s(:{\[]+)/u.exec(line);
+        if (!match) continue;
+        const name = match[1].startsWith('_root_.') ? match[1].slice(7)
+          : [scopes.get(cell.index)?.get(start)?.namespace, match[1]].filter(Boolean).join('.');
+        if (!snapshot.claims.has(name)) snapshot.claims.set(name, {axiom:true, start,
+          end:body.at(-1)[0], text:body.map(entry => entry[1]).join('\n')});
+      }
+    }
+    return snapshot;
+  }
+
+  function verdict(claim, pin) {
+    if (!claim) return 'Missing theorem';
+    if (claim.axiom) return 'Axiom declaration';
+    if (!claim.status || historical(claim)) return 'Recheck required';
+    const warnings = [];
+    if (pin?.typeHash && claim.typeHash !== pin.typeHash) warnings.push(claim.typeHash ? 'Recorded statement changed' : 'Statement unavailable');
+    if (claim.status === 'admitted') warnings.push('Admitted');
+    else if (claim.status !== 'checked') warnings.push(claim.status);
+    if (!claim.assumptions) warnings.push('Assumptions unavailable');
+    else warnings.push(...extra(claim));
+    if (claim.truncated) warnings.push('Incomplete dependencies');
+    return warnings.join(' · ');
+  }
+
+  // One breadth-first pass from all protected roots. Edges are direct
+  // notebook references only. An axiom list alone cannot supply an edge.
+  function paths(claims, pins) {
+    const queue = pins.map(pin => pin.name);
+    const parent = new Map(queue.map(name => [name, null]));
+    for (let i = 0; i < queue.length; i++) {
+      const current = claims.get(queue[i]);
+      if (historical(current)) continue;
+      for (const name of current?.localUses || []) {
+        if (parent.has(name) || !claims.has(name)) continue;
+        parent.set(name, queue[i]);
+        queue.push(name);
+      }
+    }
+    return parent;
+  }
+
+  function analyze({current, previous, pins = []}) {
+    const after = notebook(current);
+    const before = previous ? notebook(previous.source) : {claims:new Map()};
+    const changes = previous ? workbench().reviewChanges(before, after) : [];
+    const guards = new Map(pins.map(pin => [pin.name, pin]));
+    const parent = paths(after.claims, pins);
+    const rows = new Map();
+    function add(name, reason, old, next) {
+      const pin = guards.get(name);
+      const warning = verdict(next, pin);
+      const changed = old?.text !== next?.text;
+      const introduced = extra(next).filter(a => !old?.assumptions?.includes(a));
+      const priority = warning && (pin || changed || introduced.length || old?.status !== next?.status);
+      let label = warning || reason;
+      if (!warning && old?.status === 'admitted' && next?.status === 'checked') label = 'Last check no longer reports admission';
+      const group = priority ? (changed ? 0 : 1) : pin ? 2 : 3;
+      rows.set(name, {name, old, next, reason, label, group, pin});
+    }
+    for (const change of changes) {
+      if (change.name === 'Notebook' && changes.length > 1 && !after.claims.has(change.name)) continue;
+      if (change.name === 'Other notebook text' || (change.name === 'Notebook' && !after.claims.has(change.name))) {
+        rows.set(change.name, {...change, label:change.reason, group:3});
+      } else add(change.name, change.reason, change.old, change.next);
+    }
+    for (const name of new Set([...guards.keys(), ...after.claims.keys()])) {
+      const old = before.claims.get(name), next = after.claims.get(name);
+      if (!rows.has(name) && (guards.has(name) || verdict(next) || (old && old.current !== next?.current))) {
+        add(name, previous ? 'No source change' : 'Saved theorem', old, next);
+      }
+    }
+    return {after, before, parent, guards, rows, ordered:[...rows.values()].sort((a,b) => a.group - b.group)};
+  }
+
+  function coverage(data) {
+    const check = data?.preview?.check;
+    if (!check && data?.project_withheld?.through_line) return 'Partial check through line ' + data.project_withheld.through_line;
+    if (!check) return 'No full check recorded';
+    if (check.source_sha256 && check.source_sha256 !== data.sha256) return 'Check predates saved edits';
+    if (check.status !== 'checked_snapshot') return 'Check incomplete · ' + check.status;
+    if (check.through_line != null) return 'Partial check through line ' + check.through_line;
+    return check.withheld ? 'Incomplete check' : '';
+  }
+
+  let pins = [], dirty = false, comparisonId, filtered = [];
+  function badge(data) {
+    const records = new Map(data?.project_claims?.map(record => [record.name, record]));
+    const alert = pins.length && (dirty || coverage(data) || pins.some(pin => {
+      const record = records.get(pin.name);
+      return record?.current !== true || record.status !== 'checked' || record.uses_truncated ||
+        record.not_rechecked || !record.axioms || record.axioms.some(a => !standard.has(a.name)) ||
+        (pin.typeHash && record.type_sha256 !== pin.typeHash);
+    }));
+    button.textContent = alert ? 'Review !' : 'Review';
+    button.setAttribute('aria-label', alert ? 'Review — check protected theorems' : 'Review');
+  }
+
+  let model, identity, selected, signature, request = 0;
+  let reviewed = new Set();
+  const find = selector => tab.querySelector(selector);
+  function link(name) {
+    return '<button class="secondary" data-claim="' + esc(name) + '">' + esc(name) + '</button>';
+  }
+  function showQueue() {
+    const query = find('input').value.trim().toLowerCase();
+    const groups = ['Check first', 'Affected proofs', 'Protected theorems', 'Other changes'];
+    const entries = model.ordered.filter(row => (row.name + ' ' + row.label).toLowerCase().includes(query));
+    filtered = entries.slice();
+    if (query) {
+      groups.push('Other theorems');
+      for (const name of model.after.claims.keys()) {
+        if (!model.rows.has(name) && name.toLowerCase().includes(query)) entries.push({name, group:4, label:'Saved theorem'});
+      }
+    }
+    const list = find('.review-list');
+    const scroll = list.scrollTop;
+    const expanded = new Set([...list.querySelectorAll('details[open]')].map(group => group.dataset.group));
+    list.replaceChildren();
+    groups.forEach((title, i) => {
+      const items = entries.filter(row => row.group === i);
+      if (!items.length) return;
+      const group = document.createElement('details');
+      group.dataset.group = title;
+      group.innerHTML = '<summary>' + title + ' · ' + items.length + '</summary>';
+      const populate = () => {
+        if (!group.open || group.childElementCount > 1) return;
+        group.insertAdjacentHTML('beforeend', items.map(row =>
+          '<button class="review-row" data-claim="' + esc(row.name) + '" aria-current="' + (row.name === selected) + '">' +
+          (reviewed.has(row.name) ? '✓ ' : '') + esc(row.name) + '<small>' + esc(row.label) + '</small></button>').join(''));
+      };
+      group.open = i < 3 || !!query || expanded.has(title) || items.length < 10 || items.some(row => row.name === selected);
+      group.ontoggle = populate;
+      populate();
+      list.append(group);
+    });
+    if (!entries.length) list.textContent = 'No matching changes';
+    list.scrollTop = scroll;
+    const active = list.querySelector('[aria-current=true]');
+    if (active && (active.offsetTop < scroll || active.offsetTop + active.offsetHeight > scroll + list.clientHeight)) {
+      list.scrollTop = active.offsetTop - list.clientHeight / 2;
+    }
+    const next = find('[data-next]');
+    if (next) {
+      const index = filtered.findIndex(row => row.name === selected);
+      const unread = [...filtered.slice(index+1), ...filtered.slice(0,Math.max(index,0))].find(item => !reviewed.has(item.name));
+      next.disabled = !unread;
+      next.onclick = () => select(unread.name);
+    }
+    find('.progress-count').textContent = reviewed.size + ' of ' + model.ordered.length + ' reviewed this session';
+  }
+
+  function showDetail(name) {
+    selected = name;
+    const {rows, after, before, parent, guards} = model;
+    const row = rows.get(name) || {name, old:before.claims.get(name), next:after.claims.get(name), reason:'Saved theorem'};
+    const {old, next} = row;
+    const path = [name];
+    while (parent.get(path.at(-1))) path.push(parent.get(path.at(-1)));
+    const affected = [...guards.keys()].filter(target => {
+      const claim = after.claims.get(target);
+      return !historical(claim) && claim?.assumptions?.includes(name);
+    });
+    const pin = guards.has(name);
+    const protect = pin || (next?.typeHash && !historical(next));
+    const same = old && old.text === next?.text;
+    const evidence = workbench().comparison(row, true, 0, true);
+    find('article').innerHTML = '<div class="review-tools"><h2 tabindex="-1">' + esc(name) + '</h2>' +
+      (next?.start ? '<button class="secondary" data-jump>Go to line ' + next.start + '</button>' : '') +
+      (protect ? '<button class="secondary" data-pin>' + (pin ? 'Unprotect' : 'Protect theorem') + '</button>' : '') +
+      '</div><p>' + esc(row.label || row.reason) + '</p>' +
+      (next?.current === null ? '<p class="muted">Inputs unverified. Protection uses the last recorded statement.</p>' : '') +
+      (next?.head ? '<pre class="statement">' + esc(next.head) + '</pre>' : '') +
+      (path.length > 1 ? '<h3>Recorded path to protected theorem</h3><div class="proof-path">' + path.map(link).join(' → ') + '</div>' : '') +
+      (affected.length ? '<p>Recorded assumption of ' + affected.map(link).join(' ') + '</p>' : '') +
+      (same ? '<p>Source unchanged</p>' : '') +
+      '<div class="review-diff' + (same ? ' same' : '') + '">' + evidence + '</div>' +
+      (rows.has(name) ? '<div class="review-tools"><button class="primary" data-mark>' +
+        (reviewed.has(name) ? 'Mark unread' : 'Mark reviewed') + '</button><button class="secondary" data-next>Next unread</button></div>' : '');
+    if (find('[data-jump]')) find('[data-jump]').onclick = () => workbench().showSourceLines(next.start, next.end);
+    if (protect) find('[data-pin]').onclick = () => load(pin ? 'unprotect' : 'protect', name);
+    if (find('[data-mark]')) {
+      find('[data-mark]').onclick = () => {
+        if (reviewed.has(name)) reviewed.delete(name);
+        else reviewed.add(name);
+        showDetail(name);
+        find('[data-mark]').focus();
+      };
+    }
+    showQueue();
+  }
+
+  function select(name) {
+    showDetail(name);
+    find('article h2').focus();
+  }
+  tab.onclick = event => {
+    const target = event.target.closest('[data-claim]');
+    if (target) select(target.dataset.claim);
+  };
+
+  function draw(data) {
+    const query = find('input')?.value || '';
+    const running = data.current.preview?.check?.status === 'running';
+    model = analyze(data);
+    for (const item of reviewed) if (!model.rows.has(item)) reviewed.delete(item);
+    pins = data.pins || [];
+    badge(data.current);
+    const {after, guards, ordered} = model;
+    const warnings = [];
+    let regression = false, uncertain = false;
+    for (const [name, pin] of guards) {
+      const claim = after.claims.get(name);
+      const warning = verdict(claim, pin);
+      if (!warning && claim?.current !== true) uncertain = true;
+      if (warning && !historical(claim)) regression = true;
+      if (warning || claim?.current !== true) warnings.push(link(name) + ' ' + esc(warning || 'Inputs unverified'));
+    }
+    const incomplete = coverage(data.current);
+    const unchecked = [...after.claims.values()].filter(c => !c.axiom && (!c.status || historical(c))).length;
+    const unverified = !uncertain && [...after.claims.values()].some(c => c.current === null);
+    tab.innerHTML = '<div class="review-tools"><strong>' + (data.previous ? 'Since baseline · ' + esc(data.previous.source.sha256.slice(0,8)) : 'No review baseline') +
+      '</strong><span>' + guards.size + ' protected</span><button class="secondary" data-save>' +
+      (data.previous ? 'Replace baseline' : 'Set baseline') + '</button></div>' +
+      '<div class="risk' + (regression ? ' regression' : '') + '" role="status">' + (warnings.length ? '<strong>Protected theorems need attention</strong>' +
+        warnings.map(w => '<div>' + w + '</div>').join('') : '<strong>Saved Lean results</strong>') +
+      (incomplete ? ' · ' + esc(incomplete) : '') + (unchecked ? ' · ' + unchecked + ' require a recheck' : '') + (unverified ? ' · Some inputs unverified' : '') +
+      '</div><div class="review-layout"><aside><input type="search" aria-label="Search all theorems" placeholder="Find a theorem to review or protect">' +
+      '<p class="progress-count muted"></p><div class="review-list"></div></aside><article>' +
+      '<p>Search for a theorem to protect its statement and monitor its assumptions.</p></article></div>';
+    find('[data-save]').disabled = running;
+    find('input').value = query;
+    find('input').oninput = showQueue;
+    find('[data-save]').onclick = () => {
+      if (!data.previous) return load('save');
+      find('[data-save]').textContent = 'Confirm replacing baseline';
+      find('[data-save]').onclick = () => load('save');
+    };
+    if (!model.rows.has(selected) && !after.claims.has(selected)) selected = ordered[0]?.name;
+    if (selected) showDetail(selected);
+    else showQueue();
+  }
+
+  async function load(action = 'read', name) {
+    const id = ++request;
+    tab.inert = true;
+    try {
+      if (action !== 'read') await host.reviewPoint(action, identity, name);
+      const data = await host.reviewPoint('read');
+      if (id !== request) return;
+      if (comparisonId !== data.comparisonId) {
+        reviewed.clear();
+        selected = undefined;
+      }
+      comparisonId = data.comparisonId;
+      identity = data.token;
+      draw(data);
+      if (name) find('[data-pin]')?.focus();
+    } catch (error) {
+      if (id !== request) return;
+      tab.textContent = String(error) + ' ';
+      const retry = document.createElement('button');
+      retry.textContent = 'Retry';
+      retry.onclick = () => load();
+      tab.append(retry);
+    } finally {
+      if (id === request) tab.inert = dirty;
+    }
+  }
+
+  window.addEventListener('message', ({data}) => {
+    if (data?.type === 'protectedTheorems') pins = data.pins;
+    else if (data?.type === 'editorState' && dirty !== data.dirty) {
+      dirty = data.dirty;
+      tab.inert = dirty;
+      if (!dirty && !tab.hidden) void load();
+    } else return;
+    badge(workbench()?.UI.main);
+  });
+  document.addEventListener('glitnir-snapshot', event => {
+    if (pins.length) badge(event.detail);
+    workbench().renderReview = available => {
+      button.hidden = !available;
+      const opening = tab.hidden;
+      tab.hidden = !available || workbench().UI.mode !== 'review';
+      if (tab.hidden || dirty) return;
+      const data = workbench().UI.data;
+      const key = JSON.stringify([data.sha256, data.project_claims, coverage(data)]);
+      if (opening || signature !== key) {
+        signature = key;
+        void load();
+      }
+    };
+  });
+})();
