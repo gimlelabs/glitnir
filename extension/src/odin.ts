@@ -82,10 +82,14 @@ interface Attempt {
 function odinReader(origin:string, key:string, signal:AbortSignal, fetcher:typeof fetch) {
   return async (route: string) => {
     try {
-      return await boundedJson(await fetcher(origin + route, {
+      const response = await fetcher(origin + route, {
         method:'GET', redirect:'error', credentials:'omit', cache:'no-store', signal,
         headers:{Authorization:'Bearer ' + key, Accept:'application/json'},
-      }));
+      });
+      if (route === '/v1/odin/runners' && response.status === 404) {
+        throw new OdinError('Runner discovery is unavailable on this version of the Gimle API.');
+      }
+      return await boundedJson(response);
     } catch (error) {
       if (error instanceof OdinError) throw error;
       throw new OdinError('Could not read Odin. Check your connection and try again.');
@@ -219,4 +223,20 @@ export async function submitOdin(origin:string, key:string, request:ReturnType<t
   } catch {
     throw new OdinError('Submission unconfirmed. Check Odin before starting another run. Request ' + request.request_id);
   }
+}
+
+/** Recent offers are snapshots. Scheduling matches agent names, never a machine ID. */
+export async function odinRunners(origin:string, key:string, signal:AbortSignal, fetcher=fetch) {
+  const get = odinReader(origin,key,signal,fetcher);
+  const {runners} = await get('/v1/odin/runners');
+  requireField(Array.isArray(runners));
+  return runners.map(raw => {
+    const runner = record(raw);
+    const name = field(runner.name,160,/^[^\n\r\t]+$/);
+    const status = field(runner.status,12,/^(connected|busy)$/);
+    requireField(Array.isArray(runner.agents) && runner.agents.length >= 1 && runner.agents.length <= 4);
+    const agents = runner.agents.map(item => field(item,32,/^[A-Za-z0-9][A-Za-z0-9_-]*$/));
+    requireField(new Set(agents).size === agents.length);
+    return {name,status,agents};
+  }).sort((a,b) => Number(a.status === 'busy') - Number(b.status === 'busy'));
 }

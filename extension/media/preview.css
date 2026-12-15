@@ -156,6 +156,6 @@ body[data-view="review"] :is(.review-nav,.live-bar,.live-follow-control,.noteboo
 #review-tab .odin-draft { margin:12px 0; border-color:var(--blue) }
 .odin-draft .odin-options { display:flex; flex-wrap:wrap; gap:12px }
 .odin-draft label { display:grid; gap:4px; font-size:13px; font-weight:600 }
-.odin-draft label:first-child { flex:1 1 200px; min-width:0 }
+.odin-draft [data-seconds] { width:110px }
 .odin-draft input { min-width:0; border:1px solid var(--border); background:var(--paper); color:var(--ink); font:14px var(--mono); border-radius:5px; padding:7px }
 .odin-draft [data-send-ask] { margin-top:8px }

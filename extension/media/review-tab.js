@@ -357,19 +357,17 @@
         if (!panel.isConnected || panel.hidden || odin || readingOdin) return;
         panel.innerHTML = '<strong>Ask Odin · ' + esc(goal.theorem) + '</strong>' +
           '<pre class="odin-proof">' + esc(goal.proposition) + '</pre>' +
-          '<div class="odin-options"><label>Runner agents<input data-agents required placeholder="Codex, Local" maxlength="140"></label>' +
+          '<div class="odin-options">' +
           '<label>Seconds per agent<input data-seconds required type="number" min="5" max="300" value="60"></label></div>' +
-          '<p>Use the exact names of up to four agents on your configured Odin runner. Separate names with commas.</p>' +
+          '<p>Connect with your Gimle client key to select agents from your runners. You’ll confirm before they start.</p>' +
           '<p class="muted">Only the goal, name and run settings are shared. Standalone Lean may interpret notation differently.</p>' +
-          '<button class="primary" data-send-ask>Continue…</button> <button class="secondary" data-dismiss-ask>Cancel</button>';
-        const agents = panel.querySelector('[data-agents]');
+          '<button class="primary" data-send-ask>Choose agents…</button> <button class="secondary" data-dismiss-ask>Cancel</button>';
         const seconds = panel.querySelector('[data-seconds]');
-        agents.focus();
+        seconds.focus({preventScroll:true});
         panel.querySelector('[data-dismiss-ask]').onclick = () => button.click();
         panel.querySelector('[data-send-ask]').onclick = () => {
-          if (!agents.reportValidity()) return;
           if (!seconds.reportValidity()) return;
-          void readOdin({kind:'ask',name,sha,line,agents:agents.value,seconds:seconds.valueAsNumber});
+          void readOdin({kind:'ask',name,sha,line,seconds:seconds.valueAsNumber});
         };
       } catch (error) {
         panel.textContent = error.message;
@@ -420,7 +418,7 @@
     open.onclick = () => readOdin('open');
     panel.hidden = !odin && !odinError && !readingOdin;
     if (!odin) {
-      panel.textContent = readingOdin ? 'Opening Odin run…' : odinError;
+      panel.textContent = readingOdin ? 'Waiting for Odin…' : odinError;
       return;
     }
     const {id,login,origin,readAt,attempts,project,sourceSha,matches,theorem,proposition,state} = odin;
@@ -464,7 +462,6 @@
     odinError = '';
     readingOdin = true;
     showOdin();
-    if (action?.kind === 'ask') find('.odin-run').textContent = 'Waiting for Odin confirmation and results…';
     try {
       const result = await host.odinRun(action);
       if (id === odinRequest) odin = result;
