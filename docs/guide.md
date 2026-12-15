@@ -331,6 +331,13 @@ new session and ask it to use `glitnir-notebooks`. You can also export the
 skill for another agent. **Glitnir: Copy Validation Command** gives the agent
 a command to check the notebook.
 
+To include agent context, set a Review baseline and ask the agent to record
+a review session using the notebook skill before it edits. Glitnir shows the
+latest self-reported name, time and summary only when both versions match.
+Anyone with file access can write a report. It does not verify authorship or
+affect Lean results. Keep `*.lean.glitnir-session.json` out of Git and delete
+the file to remove the report.
+
 ## Settings
 
 Run **Glitnir: Open Settings** to choose a backend Python, change time or

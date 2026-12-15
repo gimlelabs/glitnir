@@ -19,6 +19,18 @@ Write a readable mathematical argument in a normal `.lean` file. The source is
 authoritative; Glitnir renders it and reports checking observations.
 Keep the user's mathematical claims and assumptions intact when converting code.
 
+## Optional review session
+
+When asked to report an editing session, run `python3 scripts/session.py FILE.lean`
+from this skill with an absolute notebook path **before** editing. Keep the
+printed digest. After saving and validating, run
+`python3 scripts/session.py FILE.lean --before DIGEST --agent NAME --summary "What changed"`.
+Use your own agent name and a short factual summary. Omit private prompts,
+paths and session IDs. This replaces the latest local report. Never infer
+authorship or claim edits from a concurrent session. Leave the report out of Git.
+In Git projects, check `git check-ignore FILE.lean.glitnir-session.json`
+before writing and warn the user if the file could be committed.
+
 ## Establish the environment
 
 Inspect the file's imports, nearby notebooks, `lean-toolchain` and Lake files.
