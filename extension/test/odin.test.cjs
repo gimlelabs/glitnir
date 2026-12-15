@@ -118,3 +118,28 @@ test('read errors never echo credentials, raw server output or oversized respons
       error=>!error.message.includes('private'));
   }
 });
+
+test('Odin displays the whole proof term while keeping the original verification block', async () => {
+  for (const standalone of [true,false]) for (const legacy of [true,false]) {
+    const f=fixture(), spec=f.check.check;
+    const target='gimleOdinTarget_'+f.run.id.replaceAll('-','');
+    if (standalone) {
+      delete f.run.project;
+      delete spec.project;
+      f.check.source=spec.candidate.block.split('theorem foo')[0];
+      f.check.receipt.source_sha256=sha(f.check.source);
+      spec.candidate.block=spec.candidate.block.slice(f.check.source.length);
+      spec.candidate.insert_after_line=2;
+    }
+    const proof='by\n  -- exact (\n\n  exact (by\n    trivial)';
+    const unfold=legacy ? '' : '  unfold '+target+'\n';
+    const block=spec.candidate.block.replace('  trivial',unfold+'  exact (\n    '+proof.replaceAll('\n','\n    ')+'\n  )');
+    for (const candidate of [block,block+'\n#check foo',block.replace('    by','  by')]) {
+      spec.candidate.block=candidate;
+      f.check.receipt.check_sha256=sha(JSON.stringify(spec));
+      const [attempt]=(await f.read()).attempts;
+      assert.equal(attempt.block,candidate);
+      assert.equal(attempt.proofPreview,candidate===block ? proof : undefined);
+    }
+  }
+});

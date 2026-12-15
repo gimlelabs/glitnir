@@ -57,11 +57,23 @@ function projectInfo(value: unknown) {
   return {name:field(p.name,48,/^[\w-]+$/), path:field(p.path,512,/^[^\n\t]+$/), manifest_sha256:field(p.manifest_sha256,64,digest)};
 }
 
+// Display only. Odin indents every submitted line by four spaces, including blank
+// lines. Recognize only the complete current or legacy wrapper. Never edit or
+// verify a notebook using this excerpt.
+function proofPreview(block: string, header: string, target: string): string | undefined {
+  const lines = block.slice(header.length).split('\n');
+  if (lines[0] === '  unfold ' + target) lines.shift();
+  if (lines.shift() !== '  exact (' || lines.pop() !== '  )') return;
+  if (!lines.length || !lines.every(line => line.startsWith('    '))) return;
+  return lines.map(line => line.slice(4)).join('\n') || undefined;
+}
+
 interface Attempt {
   agent: string;
   status: string;
   checkId?: string;
   block?: string;
+  proofPreview?: string;
   axioms?: string[];
   message?: string;
   verifier?: string;
@@ -111,13 +123,15 @@ export async function readOdin(target: ReturnType<typeof odinTarget>, key: strin
     const check = await get('/v1/glitnir/checks/' + checkId);
     const spec = record(check.check), candidate = record(spec.candidate), receipt = record(check.receipt);
     const source = field(check.source,32000), block = field(candidate.block,32000);
-    const declaration = 'set_option autoImplicit false\ndef gimleOdinTarget_' + target.id.replaceAll('-','') + ' : Prop := (' + proposition + ')\n';
-    const header = 'theorem ' + theorem + ' : gimleOdinTarget_' + target.id.replaceAll('-','') + ' := by\n';
+    const targetName = 'gimleOdinTarget_' + target.id.replaceAll('-','');
+    const declaration = 'set_option autoImplicit false\ndef ' + targetName + ' : Prop := (' + proposition + ')\n';
+    const header = 'theorem ' + theorem + ' : ' + targetName + ' := by\n';
+    const prefix = project ? declaration + header : header;
     const line = candidate.insert_after_line;
     requireField(check.id === checkId && check.state === 'completed' && spec.mode === 'candidate' &&
       candidate.theorem === theorem && Number.isSafeInteger(line) && Number(line) > 0 &&
       JSON.stringify(projectInfo(spec.project)) === JSON.stringify(project) &&
-      (project ? line === run.insert_after_line && block.startsWith(declaration + header) : source === declaration && line === 2 && block.startsWith(header)) &&
+      block.startsWith(prefix) && (project ? line === run.insert_after_line : source === declaration && line === 2) &&
       (receipt.theorem === undefined || receipt.theorem === theorem) &&
       receipt.verdict === status && receipt.checker === 'glitnir.headless/v1' &&
       receipt.source_sha256 === sha(source) && (!sourceSha || sourceSha === receipt.source_sha256) &&
@@ -133,6 +147,7 @@ export async function readOdin(target: ReturnType<typeof odinTarget>, key: strin
       field(receipt.proposition_sha256,64,digest);
     }
     attempts.push({agent,status,checkId,block,axioms:names,
+      proofPreview:proofPreview(block, prefix, targetName),
       verifier:check.verifier ? field(check.verifier,128) : undefined,
       message:receipt.message ? field(receipt.message,4096) : undefined});
   }

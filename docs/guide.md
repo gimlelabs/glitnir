@@ -163,8 +163,10 @@ It sends no notebook content. The key stays in memory for this preview.
 Choose **Disconnect**, close the preview or run **Glitnir: Disconnect All Odin Runs**
 to forget it. You can disconnect from the Command Palette even with unsaved edits.
 
-**Refresh** reads the latest results. Expand **Inspect candidate** to see
-the Lean block sent to the worker. One attempt can pass while another is queued.
+**Refresh** reads the latest results. Each attempt shows the proposed proof
+when Glitnir recognizes Odin’s wrapper. Expand **Verification block** to inspect
+the exact Lean block sent to the worker, including generated declarations.
+One attempt can pass while another is queued.
 For Lake runs, Glitnir compares the saved file, project-relative path and Lake
 manifest at refresh. Matching those inputs does not establish that the local
 environment or the theorem is unchanged. Standalone runs have no notebook binding.

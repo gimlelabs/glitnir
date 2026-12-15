@@ -343,16 +343,18 @@
   };
 
   function attemptCard(item) {
-    const {agent,status,axioms,block,message,verifier} = item;
+    const {agent,status,axioms,block,proofPreview,message,verifier} = item;
     const label = odinLabels[status] || 'Unknown';
     const reason = status === 'rejected' && axioms?.includes('sorryAx')
       ? 'This proof depends on an admission (sorry).' : message;
     const tone = status === 'checked' ? 'positive' : status === 'rejected' ? 'negative' : '';
     return '<section class="odin-attempt"><div class="odin-line"><strong>' + esc(agent) +
       '</strong><span class="odin-label ' + tone + '">' + esc(label) + '</span></div>' +
+      (proofPreview ? '<pre class="odin-proof">' + esc(proofPreview) + '</pre>' :
+        block ? '<p class="muted">Proof preview unavailable. See the verification block below.</p>' : '') +
       (reason && status !== 'checked' ? '<p>' + esc(reason) + '</p>' : '') +
       (axioms ? '<p class="muted">Axioms · ' + (axioms.map(esc).join(', ') || 'None reported') + '</p>' : '') +
-      (block ? '<details data-check="' + esc(item.checkId) + '"><summary>Inspect candidate</summary><pre>' + esc(block) + '</pre>' +
+      (block ? '<details data-check="' + esc(item.checkId) + '"><summary aria-label="Verification block for ' + esc(agent) + '">Verification block</summary><pre>' + esc(block) + '</pre>' +
         (verifier ? '<p class="muted">Verifier · ' + esc(verifier) + '</p>' : '') + '</details>' : '') +
       '</section>';
   }

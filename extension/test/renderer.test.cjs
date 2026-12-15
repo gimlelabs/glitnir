@@ -8591,7 +8591,7 @@ test('Odin shows separate worker attempts without changing Review and drops deta
       return action === 'disconnect' ? null : {
         id:'f1e2d3c4',origin:'https://api.gimlelabs.com',login:'reader',theorem:'foo',state:'completed',
         proposition:'<img src=x>',readAt:Date.now(),matches:false,
-        attempts:[{agent:'First',status:'checked',axioms:[],block:'<script>bad()</script>'},
+        attempts:[{agent:'First',status:'checked',axioms:[],proofPreview:'by\n  exact h <;> done',block:'<script>bad()</script>'},
           {agent:'Other',status:'queued'}],
       };
     };
@@ -8604,6 +8604,11 @@ test('Odin shows separate worker attempts without changing Review and drops deta
     await settle();
     const panel=tab.querySelector('.odin-run');
     assert.match(panel.textContent,/Worker checked/);
+    assert.equal(panel.querySelector('.odin-proof').textContent,'by\n  exact h <;> done');
+    assert.equal(panel.querySelector('summary').textContent,'Verification block');
+    assert.equal(panel.querySelector('summary').getAttribute('aria-label'),'Verification block for First');
+    assert.equal(panel.querySelector('details').open,false);
+    assert.equal(panel.querySelector('details pre').textContent,'<script>bad()</script>');
     assert.match(panel.textContent,/Queued/);
     assert.match(panel.textContent,/independent|Standalone/);
     assert.equal(panel.querySelector('img,script'),null);
@@ -8633,6 +8638,9 @@ test('Odin keeps the expanded check when another agent finishes and handles disc
     const tab=d.querySelector('#review-tab');
     tab.querySelector('[data-odin-open]').click();
     await settle();
+    assert.equal(tab.querySelector('.odin-proof'),null);
+    assert.match(tab.querySelector('.odin-run').textContent,/Proof preview unavailable/);
+    assert.equal(tab.querySelector('.odin-run details pre').textContent,'proof B');
     tab.querySelector('.odin-run details').open=true;
     await settle();
     result.attempts[0]={agent:'A',checkId:'one',status:'checked',block:'proof A'};
