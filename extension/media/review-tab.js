@@ -188,7 +188,7 @@
 
   // Keep notes in this preview only. Require confirmation after an evidence change.
   const drafts = new Map();
-  function feedback(row, path) {
+  function feedback(row, path, reopen) {
     const {name, next, old} = row;
     const toggle = find('[data-feedback]');
     const panel = find('.feedback-panel');
@@ -225,13 +225,15 @@
     }
     note.value = draft?.text || '';
     note.oninput = update;
+    function setOpen(open) {
+      panel.hidden = !open;
+      toggle.setAttribute('aria-expanded', String(open));
+      if (open) update();
+    }
+    if (reopen) setOpen(true);
     toggle.onclick = () => {
-      panel.hidden = !panel.hidden;
-      toggle.setAttribute('aria-expanded', String(!panel.hidden));
-      if (!panel.hidden) {
-        update();
-        note.focus();
-      }
+      setOpen(panel.hidden);
+      if (!panel.hidden) note.focus();
     };
     copy.onclick = async () => {
       const text = preview.value;
@@ -252,7 +254,7 @@
     };
   }
 
-  function showDetail(name) {
+  function showDetail(name, reopenFeedback = false) {
     if (selected !== name) proofOnly = false;
     selected = name;
     const {rows, after, before, parent, guards} = model;
@@ -299,7 +301,7 @@
       '<div class="review-diff' + (same ? ' same' : '') + '">' + evidence + '</div>' +
       (rows.has(name) ? '<div class="review-tools"><button class="primary" data-mark>' +
         (reviewed.has(name) ? 'Mark unread' : 'Mark reviewed') + '</button><button class="secondary" data-next>Next unread</button></div>' : '');
-    if (find('[data-feedback]')) feedback(row, path);
+    if (find('[data-feedback]')) feedback(row, path, reopenFeedback);
     if (comparable) find('[data-compare]').onclick = () => {
       proofOnly = !proofOnly;
       showDetail(name);
@@ -357,7 +359,7 @@
     }
   }
 
-  function draw(data) {
+  function draw(data, feedbackClaim) {
     const query = find('input')?.value || '';
     const running = data.current.preview?.check?.status === 'running';
     model = analyze(data);
@@ -401,7 +403,7 @@
         find('article').textContent = 'This claim is no longer available. Search for another theorem.';
       } else selected = (ordered.find(row => !reviewed.has(row.name)) || ordered[0])?.name;
     }
-    if (selected) showDetail(selected);
+    if (selected) showDetail(selected, selected === feedbackClaim);
     else showQueue();
   }
 
@@ -411,6 +413,9 @@
     const restoreNote = editing && document.activeElement === editing && action === 'read';
     const openNote = editing && !find('.feedback-panel').hidden && action === 'read';
     const origin = selected;
+    const results = find('.change-evidence details');
+    const keepResults = action === 'read' && results?.open;
+    const focusResults = keepResults && document.activeElement === results.querySelector('summary');
     tab.inert = true;
     try {
       if (action !== 'read') {
@@ -430,11 +435,13 @@
       const data = await host.reviewPoint('read');
       if (id !== request) return;
       const changed = comparisonId !== data.comparisonId;
-      if (changed && !restoreImpact && !openNote) selected = undefined;
+      if (changed && !restoreImpact && !openNote && !keepResults) selected = undefined;
       reviewed = new Set(data.reviewed || []);
       comparisonId = data.comparisonId;
       identity = data.token;
-      draw(data);
+      draw(data, openNote ? origin : undefined);
+      const refreshed = keepResults && origin === selected && find('.change-evidence details');
+      if (refreshed) refreshed.open = true;
       tab.inert = dirty;
       if (restoreImpact) {
         restoreImpact = false;
@@ -445,10 +452,14 @@
           find('article').prepend(note);
         }
         (find('[data-impact]') || find('article h2') || find('input')).focus();
-      } else if (openNote && origin === selected && find('[data-feedback]')) {
-        find('[data-feedback]').click();
-        if (restoreNote) find('[data-note]').setSelectionRange(editing.selectionStart, editing.selectionEnd);
       } else if (name) find('[data-pin]')?.focus();
+      else if (!tab.hidden && document.activeElement === document.body && origin === selected) {
+        if (focusResults && refreshed) refreshed.querySelector('summary').focus({preventScroll:true});
+        else if (restoreNote && find('[data-note]')) {
+          find('[data-note]').focus({preventScroll:true});
+          find('[data-note]').setSelectionRange(editing.selectionStart, editing.selectionEnd);
+        }
+      }
     } catch (error) {
       if (id !== request) return;
       tab.textContent = String(error) + ' ';

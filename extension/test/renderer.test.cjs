@@ -8526,3 +8526,56 @@ test('Review keeps feedback during recheck and requires confirmation of new prot
     assert.equal(tab.querySelector('[data-copy-feedback]').disabled, false);
   } finally { w.close(); }
 });
+
+test('Review keeps expanded Lean results on the selected claim through evidence refreshes', async () => {
+  const current = projectNotebook(), previous = projectNotebook();
+  current.cells[3].text = current.cells[3].text.replace('norm_num', 'simp');
+  const w = await renderSnapshot(current), d = w.document;
+  const tick = () => new Promise(resolve => setTimeout(resolve, 20));
+  try {
+    let comparisonId = 0;
+    w.glitnirHost.reviewPoint = async () => ({current, previous:{source:previous}, comparisonId});
+    d.querySelector('[data-mode=review]').click();
+    await tick();
+    const tab = d.querySelector('#review-tab');
+    const results = () => tab.querySelector('.change-evidence details');
+    const refresh = async changed => {
+      if (changed) comparisonId++;
+      w.glitnirWorkbench.UI.data.project_claims[0].current = current.project_claims[0].current;
+      w.glitnirWorkbench.renderReview(true);
+      await tick();
+    };
+    tab.querySelector('.review-row[data-claim="Demo.k_pos"]').click();
+    tab.querySelector('[data-feedback]').click();
+    results().open = true;
+    results().querySelector('summary').focus();
+    current.project_claims[0].current = null;
+    await refresh(true);
+    assert.equal(tab.querySelector('article h2').textContent, 'Demo.k_pos');
+    assert.equal(results().open, true);
+    assert.match(results().textContent, /inputs unverified/);
+    assert.equal(d.activeElement, results().querySelector('summary'));
+    current.project_claims[0].current = true;
+    const pending = refresh(false);
+    const toolbar = d.querySelector('[data-mode=review]');
+    toolbar.focus();
+    await pending;
+    assert.equal(d.activeElement, toolbar);
+    assert.equal(results().open, true);
+    assert.doesNotMatch(results().textContent, /inputs unverified/);
+    results().open = false;
+    current.project_claims[0].current = null;
+    await refresh(false);
+    assert.equal(results().open, false);
+    results().open = true;
+    results().querySelector('summary').focus();
+    for (const snapshot of [current, previous]) {
+      snapshot.cells = snapshot.cells.filter(cell => cell.claim !== 'Demo.k_pos');
+      snapshot.project_claims.shift();
+    }
+    await refresh(true);
+    assert.equal(tab.querySelector('article h2').textContent, 'Demo.floor');
+    assert.equal(results().open, false);
+    assert.notEqual(d.activeElement, results().querySelector('summary'));
+  } finally { w.close(); }
+});
