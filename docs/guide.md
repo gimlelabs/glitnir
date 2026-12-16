@@ -156,6 +156,19 @@ Glitnir sends nothing and discards drafts when you close the preview.
 
 ### Connect to Odin
 
+In a trusted local window on macOS or Linux, choose **Sign in with Gimle**.
+If you previously saved a manual key in VS Code, run **Glitnir: Forget Gimle
+API Key** first. Otherwise that key takes precedence over your CLI account.
+
+Glitnir uses the [Gimle CLI](https://app.gimlelabs.com/account/setup) at
+`~/.local/bin/gimle`. If you’re signed in already, it uses that account.
+Otherwise, enter the code shown in VS Code in your browser within five minutes.
+Leave both worker options off if you only want to submit or review proofs.
+The CLI saves the login in the OS credential store. VS Code keeps the client
+key in memory for the connection. Disconnect and run `gimle logout` to remove
+the shared login locally. Revoke access in Setup to end existing access.
+
+For a remote window or manual setup, choose **Use an API key**.
 In [Gimle CLI and API keys](https://app.gimlelabs.com/account/setup#keys),
 choose **Create key** and give it a name such as *Glitnir VS Code*.
 Paste the full client API key into the VS Code password prompt. Odin runner

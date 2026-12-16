@@ -4,7 +4,7 @@ const {test} = require('node:test');
 const {production} = require('../../dist/odin');
 
 const valid = 'gimle_' + 'a'.repeat(43);
-const fake = {workspace:{isTrusted:true},window:{}};
+const fake = {__esModule:true,workspace:{isTrusted:true},window:{}};
 const original = Module._load;
 Module._load = function(name,...args) {return name==='vscode' ? fake : original.call(this,name,...args);};
 let client;
@@ -45,7 +45,7 @@ test('verified production key is reused only after opt-in and can be forgotten',
   assert.equal((await connect()).account.login,'reader');
   assert.equal(calls.length,1);
   await client.forgetOdinKey(secrets);
-  fake.window.showQuickPick=async options=>options[0];
+  fake.window.showQuickPick=async options=>options[0]==="Sign in with Gimle"?options[1]:options[0];
   await connect();
   assert.equal(calls.length,2);
   assert.equal(values.size,0);
@@ -160,4 +160,60 @@ test('Open run remembers a verified key for Ask Odin without exposing it in the 
   assert.equal(await next.handle({kind:'ask',sha,line:1,name:'demo',seconds:60},dir,file,()=>false),null);
   assert.equal(passwords,1);
   assert.equal(picks,1);
+});
+
+test('shared sign-in uses the managed client without saving a second copy',async t=>{
+  const {connect,calls,values}=fixture(t);
+  const broker=require('../../dist/gimle-login');
+  t.mock.method(broker,'sharedLogin',async()=>valid);
+  fake.window.showQuickPick=async items=>items[0];
+  assert.equal((await connect()).key,valid);
+  assert.equal(calls.length,0);
+  assert.equal(values.size,0);
+});
+
+test('local bridge accepts only the client key and opens a fixed browser page',async t=>{
+  const {EventEmitter}=require('node:events');
+  const broker=require('../../dist/gimle-login');
+  const pages=[], messages=[];
+  fake.env={openExternal:async url=>{pages.push(url);return true;}};
+  fake.Uri={parse:url=>url};
+  fake.window.showInformationMessage=async()=> "Open Gimle";
+  fake.ProgressLocation={Notification:15};
+  fake.window.withProgress=(_,work)=>work({report:({message})=>messages.push(message)},{onCancellationRequested:()=>({dispose(){}})});
+  let payload='ABCD-1234-EF12\n'+valid+'\n';
+  t.mock.method(require('node:child_process'),'spawn',(file,args,opts)=>{
+    assert.ok(file.endsWith('/.local/bin/gimle'));
+    assert.deepEqual(args,['login','--vscode']);
+    assert.equal(opts.env.GIMLE_API_URL,production);
+    assert.deepEqual(opts.stdio,['ignore','ignore','ignore','pipe']);
+    const child=Object.assign(new EventEmitter(),{stdio:[null,null,null,new EventEmitter()],exitCode:0});
+    queueMicrotask(()=>{
+      child.stdio[3].emit('data',Buffer.from(payload.slice(0,8)));
+      child.stdio[3].emit('data',Buffer.from(payload.slice(8)));
+      setImmediate(()=>child.emit('close',0));
+    });
+    return child;
+  });
+  const signal=new AbortController().signal;
+  assert.equal(await broker.sharedLogin(signal),valid);
+  assert.deepEqual(pages,['https://app.gimlelabs.com/signin?section=connect']);
+  assert.match(messages[0],/ABCD-1234-EF12/);
+  payload='gimle_odin_'+'x'.repeat(43)+'\n';
+  await assert.rejects(broker.sharedLogin(signal),/Could not sign in/);
+  fake.env.remoteName='ssh-remote';
+  await assert.rejects(broker.sharedLogin(signal),/local macOS/);
+  fake.env.remoteName=undefined;
+});
+
+test('Odin browser approval can finish before the bridge timeout',async()=>{
+  const vm=require('node:vm');
+  const window={addEventListener(){}};
+  const calls=[];
+  vm.runInNewContext(require('node:fs').readFileSync('extension/media/bridge.js','utf8'),{
+    acquireVsCodeApi:()=>({postMessage(){}}),window,document:{readyState:'loading',addEventListener(){}},
+    setTimeout:(_,ms)=>calls.push(ms)
+  });
+  void window.glitnirHost.odinRun('open');
+  assert.ok(calls.includes(390000));
 });

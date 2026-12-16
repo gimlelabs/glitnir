@@ -360,7 +360,7 @@
           '<div class="odin-options">' +
           '<label>Seconds per agent<input data-seconds required type="number" min="5" max="300" value="60"></label></div>' +
           (goal.local ? '<p>Use a local test key only. Production keys are for the installed extension.</p>' :
-            '<p>Use a client API key from <a href="https://app.gimlelabs.com/account/setup#keys">Gimle CLI and API keys</a>. Runner and worker keys won’t work here.</p>') +
+            '<p>Sign in with Gimle using the CLI on this computer, or use a <a href="https://app.gimlelabs.com/account/setup#keys">client API key</a>.</p>') +
           '<p class="muted">Only the goal, name and run settings are shared. Standalone Lean may interpret notation differently.</p>' +
           '<button class="primary" data-send-ask>Choose agents…</button> <button class="secondary" data-dismiss-ask>Cancel</button>';
         const seconds = panel.querySelector('[data-seconds]');

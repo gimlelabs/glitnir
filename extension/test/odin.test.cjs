@@ -186,7 +186,7 @@ test('Ask Odin requires confirmation on unchanged trusted source and reuses an u
   let reads=0;
   const vscode={workspace:{isTrusted:true}, CancellationTokenSource:class {token={isCancellationRequested:false}; cancel(){} dispose(){}},
     window:{showQuickPick:async(items,opts)=>{
-      if (!opts.canPickMany) return items[0];
+      if (!opts.canPickMany) return items[0]==="Sign in with Gimle"?items[1]:items[0];
       assert.deepEqual(items.map(item=>item.label),roster.agents);
       return cancel ? undefined : items;
     },showInputBox:async()=>'gimle_'+'a'.repeat(43),showWarningMessage:async(_,opts)=>{
