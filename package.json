@@ -119,6 +119,11 @@
         "category": "Glitnir"
       },
       {
+        "command": "glitnir.forgetGimleKey",
+        "title": "Forget Gimle API Key",
+        "category": "Glitnir"
+      },
+      {
         "command": "glitnir.disconnectOdin",
         "title": "Disconnect All Odin Runs",
         "category": "Glitnir"

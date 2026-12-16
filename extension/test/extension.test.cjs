@@ -138,7 +138,8 @@ test('preview tabs deduplicate, restrict dirty-file checks and reject injected r
   try { extension = require('../../dist/extension'); } finally { Module._load = load; }
   const positions = new Map();
   const workspaceState = {get: key => positions.get(key), update: (key, value) => positions.set(key, value)};
-  extension.activate({extension: {id: 'gimle.glitnirvs'}, workspaceState, globalStorageUri: file(path.join(path.dirname(fixture), "handoff-state")), subscriptions: [], extensionUri: file(path.resolve(__dirname, '../..'))});
+  const forgotten = [];
+  extension.activate({secrets:{delete:async key=>forgotten.push(key)},extension: {id: 'gimle.glitnirvs'}, workspaceState, globalStorageUri: file(path.join(path.dirname(fixture), "handoff-state")), subscriptions: [], extensionUri: file(path.resolve(__dirname, '../..'))});
   await commands.get('glitnir.openSettings')();
   assert.deepEqual(editorCommands, [['workbench.action.openSettings', '@ext:gimle.glitnirvs']]);
   const open = commands.get('glitnir.openPreview');
@@ -176,6 +177,12 @@ test('preview tabs deduplicate, restrict dirty-file checks and reject injected r
   assert.equal(servers[0].options.env.GLITNIR_MEMORY_LIMIT_MB, '12288', 'the memory setting reaches the backend');
   assert.equal(servers[0].options.env.GLITNIR_ELABORATION_TIMEOUT_MS, '600000');
   const panel = panels[0];
+  await commands.get('glitnir.disconnectOdin')();
+  assert.deepEqual(forgotten,[]);
+  await commands.get('glitnir.forgetGimleKey')();
+  assert.deepEqual(forgotten,['glitnir.odin.production.clientKey']);
+  assert.equal(panel.messages.at(-1).type,'odinDisconnected');
+  assert.match(infos.pop(),/forgotten/);
   const position = JSON.stringify({route: 'lean', node: 'appB', layout: 'map'});
   await panel.receive({type: 'atlasPosition', body: position});
   assert.equal(positions.size, 1);

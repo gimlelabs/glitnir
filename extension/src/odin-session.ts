@@ -2,7 +2,8 @@ import {randomUUID} from 'node:crypto';
 
 import * as vscode from 'vscode';
 
-import {notebookMatch, odinAccount, odinGoal, odinRequest, odinRunners, odinTarget, production, readOdin, submitOdin} from './odin';
+import {notebookMatch, odinGoal, odinRequest, odinRunners, odinTarget, production, readOdin, submitOdin} from './odin';
+import {connectOdin} from './odin-key';
 import {readSaved} from './project-claims';
 
 type Selection = {line:unknown; name:unknown; sha:unknown; seconds:unknown};
@@ -32,7 +33,7 @@ async function chooseAgents(runners:Awaited<ReturnType<typeof odinRunners>>, log
 
 /** One explicit connection per notebook preview. Credentials never cross the webview bridge. */
 export class OdinSession {
-  constructor(private readonly development: boolean) {}
+  constructor(private readonly development: boolean, private readonly secrets: vscode.SecretStorage) {}
 
   private connection?: {target: ReturnType<typeof odinTarget>; key: string; owner: string};
   private pending?: AbortController;
@@ -58,7 +59,7 @@ export class OdinSession {
       if (dirty()) throw new Error('Save your Lean edits before asking Odin.');
       return odinGoal(saved, input!);
     };
-    if (input?.kind === 'preview') return goal();
+    if (input?.kind === 'preview') return {...await goal(),local:this.development};
     const controller = this.pending = new AbortController();
     const cancellation = new vscode.CancellationTokenSource();
     controller.signal.addEventListener('abort', () => cancellation.cancel(), {once:true});
@@ -76,15 +77,10 @@ export class OdinSession {
           if (!port) return null;
           origin = 'http://127.0.0.1:' + port;
         }
-        const key = await vscode.window.showInputBox({
-          title:'Ask Odin · ' + origin, password:true, ignoreFocusOut:true,
-          prompt:(this.development ? 'Local test key only. ' : '') + 'Enter a Gimle client key. You will confirm before sending the goal.',
-          validateInput:text => /^gimle_[A-Za-z0-9_-]{43}$/.test(text.trim()) ? undefined : 'Enter a client API key.',
-        }, cancellation.token);
-        if (!key || controller.signal.aborted) return null;
-        const account = await odinAccount(origin,key.trim(),controller.signal);
-        if (controller.signal.aborted) return null;
-        const runners = await odinRunners(origin,key.trim(),controller.signal);
+        const login = await connectOdin(origin,this.secrets,controller.signal,cancellation.token);
+        if (!login || controller.signal.aborted) return null;
+        const {key,account} = login;
+        const runners = await odinRunners(origin,key,controller.signal);
         const agents = await chooseAgents(runners,account.login,cancellation.token);
         if (!agents || controller.signal.aborted) return null;
         const request = odinRequest(preview,{agents:agents.join(','),seconds:input.seconds},randomUUID());
@@ -95,16 +91,16 @@ export class OdinSession {
             account.login + ' · ' + origin, 'Only the theorem name, goal, options and request ID are sent. Agents may incur costs. Disconnecting will not stop them.'].join('\n\n'),
         }, 'Start run');
         if (choice !== 'Start run' || controller.signal.aborted) return null;
-        const latest = await odinRunners(origin,key.trim(),controller.signal);
+        const latest = await odinRunners(origin,key,controller.signal);
         if (!latest.some(runner => agents.every(name => runner.agents.includes(name)))) {
           throw new Error('Those agents are no longer available together. Choose agents again.');
         }
         await goal();
         if (!vscode.workspace.isTrusted || controller.signal.aborted) return null;
         this.retries.set(fingerprint,request.request_id);
-        const id = await submitOdin(origin,key.trim(),request,controller.signal);
+        const id = await submitOdin(origin,key,request,controller.signal);
         submitted = id;
-        connection = {target:{origin,id},key:key.trim(),owner:account.owner};
+        connection = {target:{origin,id},key,owner:account.owner};
       } else if (action === 'open') {
         const input = await vscode.window.showInputBox({
           title:'Open Odin Prover run · Read only', prompt:'Paste a Gimle run link or ID. No notebook data will be sent.',
@@ -113,14 +109,9 @@ export class OdinSession {
         }, cancellation.token);
         if (!input || controller.signal.aborted) return null;
         const target = odinTarget(input.trim(), this.development);
-        const key = await vscode.window.showInputBox({
-          title:'Read Odin run from ' + target.origin, password:true, ignoreFocusOut:true,
-          prompt:(target.origin.startsWith('http:') ? 'Local server. Use a local test key only. ' : '') +
-            'Enter a Gimle client API key. Held only until disconnect or preview close.',
-          validateInput:text => /^gimle_[A-Za-z0-9_-]{43}$/.test(text.trim()) ? undefined : 'Enter a client API key, not a worker or runner key.',
-        }, cancellation.token);
-        if (!key || controller.signal.aborted) return null;
-        connection = {target, key:key.trim(), owner:''};
+        const login = await connectOdin(target.origin,this.secrets,controller.signal,cancellation.token);
+        if (!login || controller.signal.aborted) return null;
+        connection = {target,key:login.key,owner:login.account.owner};
       } else if (action !== 'refresh' || !connection) {
         throw new Error('Open an Odin run first.');
       }

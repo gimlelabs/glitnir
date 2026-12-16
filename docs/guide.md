@@ -154,6 +154,21 @@ the notebook filename, claim, saved hashes, check status, assumptions and
 any recorded path to a protected theorem. Paste it into your agent yourself.
 Glitnir sends nothing and discards drafts when you close the preview.
 
+### Connect to Odin
+
+In [Gimle CLI and API keys](https://app.gimlelabs.com/account/setup#keys),
+choose **Create key** and give it a name such as *Glitnir VS Code*.
+Paste the full client API key into the VS Code password prompt. Odin runner
+keys (`gimle_odin_`) and Glitnir worker keys (`gimle_worker_`) are for the
+processes that perform the work.
+
+After Gimle verifies the key, choose **Use once** or **Remember securely in
+VS Code**. Remembered keys use VS Code SecretStorage and work across notebooks.
+**Disconnect** ends a connection without deleting the saved key.
+Run **Glitnir: Forget Gimle API Key** from the Command Palette to remove it
+and disconnect all previews in this window. Other windows may still have
+active connections. Revoke the key in Gimle Setup to disable it everywhere.
+
 ### Ask Odin for a proof
 
 Select a theorem in **Review** and choose **Ask Odin…**. This first version
@@ -163,7 +178,7 @@ For goals that need imports, local definitions or more binders, use **Leave feed
 to copy a handoff.
 
 Check the standalone goal and choose 5–300 seconds per agent. Select
-**Choose agents…** and enter your Gimle client key. Glitnir finds your
+**Choose agents…** and sign in if prompted. Glitnir finds your
 connected runners that support agent selection. If several appear, choose
 one list, then select up to four agents together and press Enter. Any matching
 runner can take the job. A busy runner may queue it. If none appear, start or
@@ -182,11 +197,11 @@ trying again. Identical requests in the same preview reuse the same run ID.
 ### Read an Odin Prover run
 
 In **Review**, choose **Open Odin run…**. Paste a Gimle Prover link or run ID
-and enter a Gimle client API key in the VS Code password prompt. The extension
+and sign in if prompted. The extension
 reads your account, the run and its linked checks from `https://api.gimlelabs.com`.
-It sends no notebook content. The key stays in memory for this preview.
+It sends no notebook content.
 Choose **Disconnect**, close the preview or run **Glitnir: Disconnect All Odin Runs**
-to forget it. You can disconnect from the Command Palette even with unsaved edits.
+to end the connection. You can disconnect from the Command Palette even with unsaved edits.
 
 **Refresh** reads the latest results. Each attempt shows the proposed proof
 when Glitnir recognizes Odin’s wrapper. Expand **Verification block** to inspect

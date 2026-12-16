@@ -12,6 +12,7 @@ import {setupAgent} from './agent-setup';
 import {sourceCell, sourceTactic, cellAtLine} from './navigation';
 import {validationCommand} from './validation-command';
 import {markReviewed, ProtectedTheorem, ReviewMarks, ReviewPoint, reviewProgress, reviewSource, updateProtection} from './review';
+import {forgetOdinKey} from './odin-key';
 import {OdinSession} from './odin-session';
 import {readSession} from './review-session';
 import {projectHealthSession, projectImpactSession, searchProject} from './project-search';
@@ -200,7 +201,7 @@ export function activate(context: vscode.ExtensionContext) {
         enableScripts: true, localResourceRoots: [media, ...[...integrations.entries.values()].map(item => item.resources)], retainContextWhenHidden: true,
       });
     } catch (error) { await backend.close(); throw error; }
-    const odin = new OdinSession(context.extensionMode !== undefined && context.extensionMode === vscode.ExtensionMode.Development);
+    const odin = new OdinSession(context.extensionMode !== undefined && context.extensionMode === vscode.ExtensionMode.Development, context.secrets);
     const preview: Preview = {odin, panel, backend, uri, python: environment.python, ready: false, accepting: false};
     previews.set(key, preview);
     const gitHistory = new GitHistory(key);
@@ -675,10 +676,20 @@ export function activate(context: vscode.ExtensionContext) {
       else void vscode.window.showInformationMessage('Focus a Glitnir notebook to use its review commands.');
     }));
   }
-  context.subscriptions.push(vscode.commands.registerCommand('glitnir.disconnectOdin', () => {
+  function disconnectOdin() {
     for (const preview of previews.values()) {
       preview.odin.disconnect();
       void preview.panel.webview.postMessage({type:'odinDisconnected'});
+    }
+  }
+  context.subscriptions.push(vscode.commands.registerCommand('glitnir.disconnectOdin', disconnectOdin));
+  context.subscriptions.push(vscode.commands.registerCommand('glitnir.forgetGimleKey', async () => {
+    disconnectOdin();
+    try {
+      await forgetOdinKey(context.secrets);
+      void vscode.window.showInformationMessage('Gimle API key forgotten. Odin runs disconnected in this window.');
+    } catch {
+      void vscode.window.showErrorMessage('Odin disconnected, but VS Code could not remove the saved Gimle API key. Try again.');
     }
   }));
   context.subscriptions.push(vscode.commands.registerCommand('glitnir.openSettings',

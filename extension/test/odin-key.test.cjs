@@ -1,0 +1,163 @@
+const assert = require('node:assert/strict');
+const Module = require('node:module');
+const {test} = require('node:test');
+const {production} = require('../../dist/odin');
+
+const valid = 'gimle_' + 'a'.repeat(43);
+const fake = {workspace:{isTrusted:true},window:{}};
+const original = Module._load;
+Module._load = function(name,...args) {return name==='vscode' ? fake : original.call(this,name,...args);};
+let client;
+try { client=require('../../dist/odin-key'); } finally { Module._load=original; }
+
+function fixture(t) {
+  const values = new Map(), calls = [];
+  const secrets = {
+    async get(name) {return values.get(name);},
+    async store(name,value) {values.set(name,value);},
+    async delete(name) {values.delete(name);},
+  };
+  const controller = new AbortController();
+  const connect = (origin=production)=>client.connectOdin(origin,secrets,controller.signal,{});
+  fake.window.showInputBox=async options=>{calls.push(options);return valid;};
+  fake.window.showQuickPick=async options=>options[1];
+  fake.window.showWarningMessage=async()=>{};
+  t.mock.method(global,'fetch',async()=>Response.json({login:'reader',id:'user'}));
+  return {values,calls,connect,secrets,controller};
+}
+
+test('client prompt explains wrong key types and links directly to the key section',async t=>{
+  const {connect,calls}=fixture(t);
+  await connect();
+  const prompt=calls[0];
+  assert.ok(prompt.password);
+  assert.match(prompt.prompt,/https:\/\/app.gimlelabs.com\/account\/setup#keys/);
+  assert.match(prompt.validateInput('gimle_odin_'+'x'.repeat(43)),/Odin runner/);
+  assert.match(prompt.validateInput('gimle_worker_'+'x'.repeat(43)),/Glitnir worker/);
+  assert.match(prompt.validateInput('partial'),/client API key/);
+  assert.equal(prompt.validateInput(' '+valid+' '),undefined);
+});
+
+test('verified production key is reused only after opt-in and can be forgotten',async t=>{
+  const {connect,values,calls,secrets}=fixture(t);
+  assert.equal((await connect()).key,valid);
+  assert.equal(values.get(client.odinSecret),valid);
+  assert.equal((await connect()).account.login,'reader');
+  assert.equal(calls.length,1);
+  await client.forgetOdinKey(secrets);
+  fake.window.showQuickPick=async options=>options[0];
+  await connect();
+  assert.equal(calls.length,2);
+  assert.equal(values.size,0);
+  fake.window.showQuickPick=async()=>undefined;
+  assert.equal(await connect(),undefined);
+  assert.equal(values.size,0);
+});
+
+test('loopback never reads or writes production keys, including on login failure',async t=>{
+  const {connect,values,secrets,calls}=fixture(t);
+  let accesses=0;
+  secrets.get=secrets.store=secrets.delete=async()=>{++accesses;};
+  await connect('http://127.0.0.1:8000');
+  assert.match(calls[0].prompt,/local test key/i);
+  assert.doesNotMatch(calls[0].prompt,/app.gimlelabs.com/);
+  global.fetch.mock.mockImplementation(async()=>new Response(null,{status:401}));
+  await assert.rejects(connect('http://127.0.0.1:8000'),/denied/);
+  assert.equal(accesses,0);
+  assert.equal(values.size,0);
+});
+
+test('denied credentials prompt for replacement while outages preserve the saved key',async t=>{
+  const {connect,values,calls}=fixture(t);
+  values.set(client.odinSecret,'gimle_'+'z'.repeat(43));
+  global.fetch.mock.mockImplementation(async()=>new Response(null,{status:503}));
+  await assert.rejects(connect(),/unavailable/);
+  assert.equal(values.size,1);
+  global.fetch.mock.mockImplementation(async()=>new Response(null,{status:401}));
+  await assert.rejects(connect(),/denied/);
+  assert.equal(values.size,0);
+  assert.equal(calls.length,1);
+});
+
+test('disconnect during the save choice cancels storage',async t=>{
+  const {connect,controller,values}=fixture(t);
+  fake.window.showQuickPick=async options=>{controller.abort();return options[1];};
+  assert.equal(await connect(),undefined);
+  assert.equal(controller.signal.aborted,true);
+  assert.equal(values.size,0);
+});
+
+test('secure storage errors stay private and still allow one connection',async t=>{
+  const {connect,secrets,values}=fixture(t);
+  const warnings=[];
+  fake.window.showWarningMessage=async message=>warnings.push(message);
+  secrets.store=async()=>{throw new Error(valid);};
+  assert.equal((await connect()).key,valid);
+  secrets.get=async()=>{throw new Error(valid);};
+  assert.equal((await connect()).key,valid);
+  assert.equal(warnings.length,2);
+  assert.ok(warnings.every(message=>!message.includes(valid)));
+  assert.equal(values.size,0);
+});
+
+test('forget waits for a pending save in another preview',async t=>{
+  const {connect,secrets,values}=fixture(t);
+  let release,started;
+  const saving=new Promise(resolve=>{started=resolve;});
+  secrets.store=async(name,value)=>{
+    started();
+    await new Promise(resolve=>{release=resolve;});
+    values.set(name,value);
+  };
+  const pending=connect();
+  await saving;
+  const forget=client.forgetOdinKey(secrets);
+  release();
+  await Promise.all([pending,forget]);
+  assert.equal(values.size,0);
+});
+
+test('Open run remembers a verified key for Ask Odin without exposing it in the view',async t=>{
+  const {secrets,values}=fixture(t);
+  const fs=require('node:fs/promises'), path=require('node:path');
+  const {createHash,randomUUID}=require('node:crypto');
+  const dir=await fs.realpath(await fs.mkdtemp(path.join(require('node:os').tmpdir(),'odin-login-')));
+  t.after(()=>fs.rm(dir,{force:true,recursive:true}));
+  const file=path.join(dir,'Notebook.lean'), source='theorem demo : 1 = 1 := by rfl';
+  await fs.writeFile(file,source);
+  fake.CancellationTokenSource=class {token={isCancellationRequested:false};cancel(){} dispose(){}};
+  Module._load=function(name,...args) {return name==='vscode' ? fake : original.call(this,name,...args);};
+  let OdinSession;
+  try { ({OdinSession}=require('../../dist/odin-session')); } finally { Module._load=original; }
+  const id=randomUUID();
+  let passwords=0, picks=0;
+  fake.window.showInputBox=async options=>{
+    if (!options.password) return id;
+    ++passwords;
+    assert.match(options.validateInput('gimle_odin_bad'),/setup#keys/);
+    return valid;
+  };
+  fake.window.showQuickPick=async (items,opts)=>{
+    if (opts.canPickMany) {++picks;return undefined;}
+    return items[1];
+  };
+  global.fetch.mock.mockImplementation(async(url,opts)=>{
+    assert.equal(opts.headers.Authorization,'Bearer '+valid);
+    assert.equal(opts.method,'GET');
+    if (url.endsWith('/me')) return Response.json({login:'reader',id:'user'});
+    if (url.endsWith('/runners')) return Response.json({runners:[{agents:['Demo'],name:'Mac',status:'connected'}]});
+    assert.equal(url,production+'/v1/odin/runs/'+id);
+    return Response.json({id,theorem:'demo',proposition:'1 = 1',state:'queued',attempts:[]});
+  });
+  const session=new OdinSession(false,secrets);
+  const view=await session.handle('open',dir,file,()=>false);
+  assert.equal(view.id,id);
+  assert.ok(!JSON.stringify(view).includes(valid));
+  session.dispose();
+  assert.equal(values.get(client.odinSecret),valid);
+  const next=new OdinSession(false,secrets);
+  const sha=createHash('sha256').update(source).digest('hex');
+  assert.equal(await next.handle({kind:'ask',sha,line:1,name:'demo',seconds:60},dir,file,()=>false),null);
+  assert.equal(passwords,1);
+  assert.equal(picks,1);
+});
