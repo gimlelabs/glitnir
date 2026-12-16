@@ -17,6 +17,18 @@ from glitnir.lean.results import Checked
 SCHEMA = "glitnir.headless/v1"
 
 
+def _clean(message: str, source: Path) -> str:
+    """Remove scratch directories from displayed compiler and service errors."""
+    scratch = r"/(?:[^/\s:]+/)*(?:glitnir-check|gimle-check)-[\w.-]+"
+    message = re.sub(
+        scratch + r"(?:/[^/\s:]+)*/([^/\s:]+)",
+        r"\1",
+        message,
+    )
+    message = re.sub(scratch, "<scratch>", message)
+    return message.replace(str(source.absolute().parent) + "/", "")
+
+
 def check(source: Path, request: object) -> dict[str, Any]:
     """Return a JSON envelope for a saved file or a candidate at a source line."""
     if not isinstance(request, dict) or request.keys() - {"source_sha256", "candidate"}:
@@ -27,6 +39,28 @@ def check(source: Path, request: object) -> dict[str, Any]:
     response = {"schema": SCHEMA, "source_sha256": sha, "toolchain": TOOLCHAIN}
     if "candidate" not in request:
         result = check_project(source, expected_sha256=sha, include_error_detail=True)
+        detail = result.get("first_lean_error")
+        if detail is not None:
+            detail["message"] = _clean(detail["message"], source)
+            if result["status"] == "unavailable":
+                return {
+                    **response,
+                    "mode": "file",
+                    "result": {
+                        "status": "rejected",
+                        "source_sha256": sha,
+                        "message": detail["message"],
+                        "first_lean_error": detail,
+                        "theorems": [],
+                        "stage_ms": result.get("stage_ms", {}),
+                    },
+                }
+        if "message" in result:
+            result["message"] = _clean(result["message"], source)
+        if result["status"] == "checked_snapshot" and result["withheld"]:
+            withheld = result["withheld"]
+            if "message" in withheld:
+                withheld["message"] = _clean(withheld["message"], source)
         return {**response, "mode": "file", "result": result}
 
     candidate = request["candidate"]
@@ -80,6 +114,7 @@ def check(source: Path, request: object) -> dict[str, Any]:
             outcome["proposition_sha256"] = matched["proposition_sha256"]
     except SnapshotError as error:
         outcome = {"status": "unavailable", "message": str(error)}
+    outcome["message"] = _clean(outcome["message"], source)
     return {
         **response,
         "mode": "candidate",

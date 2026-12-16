@@ -37,6 +37,7 @@ from glitnir.lean.observer import (
     MODULE_BYTES,
     OUTPUT_BYTES,
     PAIRED_OUTPUT_BYTES,
+    LeanExit,
     run_observer,
 )
 from glitnir.lean.prepared_packages import Resolution
@@ -1274,6 +1275,18 @@ def check_project(
             "message": str(error),
             "theorems": [],
         }
+        # Only a source command with a normal diagnostic exit can reject a
+        # whole file. A timeout, signal or failed replay is never evidence.
+        if (
+            include_error_detail
+            and isinstance(error, CommandFailure)
+            and isinstance(error.__cause__, LeanExit)
+            and error.__cause__.code in (1, 3)
+            and not cancellation.is_set()
+        ):
+            detail = first_error_detail(str(error))
+            if detail is not None:
+                unavailable["first_lean_error"] = detail
         stage_ms = stages.summary()
         if len(stage_ms) > 1:
             # How far it got, as for a finished check: a timeout's stages say

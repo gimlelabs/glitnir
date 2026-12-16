@@ -114,6 +114,7 @@ class UnavailableResult(TypedDict):
     A check run remotely adds `execution`, as `CheckResult` does.
     """
 
+    first_lean_error: NotRequired[LeanErrorDetail]
     status: Literal["unavailable"]
     message: str
     theorems: list[Theorem]

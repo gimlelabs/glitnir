@@ -1,5 +1,6 @@
 """The headless protocol keeps candidate inputs and verdicts bound."""
 
+import hashlib
 import io
 import json
 import sys
@@ -85,3 +86,67 @@ def test_candidate_snapshot_failure(
     )
     assert response["environment_sha256"] is None
     assert response["result"]["status"] == "unavailable"
+
+
+def test_live_standalone_verdicts(project_toolchain: object, tmp_path: Path) -> None:
+    """A first-command failure has no prefix to replay but still has a verdict."""
+    source = tmp_path / "Source.lean"
+
+    def run(proof: str) -> dict[str, Any]:
+        text = f"theorem addingZero (n : Nat) : 0 + n = n := by\n  {proof}\n"
+        source.write_text(text)
+        return headless.check(
+            source, {"source_sha256": hashlib.sha256(text.encode()).hexdigest()}
+        )["result"]
+
+    bad = run("rfl")
+    assert bad["status"] == "rejected", bad
+    detail = bad["first_lean_error"]
+    assert (detail["line"], detail["column"]) == (2, 2)
+    assert "Tactic `rfl` failed" in detail["message"]
+    assert str(tmp_path) not in json.dumps(bad)
+    assert run("exact unknownLemma n")["status"] == "rejected"
+    assert run("exact Nat.zero_add n")["status"] == "checked_snapshot"
+    assert (
+        headless.check(source, {"source_sha256": "0" * 64})["result"]["status"]
+        == "unavailable"
+    )
+
+
+def test_scratch_diagnostics(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Scrub both nested snapshots and the outer worker directory."""
+    message = "/tmp/glitnir-check-X/inputs/Source.lean: failed in /tmp/gimle-check-Y"
+    monkeypatch.setattr(
+        headless,
+        "check_project",
+        lambda *a, **k: {
+            "status": "checked_snapshot",
+            "message": "partial",
+            "withheld": {"message": message},
+        },
+    )
+    response = headless.check(Path("/tmp/Source.lean"), {"source_sha256": "a" * 64})
+    assert "check-" not in json.dumps(response)
+
+
+def test_diagnostic_window() -> None:
+    """A warning or a long continuation must not displace the first Lean error."""
+    from glitnir.lean.observer import _failure_output
+
+    error = "A.lean:2:2: error(lean.unknownIdentifier): Unknown identifier"
+    assert _failure_output(
+        "x" * 7000 + "\n" + error + "\n" + "y" * 7000, "warning"
+    ).startswith(error)
+
+
+def test_missing_toolchain(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A missing Lean installation produces no proof verdict."""
+    monkeypatch.setenv("ELAN_HOME", str(tmp_path / "empty"))
+    source = tmp_path / "Source.lean"
+    source.write_text("theorem good : True := trivial\n")
+    result = headless.check(
+        source, {"source_sha256": hashlib.sha256(source.read_bytes()).hexdigest()}
+    )["result"]
+    assert result["status"] == "unavailable"
+    assert "elan" in result["message"]
+    assert "first_lean_error" not in result

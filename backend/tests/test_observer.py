@@ -131,3 +131,13 @@ def test_exact_stdout_limit_is_allowed(observer_script):
     """The inclusive byte ceiling permits a complete result exactly at its limit."""
     run, _ = observer_script
     assert run("import os; os.write(1,b'x'*128)", stdout_bytes=128) == "x" * 128
+
+
+def test_heartbeat_timeout_is_not_a_command_error(observer_script):
+    """Lean can put a source position on a resource failure."""
+    from glitnir.lean.observer import LeanExit
+
+    run, _ = observer_script
+    with pytest.raises(SnapshotError, match="timed out") as failure:
+        run("print('A.lean:2:2: error: (deterministic) timeout'); exit(1)")
+    assert not isinstance(failure.value, LeanExit)

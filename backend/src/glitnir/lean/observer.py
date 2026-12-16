@@ -32,6 +32,26 @@ STAGE_BYTES = 512 * 1024**2
 STAGE_ENTRIES = 4096
 
 
+class LeanExit(SnapshotError):
+    """Lean exited normally with a failing process status."""
+
+    def __init__(self, message: str, code: int) -> None:
+        """Keep exit status separate from untrusted compiler text."""
+        super().__init__(message)
+        self.code = code
+
+
+def _failure_output(stdout: str, stderr: str) -> str:
+    """Retain the first diagnostic header even when its continuation is long."""
+    for stream in (stderr, stdout):
+        match = re.search(
+            r"^.*?:[0-9]+:[0-9]+: error(?:\([\w.]+\))?:", stream, re.MULTILINE
+        )
+        if match:
+            return stream[match.start() : match.start() + 6000]
+    return (stderr or stdout)[-6000:]
+
+
 def _check_stage(root: Path) -> None:
     """Monitor scratch use without following candidate-created symbolic links."""
     total = entries = 0
@@ -161,11 +181,18 @@ def run_observer(
                 memory_limit = next(
                     (a[2:] for a in arguments if re.fullmatch(r"-M\d+", a)), None
                 )
-                if memory_limit and "excessive memory consumption detected" in texts[1]:
+                if memory_limit and any(
+                    "excessive memory consumption detected" in stream
+                    for stream in texts
+                ):
                     raise SnapshotError(MEMORY_EXHAUSTED.format(limit=memory_limit))
-                raise SnapshotError(
+                output = _failure_output(texts[0], texts[1])
+                if ": error: (deterministic) timeout" in output:
+                    raise SnapshotError(TIMED_OUT)
+                raise LeanExit(
                     f"{arguments[0]} did not complete successfully "
-                    f"(exit {process.returncode}).\n" + (texts[1] or texts[0])[-6000:]
+                    f"(exit {process.returncode}).\n" + output,
+                    process.returncode,
                 )
             return texts[0]
         finally:

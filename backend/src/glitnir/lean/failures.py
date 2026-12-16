@@ -57,7 +57,7 @@ def failure_message(error: str) -> str:
 
 
 _POSITIONED_MESSAGE = re.compile(
-    r"^.*?:(\d+):(\d+): (error|warning|information):[ 	]*", re.MULTILINE
+    r"^.*?:(\d+):(\d+): (error|warning|information)(?:\([\w.]+\))?:[ 	]*", re.MULTILINE
 )
 
 
