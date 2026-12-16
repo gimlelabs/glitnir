@@ -8657,7 +8657,7 @@ test('Odin keeps the expanded check when another agent finishes and handles disc
   } finally {w.close();}
 });
 
-test('Ask Odin previews locally and only submits explicit options on Continue', async () => {
+test('Ask Odin previews locally and requests agent selection without typed names', async () => {
   const current=projectNotebook(), w=await renderSnapshot(current), d=w.document;
   try {
     w.glitnirHost.reviewPoint=async()=>({current,pins:[],reviewed:[]});
@@ -8679,15 +8679,16 @@ test('Ask Odin previews locally and only submits explicit options on Continue', 
     assert.equal(calls.length,1);
     tab.querySelector('[data-ask]').click();
     await settle();
-    tab.querySelector('[data-agents]').value='A, B';
+    assert.equal(tab.querySelector('[data-agents]'),null);
+    tab.querySelector('[data-seconds]').value='90';
     for (const dirty of [true,false]) w.dispatchEvent(new w.MessageEvent('message',{data:{type:'editorState',dirty}}));
     await settle();
-    assert.equal(tab.querySelector('[data-agents]')?.value,'A, B');
+    assert.equal(tab.querySelector('[data-seconds]')?.value,'90');
     tab.querySelector('[data-send-ask]').click();
     await settle();
     assert.deepEqual(calls.map(c=>c.kind),['preview','preview','ask']);
-    assert.equal(calls[2].agents,'A, B');
-    assert.equal(calls[2].seconds,60);
+    assert.equal(calls[2].agents,undefined);
+    assert.equal(calls[2].seconds,90);
     assert.equal(tab.querySelector('.odin-run').hidden,true);
   } finally {w.close();}
 });

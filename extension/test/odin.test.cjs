@@ -181,9 +181,15 @@ test('Ask Odin requires confirmation on unchanged trusted source and reuses an u
   const file=path.join(dir,'Notebook.lean'), source='theorem square : 2 * 2 = 4 := by decide';
   await fs.writeFile(file,source);
   t.after(()=>fs.rm(dir,{force:true,recursive:true}));
-  let confirm, dirty=false;
-  const vscode={workspace:{isTrusted:true}, CancellationTokenSource:class {cancel(){} dispose(){}},
-    window:{showInputBox:async()=>'gimle_'+'a'.repeat(43),showWarningMessage:async(_,opts)=>{
+  let confirm, dirty=false, cancel=false, stale=false;
+  const roster={name:'Laptop',agents:['Codex','Local'],status:'connected'};
+  let reads=0;
+  const vscode={workspace:{isTrusted:true}, CancellationTokenSource:class {token={isCancellationRequested:false}; cancel(){} dispose(){}},
+    window:{showQuickPick:async(items,opts)=>{
+      if (!opts.canPickMany) return items[0];
+      assert.deepEqual(items.map(item=>item.label),roster.agents);
+      return cancel ? undefined : items;
+    },showInputBox:async()=>'gimle_'+'a'.repeat(43),showWarningMessage:async(_,opts)=>{
       assert.match(opts.detail,/reader · https:\/\/api.gimlelabs.com/);
       return confirm();
     }}};
@@ -193,6 +199,10 @@ test('Ask Odin requires confirmation on unchanged trusted source and reuses an u
   try { ({OdinSession}=require('../../dist/odin-session')); } finally { Module._load=original; }
   const posts=[], id=randomUUID();
   t.mock.method(global,'fetch',async(url,options)=>{
+    if (url.endsWith('/runners')) {
+      ++reads;
+      return Response.json({runners:stale && reads>1 ? roster.agents.map(name=>({...roster,agents:[name]})) : [roster,{name:'Other',agents:['B'],status:'busy'}]});
+    }
     if (url.endsWith('/me')) return Response.json({login:'reader',id:'user'});
     if (options.method==='POST') {
       posts.push(JSON.parse(options.body));
@@ -203,6 +213,14 @@ test('Ask Odin requires confirmation on unchanged trusted source and reuses an u
   });
   const session=new OdinSession(false);
   const ask=()=>session.handle({kind:'ask',sha:sha(source),line:1,name:'square',agents:'A',seconds:60},dir,file,()=>dirty);
+  cancel=true;
+  assert.equal(await ask(),null);
+  cancel=false;
+  stale=true;
+  reads=0;
+  confirm=()=>'Start run';
+  await assert.rejects(ask(),/available/);
+  stale=false;
   confirm=()=>undefined;
   assert.equal(await ask(),null);
   confirm=()=>{dirty=true;return 'Start run';};
@@ -219,7 +237,29 @@ test('Ask Odin requires confirmation on unchanged trusted source and reuses an u
   await assert.rejects(ask(),/unconfirmed/);
   await assert.rejects(ask(),new RegExp(id));
   assert.deepEqual(posts[0],posts[1]);
+  assert.deepEqual(posts[0].agents,roster.agents);
   confirm=()=>{session.dispose(); return 'Start run';};
   assert.equal(await ask(),null);
   assert.equal(posts.length,2);
+});
+
+test('Odin discovery uses account credentials, keeps rosters separate and rejects malformed offers', async () => {
+  const {odinRunners}=require('../../dist/odin');
+  const origin='https://api.gimlelabs.com';
+  const read=runners=>odinRunners(origin,'secret',new AbortController().signal,async(url,options)=>{
+    assert.equal(url,origin+'/v1/odin/runners');
+    assert.equal(options.headers.Authorization,'Bearer secret');
+    assert.equal(options.method,'GET');
+    assert.equal(options.redirect,'error');
+    return Response.json({runners});
+  });
+  const a={name:'Laptop',agents:['A','B'],status:'connected'};
+  const b={name:'Desktop',agents:['C'],status:'busy'};
+  assert.deepEqual(await read([b,a]),[a,b]);
+  assert.deepEqual(await read([]),[]);
+  await assert.rejects(odinRunners(origin,'secret',new AbortController().signal,
+    async()=>new Response(null,{status:404})),/Runner discovery is unavailable/);
+  for(const entry of [{agents:[]},{agents:['A','A']},{agents:['A/B']},{status:'offline'},{name:'A\nB'}]){
+    await assert.rejects(read([{...a,...entry}]));
+  }
 });

@@ -162,9 +162,14 @@ single-letter natural number argument, such as `theorem square (n : Nat) : n * n
 For goals that need imports, local definitions or more binders, use **Leave feedback**
 to copy a handoff.
 
-Check the standalone goal, enter up to four agent names from your configured
-Odin runner and choose 5–300 seconds per agent. **Continue** asks for your
-Gimle client key and shows the account and destination. **Start run** sends
+Check the standalone goal and choose 5–300 seconds per agent. Select
+**Choose agents…** and enter your Gimle client key. Glitnir finds your
+connected runners that support agent selection. If several appear, choose
+one list, then select up to four agents together and press Enter. Any matching
+runner can take the job. A busy runner may queue it. If none appear, start or
+update your Odin runner and choose agents again.
+
+Review the account, destination and selected agents. **Start run** sends
 the theorem name, proposition, agent names, timeout and request ID. It can
 start paid work. No proof, other notebook text or project files are sent.
 

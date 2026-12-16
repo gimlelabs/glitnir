@@ -2,11 +2,33 @@ import {randomUUID} from 'node:crypto';
 
 import * as vscode from 'vscode';
 
-import {notebookMatch, odinAccount, odinGoal, odinRequest, odinTarget, production, readOdin, submitOdin} from './odin';
-
+import {notebookMatch, odinAccount, odinGoal, odinRequest, odinRunners, odinTarget, production, readOdin, submitOdin} from './odin';
 import {readSaved} from './project-claims';
 
-type Selection = {line:unknown; name:unknown; sha:unknown; agents:unknown; seconds:unknown};
+type Selection = {line:unknown; name:unknown; sha:unknown; seconds:unknown};
+
+async function chooseAgents(runners:Awaited<ReturnType<typeof odinRunners>>, login:string, token:vscode.CancellationToken) {
+  if (!runners.length) throw new Error('No compatible Odin runners are connected. Start or update your runner, then choose agents again.');
+  const options = runners.map(runner => ({
+    label:runner.name.replaceAll('$','＄'),
+    description:runner.status === 'busy' ? 'Busy · may queue' : 'Connected',
+    detail:runner.agents.join(' · '),
+    runner,
+  }));
+  const choice = options.length === 1 ? options[0] : await vscode.window.showQuickPick(options, {
+    title:'Ask Odin · ' + login, placeHolder:'Choose an agent list. Any matching runner can take the job.',
+    ignoreFocusOut:true, matchOnDetail:true,
+  },token);
+  if (!choice || token.isCancellationRequested) return;
+  const picks = await vscode.window.showQuickPick(choice.runner.agents.map(label => ({label})), {
+    title:'Ask Odin · ' + choice.label + ' · ' + choice.description,
+    placeHolder:'Select agents, then press Enter. Any matching runner can take the job.',
+    canPickMany:true,ignoreFocusOut:true,
+  },token);
+  if (!picks) return;
+  if (!picks.length) throw new Error('Select at least one agent to ask Odin.');
+  return picks.map(item => item.label).sort();
+}
 
 /** One explicit connection per notebook preview. Credentials never cross the webview bridge. */
 export class OdinSession {
@@ -46,7 +68,7 @@ export class OdinSession {
       let connection = this.connection;
       if (input?.kind === 'ask') {
         if (connection) throw new Error('Disconnect the current run first.');
-        const request = odinRequest(await goal(),input,randomUUID());
+        const preview = await goal();
         let origin = production;
         if (this.development) {
           const port = await vscode.window.showInputBox({title:'Local Odin test server port', ignoreFocusOut:true,
@@ -62,6 +84,10 @@ export class OdinSession {
         if (!key || controller.signal.aborted) return null;
         const account = await odinAccount(origin,key.trim(),controller.signal);
         if (controller.signal.aborted) return null;
+        const runners = await odinRunners(origin,key.trim(),controller.signal);
+        const agents = await chooseAgents(runners,account.login,cancellation.token);
+        if (!agents || controller.signal.aborted) return null;
+        const request = odinRequest(preview,{agents:agents.join(','),seconds:input.seconds},randomUUID());
         const fingerprint = JSON.stringify({...request,request_id:undefined,origin,owner:account.owner});
         request.request_id = this.retries.get(fingerprint) ?? request.request_id;
         const choice = await vscode.window.showWarningMessage('Start an Odin run for ' + request.theorem + '?', {
@@ -69,6 +95,10 @@ export class OdinSession {
             account.login + ' · ' + origin, 'Only the theorem name, goal, options and request ID are sent. Agents may incur costs. Disconnecting will not stop them.'].join('\n\n'),
         }, 'Start run');
         if (choice !== 'Start run' || controller.signal.aborted) return null;
+        const latest = await odinRunners(origin,key.trim(),controller.signal);
+        if (!latest.some(runner => agents.every(name => runner.agents.includes(name)))) {
+          throw new Error('Those agents are no longer available together. Choose agents again.');
+        }
         await goal();
         if (!vscode.workspace.isTrusted || controller.signal.aborted) return null;
         this.retries.set(fingerprint,request.request_id);
