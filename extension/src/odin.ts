@@ -19,6 +19,7 @@ export function odinTarget(input: string, development = false) {
 }
 
 class OdinError extends Error {}
+export class OdinKeyRejected extends OdinError {}
 function requireField(value: unknown): asserts value {
   if (!value) throw new OdinError('Odin returned inconsistent run or check data. Refresh to try again.');
 }
@@ -33,7 +34,8 @@ function field(value: unknown, limit: number, pattern?: RegExp): string {
 }
 
 async function boundedJson(response: Response) {
-  if (response.status === 401 || response.status === 403) throw new OdinError('Gimle denied access. Reconnect with a client API key.');
+  if (response.status === 401) throw new OdinKeyRejected('Gimle denied access. Check your client API key.');
+  if (response.status === 403) throw new OdinError('Gimle denied access. Reconnect with a client API key.');
   if (response.status === 404) throw new OdinError('Run or check unavailable to this account. Check the Prover run ID.');
   if (!response.ok || !response.body) throw new OdinError('Gimle is unavailable. Try again later.');
   const reader = response.body.getReader();

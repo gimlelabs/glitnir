@@ -8664,7 +8664,7 @@ test('Ask Odin previews locally and requests agent selection without typed names
     const calls=[];
     w.glitnirHost.odinRun=async action=>{
       calls.push(action);
-      return action.kind==='preview' ? {theorem:'foo',proposition:'1 < 2'} : null;
+      return action.kind==='preview' ? {theorem:'foo',proposition:'1 < 2',local:calls.length===2} : null;
     };
     d.querySelector('[data-mode=review]').click();
     const settle=()=>new Promise(resolve=>setTimeout(resolve,30));
@@ -8675,10 +8675,13 @@ test('Ask Odin previews locally and requests agent selection without typed names
     assert.equal(calls[0].kind,'preview');
     assert.equal(calls[0].sha,current.sha256);
     assert.equal(tab.querySelector('.odin-draft pre').textContent,'1 < 2');
+    assert.equal(tab.querySelector('.odin-draft a').href,'https://app.gimlelabs.com/account/setup#keys');
     tab.querySelector('[data-dismiss-ask]').click();
     assert.equal(calls.length,1);
     tab.querySelector('[data-ask]').click();
     await settle();
+    assert.equal(tab.querySelector('.odin-draft a'),null);
+    assert.match(tab.querySelector('.odin-draft').textContent,/local test key/);
     assert.equal(tab.querySelector('[data-agents]'),null);
     tab.querySelector('[data-seconds]').value='90';
     for (const dirty of [true,false]) w.dispatchEvent(new w.MessageEvent('message',{data:{type:'editorState',dirty}}));
