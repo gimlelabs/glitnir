@@ -23,7 +23,7 @@
   function request(path, options = {}, type = 'request') {
     const id = ++sequence;
     return new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => { pending.delete(id); reject(new Error('Glitnir did not answer')); }, 150000);
+      const timeout = setTimeout(() => { pending.delete(id); reject(new Error('Glitnir did not answer')); }, type === 'odinRun' ? 390000 : 150000);
       pending.set(id, {resolve, timeout});
       vscode.postMessage({type, id, path, method: options.method || 'GET', body: options.body, ...(options.token ? {token: options.token} : {})});
     });

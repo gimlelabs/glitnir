@@ -64,7 +64,7 @@ export class OdinSession {
     const cancellation = new vscode.CancellationTokenSource();
     controller.signal.addEventListener('abort', () => cancellation.cancel(), {once:true});
     let submitted: string | undefined;
-    const deadline = setTimeout(() => controller.abort(), 120000);
+    const deadline = setTimeout(() => controller.abort(), 360000);
     try {
       let connection = this.connection;
       if (input?.kind === 'ask') {

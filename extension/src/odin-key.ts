@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 
+import {sharedLogin} from './gimle-login';
 import {odinAccount, OdinKeyRejected, production} from './odin';
 
 export const odinSecret = 'glitnir.odin.production.clientKey';
@@ -57,6 +58,21 @@ export async function connectOdin(origin:string, secrets:vscode.SecretStorage, s
     }
   }
   if (!active()) return;
+  if (!local) {
+    const signIn='Sign in with Gimle';
+    const method=await vscode.window.showQuickPick([signIn,'Use an API key'],{
+      title:'Connect to Gimle', ignoreFocusOut:true,
+      placeHolder:'Use the Gimle CLI on this computer or sign in with a client API key.',
+    },token);
+    if (!active() || !method) return;
+    if (method===signIn) {
+      const key=await sharedLogin(signal);
+      if (!key || !active()) return;
+      const account=await odinAccount(origin,key,signal);
+      if (active()) return {key,account};
+      return;
+    }
+  }
   const input = await vscode.window.showInputBox({
     title:'Gimle client API key · ' + origin, password:true, ignoreFocusOut:true,
     placeHolder:'Paste the complete client key starting with gimle_',
