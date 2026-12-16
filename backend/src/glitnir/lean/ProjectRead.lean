@@ -89,7 +89,7 @@ private def errors (messages : MessageLog) : IO Bool := do
   let mut failed := false
   for message in messages.toList do
     if message.severity == .error then
-      IO.eprintln (← message.data.toString)
+      IO.eprintln s!"Source.lean:{message.pos.line}:{message.pos.column}: error: {← message.data.toString}"
       failed := true
   return failed
 
