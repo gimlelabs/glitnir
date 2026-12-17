@@ -193,3 +193,11 @@ body[data-view="review"] :is(.review-nav,.live-bar,.live-follow-control,.noteboo
 .odin-draft .lake-required { align-self:center; font-weight:600; color:var(--ink) }
 .odin-draft .odin-help { margin-top:10px }
 .odin-draft .odin-consent input { margin:0 }
+
+.proof-queue { margin:12px 0; border:1px solid var(--border); border-radius:8px; padding:12px 16px }
+.proof-queue summary { cursor:pointer; font-weight:600 }
+.queue-body { display:flex; flex-wrap:wrap; gap:16px; margin-top:12px }
+.queue-body section { flex:1 1 270px; min-width:0; max-height:250px; overflow:auto }
+.queue-body .odin-line { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:8px 0; overflow-wrap:anywhere }
+.queue-body .odin-line code { flex-basis:100% }
+.queue-body .odin-line .muted { margin-right:auto }

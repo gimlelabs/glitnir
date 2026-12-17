@@ -8879,3 +8879,37 @@ test('Ask Odin Lake requires explicit file sharing and keeps source out of the a
     assert.equal(calls[1].source,undefined);
   }finally{w.close();}
 });
+
+test('Proof queue keeps local gaps separate from saved run links and resumes only on click',async()=>{
+  const current=projectNotebook(),w=await renderSnapshot(current),d=w.document;
+  try {
+    const calls=[];
+    w.glitnirHost.reviewPoint=async()=>({current,pins:[],hasRuns:true});
+    w.glitnirHost.odinRun=async action=>{
+      calls.push(action);
+      if(action.kind==='history') return [{id:'reference',theorem:'Demo.floor',at:1}];
+      return {id:'reference',theorem:'Demo.floor',readAt:1,state:'completed',attempts:[]};
+    };
+    const click=async selector=>{
+      d.querySelector(selector).click();
+      await new Promise(resolve=>setTimeout(resolve,45));
+    };
+    await click('[data-mode=review]');
+    await click('.proof-queue summary');
+    assert.match(d.querySelector('.proof-queue [data-claim]').textContent,/Demo.floor/);
+    assert.equal(calls.length,0);
+    await click('[data-history]');
+    assert.equal(calls.shift().kind,'history');
+    w.glitnirWorkbench.renderReview(true);
+    await new Promise(resolve=>setTimeout(resolve,45));
+    assert.ok(d.querySelector('.proof-queue').open);
+    w.dispatchEvent(new w.MessageEvent('message',{data:{type:'odinDisconnected'}}));
+    assert.equal(d.querySelector('[data-resume]'),null);
+    await click('[data-history]');
+    assert.equal(calls.shift().kind,'history');
+    await click('[data-resume]');
+    assert.equal(calls[0].kind,'resume');
+    assert.equal(calls[0].id,'reference');
+    assert.match(d.querySelector('.odin-run').textContent,/Demo.floor/);
+  } finally {w.close();}
+});

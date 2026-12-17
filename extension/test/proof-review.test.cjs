@@ -95,6 +95,13 @@ test('only an unchanged, confirmed host proposal can replace the admission, retr
   const session=new ProofAcceptance();
   const send=(kind,token)=>session.handle({kind,token,checkId:'a',sha:digest(text),replacement:'  sorry'},
     run(),context,'python',{},new AbortController().signal);
+  await send('review');
+  await send('review');
+  assert.equal(observations.mock.callCount(),3);
+  changed=true;
+  await send('review');
+  assert.equal(observations.mock.callCount(),5);
+  changed=false;
   const {token}=await send('review');
   assert.ok(token);
   await assert.rejects(send('retry',token));
@@ -119,7 +126,7 @@ test('only an unchanged, confirmed host proposal can replace the admission, retr
   assert.equal(edits,1);
   assert.equal((await send('undo',current)).verified,true);
   assert.equal(disk,text);
-  assert.equal(observations.mock.callCount(),4); // Two reviews, no duplicate replay on apply or retry
+  assert.equal(observations.mock.callCount(),9); // Changed project and document invalidate the baseline
   assert.ok(phases.some(phase=>phase.includes('saved notebook')));
   assert.ok(phases.some(phase=>phase.includes('proposed proof')));
   assert.ok(phases.some(phase=>phase.includes('project inputs')));

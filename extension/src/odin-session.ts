@@ -7,6 +7,7 @@ import {lakeGoal, notebookMatch, odinGoal, odinRequest, odinRunners, odinTarget,
 import {connectOdin} from './odin-key';
 import {localCandidate, tryCandidate} from './odin-local';
 import {readSaved} from './project-claims';
+import {RunHistory} from './run-history';
 
 type Selection = {line:unknown; name:unknown; sha:unknown; seconds:unknown; lakeToken?:unknown};
 
@@ -39,11 +40,12 @@ async function chooseAgents(runners:Awaited<ReturnType<typeof odinRunners>>, log
 
 /** One explicit connection per notebook preview. Credentials never cross the webview bridge. */
 export class OdinSession {
-  constructor(private readonly development: boolean, private readonly secrets: vscode.SecretStorage) {}
+  constructor(private readonly development: boolean, private readonly secrets: vscode.SecretStorage, private readonly history?:RunHistory) {}
 
   private readonly proofs = new ProofAcceptance();
   private connection?: {target: ReturnType<typeof odinTarget>; key: string; owner: string};
   private run?: Awaited<ReturnType<typeof readOdin>>;
+  private browsing?:NonNullable<Awaited<ReturnType<typeof connectOdin>>> & {origin:string};
   private pending?: AbortController;
   private reviewToken?: string;
   private readonly retries = new Map<string,string>();
@@ -57,6 +59,7 @@ export class OdinSession {
   disconnect() {
     this.proofs.clear();
     this.pending?.abort();
+    this.browsing = undefined;
     this.connection = undefined;
     this.run = undefined;
   }
@@ -149,12 +152,16 @@ export class OdinSession {
         return result;
       }
       let connection = this.connection;
-      if (input?.kind === 'ask') {
+      let storageError = false;
+      if (input?.kind === 'forget' && this.history && this.browsing) {
+        return this.history.forget(input.id,this.browsing.origin,this.browsing.account.owner);
+      }
+      if (input?.kind === 'ask' || input?.kind === 'history') {
         if (connection) throw new Error('Disconnect the current run first.');
-        const lake = input.lakeToken === undefined ? undefined : await projectGoal();
+        const lake = input.kind === "history" || input.lakeToken === undefined ? undefined : await projectGoal();
         const changed = new Error('Lake project or notebook changed. Preview the request again.');
         if (lake && input.lakeToken !== lakeToken(lake)) throw changed;
-        const preview = lake ?? await goal();
+        const preview = input.kind === "ask" ? lake ?? await goal() : undefined;
         let origin = production;
         if (this.development) {
           const port = await vscode.window.showInputBox({title:'Local Odin test server port', ignoreFocusOut:true,
@@ -165,6 +172,10 @@ export class OdinSession {
         const login = await connectOdin(origin,this.secrets,controller.signal,cancellation.token);
         if (!login || controller.signal.aborted) return null;
         const {key,account} = login;
+        if (!preview) {
+          this.browsing = {...login,origin};
+          return this.history?.list(origin,account.owner) ?? [];
+        }
         const offers = ()=>odinRunners(origin,key,controller.signal,fetch,lake?.manifest_sha256);
         const runners = await offers();
         if (lake && !runners.length) throw new Error('No runner advertises this Lake manifest. Connect an updated Odin runner with this project and a matching verification worker.');
@@ -198,7 +209,16 @@ export class OdinSession {
         this.retries.set(fingerprint,request.request_id);
         const id = await submitOdin(origin,key,request,controller.signal);
         submitted = id;
+        if (this.history) {
+          try { await this.history.remember({id,origin,owner:account.owner,theorem:preview.theorem}); }
+          catch { storageError = true; }
+        }
         connection = {target:{origin,id},key,owner:account.owner};
+      } else if (input?.kind === 'resume' && this.history) {
+        if (!this.browsing) throw new Error('Sign in to see recent runs.');
+        const {origin,key,account} = this.browsing;
+        const target = this.history.resolve(input.id,origin,account.owner);
+        connection = {target,key,owner:account.owner};
       } else if (action === 'open') {
         const input = await vscode.window.showInputBox({
           title:'Open Odin Prover run · Read only', prompt:'Paste a Gimle run link or ID. No notebook data will be sent.',
@@ -223,10 +243,15 @@ export class OdinSession {
         if (connection.owner && connection.owner !== run.owner) throw new Error('Gimle account changed. Reconnect to Odin.');
         const matches = await notebookMatch(run, folder, file);
         if (controller.signal.aborted || !vscode.workspace.isTrusted) return null;
+        this.browsing = undefined;
+        if (this.history && action !== 'refresh' && !submitted) {
+          try { await this.history.remember(run); } catch { storageError = true; }
+        }
+        if (controller.signal.aborted || !vscode.workspace.isTrusted) return null;
         this.run = run;
         this.connection = {...connection, owner:run.owner};
         const {owner, ...view} = run;
-        return {...view, matches};
+        return {...view, matches, hasRuns:this.history?.available, storageError};
       } finally { clearTimeout(timer); }
     } catch (error) {
       if (input && ['trial','review','apply','undo','retry'].includes(String(input.kind))) throw error;

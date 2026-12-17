@@ -14,6 +14,7 @@ import {validationCommand} from './validation-command';
 import {markReviewed, ProtectedTheorem, ReviewMarks, ReviewPoint, reviewProgress, reviewSource, updateProtection} from './review';
 import {forgetOdinKey} from './odin-key';
 import {OdinSession} from './odin-session';
+import {RunHistory} from './run-history';
 import {readSession} from './review-session';
 import {projectHealthSession, projectImpactSession, searchProject} from './project-search';
 import {projectRoot, RecheckPlan} from './project-claims';
@@ -202,7 +203,9 @@ export function activate(context: vscode.ExtensionContext) {
         enableScripts: true, localResourceRoots: [media, ...[...integrations.entries.values()].map(item => item.resources)], retainContextWhenHidden: true,
       });
     } catch (error) { await backend.close(); throw error; }
-    const odin = new OdinSession(context.extensionMode !== undefined && [vscode.ExtensionMode.Development,vscode.ExtensionMode.Test].includes(context.extensionMode), context.secrets);
+    const development = context.extensionMode !== undefined && context.extensionMode === vscode.ExtensionMode.Development;
+    const history = new RunHistory(context.workspaceState,uri.toString(),development);
+    const odin = new OdinSession(development, context.secrets, history);
     const preview: Preview = {odin, panel, backend, uri, python: environment.python, ready: false, accepting: false};
     previews.set(key, preview);
     const gitHistory = new GitHistory(key);
@@ -429,7 +432,7 @@ export function activate(context: vscode.ExtensionContext) {
           let json: object = {};
           if (action === 'read') {
             const session = previous && await readSession(key, previous.source.sha256, current.sha256, previous.history[0]?.at);
-            json = {current, previous, token, pins, comparisonId, reviewed: progress.names, session};
+            json = {current, previous, token, pins, hasRuns:history.available, comparisonId, reviewed: progress.names, session};
           } else if (action === 'mark' || action === 'unmark') {
             if (token !== message.body.token) throw new Error('Comparison changed. Refresh Review before marking this item.');
             const marks = progress.update(action, message.body.name);

@@ -212,7 +212,8 @@ test('Ask Odin requires confirmation on unchanged trusted source and reuses an u
     }
     throw new Error('read failed');
   });
-  const session=new OdinSession(false);
+  const references=[];
+  const session=new OdinSession(false,undefined,{remember:async ref=>references.push(ref)});
   const ask=()=>session.handle({kind:'ask',sha:sha(source),line:1,name:'square',agents:'A',seconds:60},dir,file,()=>dirty);
   cancel=true;
   assert.equal(await ask(),null);
@@ -237,6 +238,7 @@ test('Ask Odin requires confirmation on unchanged trusted source and reuses an u
   confirm=()=>'Start run';
   await assert.rejects(ask(),/unconfirmed/);
   await assert.rejects(ask(),new RegExp(id));
+  assert.deepEqual(references.map(ref=>ref.id),[id]);
   assert.deepEqual(posts[0],posts[1]);
   assert.deepEqual(posts[0].agents,roster.agents);
   const lakeText='def oddSum (n : Nat) := n\ntheorem square (n : Nat) : oddSum n = n := by\n  sorry';

@@ -429,6 +429,8 @@
     const tone = status === 'checked' ? 'positive' : status === 'rejected' ? 'negative' : '';
     return '<section class="odin-attempt"><div class="odin-line"><strong>' + esc(agent) +
       '</strong><span class="odin-label ' + tone + '">' + esc(label) + '</span></div>' +
+      (proofPreview ? '<p class="muted">' + proofPreview.split('\n').length + (proofPreview.includes('\n') ? ' proof lines' : ' proof line') +
+        (axioms ? ' · ' + (axioms.map(esc).join(', ') || 'No axioms reported') : '') + '</p>' : '') +
       (proofPreview ? '<pre class="odin-proof">' + esc(proofPreview) + '</pre>' :
         block ? '<p class="muted">Proof preview unavailable. See the verification block below.</p>' : '') +
       (reason && status !== 'checked' ? '<p>' + esc(reason) + '</p>' : '') +
@@ -586,6 +588,12 @@
     const panel = find('.odin-run'), open = find('[data-odin-open]');
     if (!panel || !open) return;
     syncReviewControls();
+    const queue = find('.proof-queue');
+    if (queue) {
+      queue.hidden = Boolean(odin) || readingOdin;
+      if (odin?.hasRuns) hasRuns = true;
+      if (!queue.hidden) renderProofQueue();
+    }
     const risk = find('.risk');
     if (risk) {
       let label = risk.querySelector('.saved-label');
@@ -636,6 +644,7 @@
     panel.innerHTML = '<div class="odin-line"><strong>Odin · ' + esc(theorem) + '</strong>' +
       '<span class="muted">' + esc(progress) + '</span><button class="secondary" data-odin-refresh>' +
       (readingOdin ? 'Refreshing…' : 'Refresh') + '</button><button class="secondary" data-odin-close>Disconnect</button></div>' +
+      (odin.storageError ? '<p role="alert">Could not save this link. Copy the run ID from Run details.</p>' : '') +
       '<pre class="odin-goal">' + esc(proposition) + '</pre>' +
       '<p class="' + (matched || !project ? 'muted' : 'odin-warning') + '">' +
       (project ? esc(project.name) + ' / ' + esc(project.path) + ' · ' : '') + context + '</p>' +
@@ -643,7 +652,7 @@
         '<p class="muted">This proof starts with the full goal. Skip the introductory tactic for variables already bound in your theorem.</p>' : '') +
       '<div class="odin-attempts">' + attempts.map(item=>attemptCard(item,!project || matched)).join('') + '</div>' +
       (attempts.some(a => a.status === 'checked') ?
-        '<p>Worker checked means the proposed proof passed separately. If the notebook still uses <code>sorry</code>, it stays Admitted until you replace it and run Check.</p>' : '') +
+        '<p>Worker checked means the proof passed separately. An Admitted claim stays open until you apply and check the proof.</p>' : '') +
       (active ? '<p class="muted">' + (pool[odin.pool] || pool.unknown) + ' Refresh to check progress.</p>' : '') +
       '<details data-check="run"><summary>Run details</summary>' +
       '<p class="muted">' + esc(login) + ' · ' + esc(origin) + ' · Run ' + esc(id) + ' · ' +
@@ -673,6 +682,7 @@
     if (action?.kind === 'ask' && (readingOdin || odin)) return;
     const id = ++odinRequest;
     const local = action?.kind === 'trial';
+    if (!local && action !== 'refresh') recent = undefined;
     trial = local ? {...action,message:'Waiting for the local check…'} : undefined;
     if (!local && action !== 'refresh') expandedChecks.clear();
     odinError = '';
@@ -682,7 +692,13 @@
       const result = await host.odinRun(action);
       if (id !== odinRequest) return;
       if (local) trial = result && {...action,passed:result.passed === true,message:result.message};
-      else odin = result;
+      else {
+        odin = result;
+        if (odin?.matches && odin.sourceSha === model.after.sha && model.after.claims.has(odin.theorem)) {
+          find('input').value = '';
+          showDetail(odin.theorem);
+        }
+      }
     } catch (error) {
       if (local && id === odinRequest) trial = {...action,message:error.message};
       else if (id === odinRequest) {
@@ -693,13 +709,67 @@
       if (id === odinRequest) {
         readingOdin = false;
         showOdin();
-        if (action?.kind === 'ask' && (odin || odinError)) find('.odin-run')?.scrollIntoView?.({block:'center'});
+        if (['ask','resume'].includes(action?.kind) && (odin || odinError)) find('.odin-run')?.scrollIntoView?.({block:'center'});
         if (!tab.hidden && document.activeElement === document.body) {
           const origin = local && Array.from(tab.querySelectorAll('[data-trial]')).find(el => el.dataset.trial === action.checkId);
           (origin || find(odin ? '[data-odin-refresh]' : '[data-odin-open]'))?.focus({preventScroll:true});
         }
       }
     }
+  }
+
+  let recent, hasRuns = false;
+  function renderProofQueue() {
+    const queue = find('.proof-queue');
+    const admitted = [...model.after.claims].filter(([,claim])=>claim.status === 'admitted' && !historical(claim));
+    queue.hidden = !admitted.length && !hasRuns;
+    queue.innerHTML = '<summary>Proof queue · ' + admitted.length + ' admitted</summary>' +
+      '<div class="queue-body">' +
+      (admitted.length ? '<section><strong>Admitted at last check</strong>' +
+        admitted.map(([name,claim])=>{
+          const blockers = (claim.localUses || []).filter(key=>model.after.claims.get(key)?.status === 'admitted');
+          return '<div class="odin-line">' + link(name) + (model.guards.has(name)?' · Protected':'') +
+            (blockers.length ? '<span class="muted">Depends on ' + blockers.map(esc).join(', ') + '</span>' : '') + '</div>';
+        }).join('') + '</section>' : '') +
+      (hasRuns ? '<section><strong>Recent runs on this device</strong>' +
+        (recent ? recent.map(row=>{
+          const title = esc(row.theorem + ' · ' + row.id.slice(0,8));
+          return '<div class="odin-line"><code>' + title + '</code><span class="muted">' +
+            esc(new Date(row.at).toLocaleString()) + '</span><button class="secondary" aria-label="Resume ' +
+            title + '" data-resume="' + esc(row.id) + '">Resume</button><button class="secondary" aria-label="Forget ' +
+            title + '" data-forget="' + esc(row.id) + '">Forget</button></div>';
+        }).join('') + '<small>' + (recent.length ? 'Forget removes the local link only.' : 'No links for this account.') +
+          '</small> <button class="secondary" data-hide-runs>Disconnect</button>' :
+          '<p><button class="secondary" data-history>Show my runs</button></p>') + '</section>' : '') + '</div>';
+    const history = queue.querySelector('[data-history]');
+    if (history) history.onclick = async ()=>{
+      history.disabled = true;
+      try {
+        const rows = await host.odinRun({kind:'history'});
+        if (!history.isConnected || !rows) return;
+        recent = rows;
+        renderProofQueue();
+        queue.querySelector('[data-resume], [data-hide-runs]')?.focus();
+      } catch (error) { history.after(document.createTextNode(error.message)); }
+      finally { history.disabled = false; }
+    };
+    const close = queue.querySelector('[data-hide-runs]');
+    if (close) close.onclick = ()=>readOdin('disconnect');
+    queue.querySelectorAll('[data-resume]').forEach(button=>{
+      button.onclick = ()=>readOdin({kind:'resume',id:button.dataset.resume});
+    });
+    queue.querySelectorAll('[data-forget]').forEach(button=>{
+      button.onclick = async ()=>{
+        button.disabled = true;
+        try {
+          const rows = await host.odinRun({kind:'forget',id:button.dataset.forget});
+          if (!button.isConnected) return;
+          recent = rows;
+          renderProofQueue();
+          (queue.hidden ? find('[data-odin-open]') : queue.querySelector('summary')).focus();
+        } catch { button.textContent = 'Could not forget link'; button.disabled = false; }
+      };
+    });
   }
 
   function showSession(data) {
@@ -729,6 +799,7 @@
   }
 
   function draw(data, feedbackClaim) {
+    const queueOpen = find('.proof-queue')?.open;
     const query = find('input')?.value || '';
     const running = data.current.preview?.check?.status === 'running';
     model = analyze(data);
@@ -754,9 +825,11 @@
       '<div class="risk' + (regression ? ' regression' : '') + '" role="status">' + (warnings.length ? '<strong>Protected theorems need attention</strong>' +
         warnings.map(w => '<div>' + w + '</div>').join('') : '<strong>Saved Lean results</strong>') +
       (incomplete ? ' · ' + esc(incomplete) : '') + (unchecked ? ' · ' + unchecked + ' require a recheck' : '') + (unverified ? ' · Some inputs unverified' : '') +
-      '</div><div class="odin-run" role="region" aria-label="Odin run" aria-live="polite" hidden></div><div class="review-layout"><aside><input type="search" aria-label="Search all theorems" placeholder="Find a theorem to review or protect">' +
+      '</div><details class="proof-queue"></details><div class="odin-run" role="region" aria-label="Odin run" aria-live="polite" hidden></div><div class="review-layout"><aside><input type="search" aria-label="Search all theorems" placeholder="Find a theorem to review or protect">' +
       '<p class="progress-count muted"></p><div class="review-list"></div></aside><article>' +
       '<p>Search for a theorem to protect its statement and monitor its assumptions.</p></article></div>';
+    find('.proof-queue').open = Boolean(queueOpen);
+    hasRuns = Boolean(data.hasRuns);
     showSession(data);
     find('[data-save]').disabled = running;
     showOdin();
@@ -810,7 +883,7 @@
       if (id !== request) return;
       const changed = comparisonId !== data.comparisonId;
       const keepDraft = draft && !odin && model.after.sha === data.current.sha256;
-      if (changed && !keepDraft && !restoreImpact && !openNote && !keepResults) selected = undefined;
+      if (changed && !proposal && !keepDraft && !restoreImpact && !openNote && !keepResults) selected = undefined;
       reviewed = new Set(data.reviewed || []);
       comparisonId = data.comparisonId;
       identity = data.token;
@@ -856,6 +929,7 @@
   window.addEventListener('message', ({data}) => {
     if (data?.type === 'odinDisconnected') {
       ++odinRequest;
+      recent = undefined;
       proposal = undefined;
       trial = undefined;
       odin = undefined;

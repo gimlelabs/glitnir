@@ -182,6 +182,17 @@ Run **Glitnir: Forget Gimle API Key** from the Command Palette to remove it
 and disconnect all previews in this window. Other windows may still have
 active connections. Revoke the key in Gimle Setup to disable it everywhere.
 
+### Return to a proof
+
+Open **Review → Proof queue** to find admissions and see which ones depend on
+another unfinished claim. Choose **Show my runs** to sign in and **Resume**
+to fetch a run again. Compare the proof text, line counts and assumptions
+before reviewing an attempt. A worker result alone never changes a notebook.
+
+Glitnir remembers up to 20 links per notebook in local VS Code workspace
+storage, including the account ID, theorem name and time. **Forget** removes
+a local link. Disconnecting leaves remote work running.
+
 ### Ask Odin for a proof
 
 Select a theorem in **Review** and choose **Ask Odin…**. Arithmetic statements
