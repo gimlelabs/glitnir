@@ -340,8 +340,15 @@
   function askOdin(name, sha, claim) {
     const button = find('[data-ask]'), panel = find('.odin-draft');
     if (!button) return;
+    const entry = plan.get(name);
+    if (entry && !entry.ready) {
+      button.replaceWith(document.createRange().createContextualFragment('<span class="muted">' +
+        (entry.waiting.length ? 'Waiting for ' + entry.waiting.map(link).join(', ') : 'Check dependencies before asking Odin.') + '</span>'));
+      return;
+    }
     button.hidden = Boolean(odin) || readingOdin;
     button.onclick = async () => {
+      const assignment = entry ? {planToken} : {};
       if (!panel.hidden) {
         panel.hidden = true;
         button.setAttribute('aria-expanded','false');
@@ -354,9 +361,10 @@
       try {
         const {commands,cellEntries} = workbench();
         const line = commands(cellEntries(claim)).find(command => command.body.length)?.body[0][0];
-        const goal = await host.odinRun({kind:'preview', name, sha, line});
+        const goal = await host.odinRun({kind:'preview', name, sha, line,...assignment});
         if (!panel.isConnected || panel.hidden || odin || readingOdin) return;
         panel.innerHTML = '<strong>Ask Odin · ' + esc(goal.theorem) + '</strong>' +
+          (assignment.planToken ? '<p>Assign up to four agents to this goal. Each agent gets its own time limit and may incur costs.</p>' : '') +
           '<pre class="odin-proof">' + esc(goal.proposition) + '</pre>' +
           '<div class="odin-options">' +
           (goal.requiresLake ? '<span class="lake-required">Lake project · uses local definitions</span>' :
@@ -392,13 +400,17 @@
           consent.onchange=syncScope;
           syncScope();
         }
+        if (assignment.planToken) panel.scrollIntoView?.({block:'center'});
         (scope || seconds).focus({preventScroll:true});
-        panel.querySelector('[data-dismiss-ask]').onclick = () => button.click();
+        panel.querySelector('[data-dismiss-ask]').onclick = () => {
+          button.click();
+          if (entry) Array.from(tab.querySelectorAll('[data-assign]')).find(el=>el.dataset.assign === name)?.focus();
+        };
         panel.querySelector('[data-send-ask]').onclick = () => {
           if (!seconds.reportValidity() || (isLake() && !consent.checked)) return;
           const sharing = isLake() ? {lakeToken:goal.lake.token} : {};
           if (consent) consent.checked=false;
-          void readOdin({kind:'ask',name,sha,line,seconds:seconds.valueAsNumber,...sharing});
+          void readOdin({kind:'ask',name,sha,line,seconds:seconds.valueAsNumber,...sharing,...assignment});
         };
       } catch (error) {
         panel.textContent = error.message;
@@ -689,7 +701,14 @@
     readingOdin = true;
     showOdin();
     try {
-      const result = await host.odinRun(action);
+      const result = await host.odinRun(action,phase=>{
+        if (id !== odinRequest || action?.kind !== 'ask') return;
+        const panel = find('.odin-run');
+        if (panel) {
+          panel.textContent = phase;
+          panel.scrollIntoView?.({block:'nearest'});
+        }
+      });
       if (id !== odinRequest) return;
       if (local) trial = result && {...action,passed:result.passed === true,message:result.message};
       else {
@@ -718,18 +737,23 @@
     }
   }
 
-  let recent, hasRuns = false;
+  let recent, hasRuns = false, plan = new Map(), planToken, planStatus;
   function renderProofQueue() {
     const queue = find('.proof-queue');
     const admitted = [...model.after.claims].filter(([,claim])=>claim.status === 'admitted' && !historical(claim));
     queue.hidden = !admitted.length && !hasRuns;
     queue.innerHTML = '<summary>Proof queue · ' + admitted.length + ' admitted</summary>' +
       '<div class="queue-body">' +
-      (admitted.length ? '<section><strong>Admitted at last check</strong>' +
+      (admitted.length ? '<section><strong>Admitted at last check</strong> <button class="secondary" data-plan-refresh>Refresh plan</button>' +
+        (planStatus === 'checking' ? '<p role="status">Comparing saved inputs. Refresh the plan when this finishes.</p>' : '') +
         admitted.map(([name,claim])=>{
-          const blockers = (claim.localUses || []).filter(key=>model.after.claims.get(key)?.status === 'admitted');
+          const row = plan.get(name);
+          const hint = !row ? '' : row.waiting.length ? 'Waiting for ' + row.waiting.join(', ') :
+            !row.ready ? 'Check dependencies first' : row.unblocks ? 'Ready · used by ' + row.unblocks + (row.unblocks===1?' claim':' claims') : 'Ready';
           return '<div class="odin-line">' + link(name) + (model.guards.has(name)?' · Protected':'') +
-            (blockers.length ? '<span class="muted">Depends on ' + blockers.map(esc).join(', ') + '</span>' : '') + '</div>';
+            '<span class="muted">' + esc(hint) + '</span>' +
+            (row?.ready && planToken ? '<button class="secondary" data-assign="' + esc(name) +
+              '" aria-label="Assign agents to ' + esc(name) + '">Assign…</button>' : '') + '</div>';
         }).join('') + '</section>' : '') +
       (hasRuns ? '<section><strong>Recent runs on this device</strong>' +
         (recent ? recent.map(row=>{
@@ -741,15 +765,33 @@
         }).join('') + '<small>' + (recent.length ? 'Forget removes the local link only.' : 'No links for this account.') +
           '</small> <button class="secondary" data-hide-runs>Disconnect</button>' :
           '<p><button class="secondary" data-history>Show my runs</button></p>') + '</section>' : '') + '</div>';
+    const refresh = queue.querySelector('[data-plan-refresh]');
+    if (refresh) refresh.onclick = async ()=>{
+      refresh.disabled = true;
+      refresh.textContent = 'Checking inputs…';
+      await load();
+      find('[data-plan-refresh]')?.focus();
+    };
+    queue.querySelectorAll('[data-assign]').forEach(control=>{
+      control.onclick = ()=>{
+        find('input').value = '';
+        showDetail(control.dataset.assign);
+        const ask = find('[data-ask]');
+        if (!ask) return;
+        ask.click();
+        find('.odin-draft').scrollIntoView?.({block:'center'});
+      };
+    });
     const history = queue.querySelector('[data-history]');
     if (history) history.onclick = async ()=>{
+      const sessionId = odinRequest;
       history.disabled = true;
       try {
         const rows = await host.odinRun({kind:'history'});
-        if (!history.isConnected || !rows) return;
+        if (sessionId !== odinRequest || !rows || odin) return;
         recent = rows;
         renderProofQueue();
-        queue.querySelector('[data-resume], [data-hide-runs]')?.focus();
+        find('.proof-queue [data-resume], .proof-queue [data-hide-runs]')?.focus();
       } catch (error) { history.after(document.createTextNode(error.message)); }
       finally { history.disabled = false; }
     };
@@ -830,6 +872,9 @@
       '<p>Search for a theorem to protect its statement and monitor its assumptions.</p></article></div>';
     find('.proof-queue').open = Boolean(queueOpen);
     hasRuns = Boolean(data.hasRuns);
+    plan = new Map((data.plan || []).map(row=>[row.name,row]));
+    planToken = data.planToken;
+    planStatus = data.current.preview?.freshness?.status;
     showSession(data);
     find('[data-save]').disabled = running;
     showOdin();
@@ -883,7 +928,7 @@
       if (id !== request) return;
       const changed = comparisonId !== data.comparisonId;
       const keepDraft = draft && !odin && model.after.sha === data.current.sha256;
-      if (changed && !proposal && !keepDraft && !restoreImpact && !openNote && !keepResults) selected = undefined;
+      if (changed && !find('input')?.value && !proposal && !keepDraft && !restoreImpact && !openNote && !keepResults) selected = undefined;
       reviewed = new Set(data.reviewed || []);
       comparisonId = data.comparisonId;
       identity = data.token;

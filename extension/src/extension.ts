@@ -11,6 +11,7 @@ import {BackendUpgrade} from './backend-upgrade';
 import {setupAgent} from './agent-setup';
 import {sourceCell, sourceTactic, cellAtLine} from './navigation';
 import {validationCommand} from './validation-command';
+import {planSnapshot, planToken, proofPlan} from './proof-plan';
 import {markReviewed, ProtectedTheorem, ReviewMarks, ReviewPoint, reviewProgress, reviewSource, updateProtection} from './review';
 import {forgetOdinKey} from './odin-key';
 import {OdinSession} from './odin-session';
@@ -413,7 +414,7 @@ export function activate(context: vscode.ExtensionContext) {
         try {
           if (!vscode.workspace.isTrusted) throw new Error('Workspace trust is required.');
           const action = message.body?.action;
-          const response = await backend.request('/api/notebook');
+          const response = await planSnapshot(backend);
           if (response.status !== 200 || response.json?.error || dirty() || response.json.sha256 !== message.body?.sha256) {
             throw new Error('Save Lean edits and reopen Changes after the notebook refreshes.');
           }
@@ -432,7 +433,7 @@ export function activate(context: vscode.ExtensionContext) {
           let json: object = {};
           if (action === 'read') {
             const session = previous && await readSession(key, previous.source.sha256, current.sha256, previous.history[0]?.at);
-            json = {current, previous, token, pins, hasRuns:history.available, comparisonId, reviewed: progress.names, session};
+            json = {current, previous, token, pins, plan:proofPlan(current), planToken:planToken(current), hasRuns:history.available, comparisonId, reviewed: progress.names, session};
           } else if (action === 'mark' || action === 'unmark') {
             if (token !== message.body.token) throw new Error('Comparison changed. Refresh Review before marking this item.');
             const marks = progress.update(action, message.body.name);

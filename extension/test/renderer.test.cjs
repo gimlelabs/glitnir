@@ -8913,3 +8913,37 @@ test('Proof queue keeps local gaps separate from saved run links and resumes onl
     assert.match(d.querySelector('.odin-run').textContent,/Demo.floor/);
   } finally {w.close();}
 });
+
+test('queue only prepares independent assignments and sends the saved plan for revalidation',async()=>{
+  const current=projectNotebook(),w=await renderSnapshot(current),d=w.document;
+  try {
+    let ready=false;
+    const calls=[];
+    w.glitnirHost.reviewPoint=async()=>({current,pins:[],planToken:'evidence',plan:[
+      {name:'Demo.floor',ready,waiting:ready?[]:['Demo.k_pos'],unblocks:0}]});
+    let phase;
+    w.glitnirHost.odinRun=async (action,progress)=>{
+      if (action.kind==='ask') {
+        progress?.('Checking saved proof dependencies before sending');
+        phase=d.querySelector('.odin-run').textContent;
+      }
+      calls.push(action);
+      return action.kind==='preview'?{theorem:'Demo.floor',proposition:'True'}:null;
+    };
+    const click=async selector=>{
+      d.querySelector(selector).click();
+      await new Promise(resolve=>setTimeout(resolve,45));
+    };
+    await click('[data-mode=review]');
+    await click('.proof-queue summary');
+    assert.match(d.querySelector('.proof-queue').textContent,/Waiting for Demo.k_pos/);
+    assert.equal(d.querySelector('[data-assign]'),null);
+    ready=true;
+    await click('[data-plan-refresh]');
+    await click('[data-assign]');
+    assert.equal(calls.length,1);
+    await click('[data-send-ask]');
+    assert.equal(calls[1].planToken,'evidence');
+    assert.match(phase,/Checking saved proof dependencies/);
+  } finally {w.close();}
+});

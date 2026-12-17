@@ -193,6 +193,19 @@ Glitnir remembers up to 20 links per notebook in local VS Code workspace
 storage, including the account ID, theorem name and time. **Forget** removes
 a local link. Disconnecting leaves remote work running.
 
+### Assign independent goals
+
+Choose **Refresh plan** in the proof queue. **Assign** prepares one goal for
+up to four agents. Check the time limit and the files you are sharing before
+confirming. Agent providers may charge for each attempt. Glitnir checks the
+saved notebook locally before sending a planned request. You can disconnect
+and assign another ready goal while the agents work.
+
+A waiting theorem links to its prerequisite in Review. Apply the prerequisite,
+check the saved notebook and refresh the plan. A downstream theorem may
+already pass. Incomplete dependency records and unresolved imports need
+manual review. Glitnir never starts the next run automatically.
+
 ### Ask Odin for a proof
 
 Select a theorem in **Review** and choose **Ask Odin…**. Arithmetic statements
