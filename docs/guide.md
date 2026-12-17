@@ -287,18 +287,27 @@ shows later saved results as out of date until they are checked again.
 Glitnir saves the verdicts in `<Notebook>.glitnir.json`. Its optional
 `<Notebook>.glitnir-inputs.json` records the inputs used to compare freshness.
 Keep the notebook and verdicts together in Git. The input map is regenerable
-and can be large. Without it, readers see **Unverified** until they check the file.
+and can be large. Without it, readers see **Inputs unverified**.
+Running **Check** regenerates the map.
 
 **Last check** summarizes Lean's saved verdicts. **Input verification** reports
 what Glitnir can establish about whether those verdicts apply to the current
 inputs. The preview compares inputs in the background without rerunning Lean.
 Each comparison is a sample.
 
+A theorem can show **Kernel checked** and **Inputs unverified** together.
+Lean accepted the proof when this claim was last checked. With the input map,
+Glitnir can tell whether the compiled files have changed since then. In a Lake
+project, Glitnir lacks a build record tying those files to their sources and data.
+For example, a library's source may have changed while its compiled copy
+stayed the same. Repeating **Check** alone cannot resolve this for Lake
+projects, even when the notebook has no imports.
+
 | Freshness | Meaning |
 | --- | --- |
 | **Checking freshness** | Comparison is running. Known changes still show as out of date. |
 | **Out of date** | A captured input or the saved source for the result changed. |
-| **Unverified** | Provenance is incomplete. Lake builds stay unverified even when captured bytes match. |
+| **Inputs unverified** | Provenance is incomplete. Lake builds stay unverified even when captured bytes match. |
 | **Current** | For a supported loose-file check, the saved source and captured toolchain inputs match. |
 
 Loose-file checks that use `include_str` or similar file or environment reads

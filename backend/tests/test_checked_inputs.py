@@ -390,7 +390,7 @@ def test_preview_distinguishes_changed_from_unverified(checked_input_capture):
     try:
         [claim] = service.snapshot()["project_claims"]
         assert claim["current"] is None
-        assert "Lake build-input" in claim["input_verification_message"]
+        assert "built from the current sources" in claim["input_verification_message"]
         artifact.write_bytes(b"changed")
         [claim] = service.snapshot()["project_claims"]
         assert claim["current"] is False

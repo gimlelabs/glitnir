@@ -18,7 +18,10 @@ test('review queue distinguishes unverified provenance from a missing comparison
   try {
     const d = window.document;
     const reasons = () => [...d.querySelectorAll('#review-items .review-item-reason')].map(el => el.textContent);
-    assert.deepEqual(reasons(), ['Unverified', 'Unverified · Contains sorry']);
+    assert.deepEqual(reasons(), ['Inputs unverified', 'Inputs unverified · Contains sorry']);
+    const badges = [...d.querySelectorAll('#doc .project-claim .claim-head')].map(header =>
+      [...header.querySelectorAll('.pill')].map(pill => pill.textContent));
+    assert.deepEqual(badges, [['Kernel checked', 'Inputs unverified'], ['Contains sorry', 'Inputs unverified']]);
     const lastCheck = d.querySelector('#subline [aria-label="Last check"]');
     const verification = d.querySelector('#subline [aria-label="Current inputs"]');
     assert.match(lastCheck?.textContent || '', /Last check.*1 kernel checked/);
@@ -26,7 +29,7 @@ test('review queue distinguishes unverified provenance from a missing comparison
     assert.match(d.getElementById('status-summary').getAttribute('aria-label'), /Last check.*contains sorry Current inputs.*unverified/);
     assert.doesNotMatch(verification.textContent,/2 unverified/);
     assert.ok(d.querySelectorAll('#doc .pill').length > 0);
-    assert.match(d.getElementById('doc').textContent, /Unverified/);
+    assert.match(d.getElementById('doc').textContent, /Inputs unverified/);
     for (const claim of snapshot.project_claims) delete claim.input_verification_message;
     await window.glitnirPoll();
     assert.deepEqual(reasons(), ['Not compared', 'Not compared · Contains sorry']);
@@ -4155,13 +4158,13 @@ for (const graph of ['claim', 'walkthrough']) {
       snapshot.preview.freshness.status = 'compared';
       saved.input_verification_message = 'Captured bytes match. Build provenance is unverified <example>.';
       await window.glitnirPoll();
-      assert.deepEqual(badges(), ['Previously kernel checked', 'Unverified']);
+      assert.deepEqual(badges(), ['Previously kernel checked', 'Inputs unverified']);
       assert.ok(detail().textContent.includes(saved.input_verification_message));
       assert.equal(detail().querySelector('example'), null);
       assert.doesNotMatch(detail().textContent, /hasn’t been compared/);
       const selected = d.querySelector('.proof-node.chosen');
-      assert.equal(selected.querySelector('.proof-node-meta').textContent, 'Unverified');
-      assert.match(selected.getAttribute('aria-label'), /Unverified/);
+      assert.equal(selected.querySelector('.proof-node-meta').textContent, 'Inputs unverified');
+      assert.match(selected.getAttribute('aria-label'), /Inputs unverified/);
     } finally { window.close(); }
   });
 }
@@ -5056,13 +5059,13 @@ test('unverified input provenance is named on cards, summaries and proof graphs'
   const window = await renderSnapshot(snapshot);
   try {
     const card = window.document.querySelector(`[data-claim="${saved.name}"]`);
-    assert.match(card.textContent, /Unverified/);
+    assert.match(card.textContent, /Inputs unverified/);
     assert.match(card.textContent, /Build-input provenance is unavailable <unsafe>/);
     assert.equal(card.querySelector('unsafe'), null, 'the explanation is escaped');
     assert.match(window.document.getElementById('subline').textContent, /1 unverified/i);
     assert.doesNotMatch(card.textContent, /another Lake project/);
     const graph = window.glitnirWorkbench.claimGraphModel(snapshot);
-    assert.match(window.glitnirWorkbench.graphStatusHTML(graph.byId.get(`local:${saved.name}`), true), /Unverified/);
+    assert.match(window.glitnirWorkbench.graphStatusHTML(graph.byId.get(`local:${saved.name}`), true), /Inputs unverified/);
   } finally { window.close(); }
 });
 
@@ -5077,12 +5080,13 @@ test('background freshness shows source immediately and settles only after compa
   try {
     assert.ok($('doc').textContent.length > 0);
     assert.equal($('doc').inert, false);
-    assert.match($('live-status').textContent, /Checking freshness/);
-    assert.match($('doc').textContent, /Unverified/);
+    assert.equal($('live-status').textContent, 'Checking freshness… Comparing inputs with the last check.');
+    assert.match($('doc').textContent, /Inputs unverified/);
     answer = projectNotebook();
     answer.preview.freshness = {status: 'compared', message: 'Freshness comparison completed.'};
     await window.glitnirPoll();
     assert.equal($('live-status').hidden, true);
+    assert.doesNotMatch($('doc').textContent, /Inputs unverified/);
     answer = pending;
     await window.glitnirPoll();
     assert.match($('live-status').textContent, /Checking freshness/);

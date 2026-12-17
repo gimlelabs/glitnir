@@ -200,7 +200,7 @@
     if (data.preview?.freshness?.status === 'checking') {
       return {label: 'Checking freshness', recordedLabel: 'Not compared', message};
     }
-    return {label: 'Unverified', message};
+    return {label: 'Inputs unverified', message};
   }
 
   function recordedGraphStatus(node) {

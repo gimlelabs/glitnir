@@ -656,7 +656,8 @@ def verify(
     if "project" in roots:
         result["status"] = "unverified"
         result["message"] = (
-            "Lake build-input provenance is unverified; captured bytes match."
+            "The recorded files match. Glitnir cannot confirm whether Lake’s "
+            "compiled files were built from the current sources and data."
         )
     elif (reason := unsupported_reason(manifest)) is not None:
         result["status"] = "unverified"
