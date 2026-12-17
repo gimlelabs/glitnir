@@ -1,0 +1,51 @@
+import {execFile} from 'node:child_process';
+import {createHash} from 'node:crypto';
+
+import {odinGoal, readOdin} from './odin';
+
+type Run = Awaited<ReturnType<typeof readOdin>>;
+const digest = (data:Buffer|string) => createHash('sha256').update(data).digest('hex');
+
+/** Reconstruct only a goal we could submit ourselves. Never use a remote path or insertion point. */
+export function localCandidate(run:Run, checkId:unknown, saved:Buffer, sha:unknown) {
+  const attempt = run.attempts.find(a => a.checkId && a.checkId === checkId);
+  if (run.project || attempt?.status !== 'checked' || !attempt.proofPreview) {
+    throw new Error('Choose a worker-checked standalone proof.');
+  }
+  saved = Buffer.from(saved.toString('utf8').replaceAll('\r\n','\n'));
+  if (digest(saved) !== sha) throw new Error('Notebook changed. Refresh Review first.');
+  const {theorem} = run;
+  const declaration = new RegExp('^(?:theorem|lemma) +' + theorem + ' ');
+  const lines = saved.toString('utf8').split(/\r?\n/);
+  const index = lines.findIndex(line => declaration.test(line));
+  if (index < 1 || lines.some((line,i) => i > index && declaration.test(line))) {
+    throw new Error('Local trials need one matching declaration after the first line.');
+  }
+  const goal = odinGoal(saved,{name:theorem,line:index+1,sha});
+  if (goal.proposition !== run.proposition) throw new Error('The saved goal differs from this run.');
+  return {theorem,insert_after_line:index,block:'theorem ' + theorem + ' : ' + goal.proposition + ' := ' + attempt.proofPreview};
+}
+
+/** Run the installed backend's sandboxed candidate check without writing notebook records. */
+export async function tryCandidate(python:string, file:string, source_sha256:string,
+  candidate:ReturnType<typeof localCandidate>, signal:AbortSignal, env:NodeJS.ProcessEnv = process.env) {
+  const stdout = await new Promise<string>((resolve,reject) => {
+    const child = execFile(python,['-I','-B','-m','glitnir.service.headless',file],
+      {signal,timeout:300000,maxBuffer:1024*1024,
+        env:{...env,GLITNIR_EXECUTION_BACKEND:'local',GLITNIR_UNSANDBOXED:'0'}},(error,out) => {
+        if (error) reject(new Error('Local check stopped or unavailable. Check your Glitnir setup.'));
+        else resolve(out);
+      });
+    child.stdin?.on('error',()=>reject(new Error('Cannot send proof to the local checker.')));
+    child.stdin?.end(JSON.stringify({source_sha256,candidate}));
+  });
+  const reply = JSON.parse(stdout);
+  if (reply.schema !== 'glitnir.headless/v1' || reply.mode !== 'candidate' ||
+      reply.source_sha256 !== source_sha256 || reply.candidate_sha256 !== digest(candidate.block) ||
+      reply.theorem !== candidate.theorem || reply.insert_after_line !== candidate.insert_after_line) {
+    throw new Error('Unexpected local check result.');
+  }
+  const {status,message} = reply.result;
+  return status === 'checked' ? 'Passed locally against the saved notebook prefix. No edits made.' :
+    (status === 'rejected' ? 'Rejected locally. ' : 'Local check unavailable. ') + String(message).slice(0,512);
+}

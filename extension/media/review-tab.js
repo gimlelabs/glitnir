@@ -361,6 +361,7 @@
           '<label>Seconds per agent<input data-seconds required type="number" min="5" max="300" value="60"></label></div>' +
           (goal.local ? '<p>Use a local test key only. Production keys are for the installed extension.</p>' :
             '<p>Sign in with Gimle using the CLI on this computer, or use a <a href="https://app.gimlelabs.com/account/setup#keys">client API key</a>.</p>') +
+          '<p>A runner proposes the proof. A separate Glitnir verification worker checks it.</p>' +
           '<p class="muted">Only the goal, name and run settings are shared. Standalone Lean may interpret notation differently.</p>' +
           '<button class="primary" data-send-ask>Choose agents…</button> <button class="secondary" data-dismiss-ask>Cancel</button>';
         const seconds = panel.querySelector('[data-seconds]');
@@ -376,7 +377,7 @@
     };
   }
 
-  let odin, odinError = '', readingOdin = false;
+  let odin, trial, odinError = '', readingOdin = false;
   const odinLabels = {
     checked:'Worker checked', rejected:'Rejected', queued:'Queued', running:'Checking',
     interrupted:'Interrupted', waiting:'Awaiting proof', unavailable:'Unavailable', cancelled:'Cancelled', timed_out:'Timed out',
@@ -395,8 +396,12 @@
       (proofPreview ? '<pre class="odin-proof">' + esc(proofPreview) + '</pre>' :
         block ? '<p class="muted">Proof preview unavailable. See the verification block below.</p>' : '') +
       (reason && status !== 'checked' ? '<p>' + esc(reason) + '</p>' : '') +
-      (axioms ? '<p class="muted">Axioms · ' + (axioms.map(esc).join(', ') || 'None reported') + '</p>' : '') +
+      (!odin.project && status === 'checked' && proofPreview && item.checkId ?
+        '<button class="secondary" data-trial="' + esc(item.checkId) + '"' + (readingOdin ? ' disabled' : '') + '>' +
+        (readingOdin && trial?.checkId === item.checkId ? 'Checking locally…' : 'Try proof locally') + '</button>' +
+        (trial?.checkId === item.checkId && trial.sha === model.after.sha && !dirty ? '<p role="status">' + esc(trial.message) + '</p>' : '') : '') +
       (block ? '<details data-check="' + esc(item.checkId) + '"><summary aria-label="Verification block for ' + esc(agent) + '">Verification block</summary><pre>' + esc(block) + '</pre>' +
+        (axioms ? '<p class="muted">Axioms · ' + (axioms.map(esc).join(', ') || 'None reported') + '</p>' : '') +
         (verifier ? '<p class="muted">Verifier · ' + esc(verifier) + '</p>' : '') + '</details>' : '') +
       '</section>';
   }
@@ -429,18 +434,34 @@
       'Saved source and Lake manifest matched at refresh' : 'Source or project mismatch · for reference only';
 
     const pending = attempts.filter(item => ['waiting','queued','running'].includes(item.status)).length;
-    const progress = attempts.length
+    const progress = attempts.length === 1 && !pending ? 'Attempt finished' : attempts.length
       ? (attempts.length - pending) + ' of ' + attempts.length + ' attempts finished'
       : odinLabels[state] || state.replaceAll('_',' ');
+    const active = pending || ['queued','running'].includes(state);
+    const pool = {
+      ready:'Verification worker connected.',
+      busy:'Verification worker connected but busy.',
+      offline:'No verification worker connected. Start a Glitnir worker to check proposed proofs.',
+      unknown:'Verification worker status unavailable.',
+    };
     panel.innerHTML = '<div class="odin-line"><strong>Odin · ' + esc(theorem) + '</strong>' +
       '<span class="muted">' + esc(progress) + '</span><button class="secondary" data-odin-refresh>' +
       (readingOdin ? 'Refreshing…' : 'Refresh') + '</button><button class="secondary" data-odin-close>Disconnect</button></div>' +
-      '<p class="muted">' + esc(login) + ' · ' + esc(origin) + ' · Run ' + esc(id) + ' · ' +
-      esc(new Date(readAt).toLocaleTimeString()) + '</p><pre class="odin-goal">' + esc(proposition) + '</pre>' +
+      '<pre class="odin-goal">' + esc(proposition) + '</pre>' +
       '<p class="' + (matched || !project ? 'muted' : 'odin-warning') + '">' +
       (project ? esc(project.name) + ' / ' + esc(project.path) + ' · ' : '') + context + '</p>' +
+      (!project && proposition?.startsWith('∀ ') && attempts.some(a => /\bintro \w+/.test(a.proofPreview)) ?
+        '<p class="muted">This proof starts with the full goal. Skip the introductory tactic for variables already bound in your theorem.</p>' : '') +
       '<div class="odin-attempts">' + attempts.map(attemptCard).join('') + '</div>' +
-      '<p class="muted">Refresh to check progress. Worker results do not change the notebook’s Lean checks.</p>';
+      (attempts.some(a => a.status === 'checked') ?
+        '<p>Worker checked means the proposed proof passed separately. If the notebook still uses <code>sorry</code>, it stays Admitted until you replace it and run Check.</p>' : '') +
+      (active ? '<p class="muted">' + (pool[odin.pool] || pool.unknown) + ' Refresh to check progress.</p>' : '') +
+      '<details data-check="run"><summary>Run details</summary>' +
+      '<p class="muted">' + esc(login) + ' · ' + esc(origin) + ' · Run ' + esc(id) + ' · ' +
+      esc(new Date(readAt).toLocaleTimeString()) + '</p></details>';
+    panel.querySelectorAll('[data-trial]').forEach(button => {
+      button.onclick = () => readOdin({kind:'trial',id,checkId:button.dataset.trial,sha:model.after.sha});
+    });
     panel.querySelectorAll('details').forEach(item => {
       item.open = expandedChecks.has(item.dataset.check);
       item.ontoggle = () => {
@@ -459,15 +480,20 @@
   async function readOdin(action) {
     if (action?.kind === 'ask' && (readingOdin || odin)) return;
     const id = ++odinRequest;
-    if (action !== 'refresh') expandedChecks.clear();
+    const local = action?.kind === 'trial';
+    trial = local ? {...action,message:'Waiting for the local check…'} : undefined;
+    if (!local && action !== 'refresh') expandedChecks.clear();
     odinError = '';
     readingOdin = true;
     showOdin();
     try {
       const result = await host.odinRun(action);
-      if (id === odinRequest) odin = result;
+      if (id !== odinRequest) return;
+      if (local) trial = result && {...action,message:result.message};
+      else odin = result;
     } catch (error) {
-      if (id === odinRequest) {
+      if (local && id === odinRequest) trial = {...action,message:error.message};
+      else if (id === odinRequest) {
         odin = undefined;
         odinError = error.message || 'Odin unavailable.';
       }
@@ -477,7 +503,8 @@
         showOdin();
         if (action?.kind === 'ask' && (odin || odinError)) find('.odin-run')?.scrollIntoView?.({block:'center'});
         if (!tab.hidden && document.activeElement === document.body) {
-          find(odin ? '[data-odin-refresh]' : '[data-odin-open]')?.focus({preventScroll:true});
+          const origin = local && Array.from(tab.querySelectorAll('[data-trial]')).find(el => el.dataset.trial === action.checkId);
+          (origin || find(odin ? '[data-odin-refresh]' : '[data-odin-open]'))?.focus({preventScroll:true});
         }
       }
     }
@@ -636,6 +663,7 @@
   window.addEventListener('message', ({data}) => {
     if (data?.type === 'odinDisconnected') {
       ++odinRequest;
+      trial = undefined;
       odin = undefined;
       readingOdin = false;
       odinError = '';
@@ -650,6 +678,8 @@
     if (data?.type === 'protectedTheorems') pins = data.pins;
     else if (data?.type === 'editorState' && dirty !== data.dirty) {
       dirty = data.dirty;
+      trial = undefined;
+      if (dirty && odin) showOdin();
       tab.inert = dirty;
       if (!dirty && !tab.hidden) void load();
     } else return;

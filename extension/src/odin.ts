@@ -33,7 +33,7 @@ function field(value: unknown, limit: number, pattern?: RegExp): string {
   return value;
 }
 
-async function boundedJson(response: Response) {
+async function boundedJson(response: Response, pool = false): Promise<Record<string,unknown>> {
   if (response.status === 401) throw new OdinKeyRejected('Gimle denied access. Check your client API key.');
   if (response.status === 403) throw new OdinError('Gimle denied access. Reconnect with a client API key.');
   if (response.status === 404) throw new OdinError('Run or check unavailable to this account. Check the Prover run ID.');
@@ -49,7 +49,8 @@ async function boundedJson(response: Response) {
       requireField(size <= 512 * 1024);
       parts.push(value);
     }
-    return record(JSON.parse(Buffer.concat(parts).toString('utf8')));
+    const value = JSON.parse(Buffer.concat(parts).toString('utf8'));
+    return pool ? {workers:value} : record(value);
   } finally { await reader.cancel(); }
 }
 
@@ -91,7 +92,7 @@ function odinReader(origin:string, key:string, signal:AbortSignal, fetcher:typeo
       if (route === '/v1/odin/runners' && response.status === 404) {
         throw new OdinError('Runner discovery is unavailable on this version of the Gimle API.');
       }
-      return await boundedJson(response);
+      return await boundedJson(response, route === '/v1/glitnir/workers');
     } catch (error) {
       if (error instanceof OdinError) throw error;
       throw new OdinError('Could not read Odin. Check your connection and try again.');
@@ -167,7 +168,9 @@ export async function readOdin(target: ReturnType<typeof odinTarget>, key: strin
       verifier:check.verifier ? field(check.verifier,128) : undefined,
       message:receipt.message ? field(receipt.message,4096) : undefined});
   }
-  return {id:target.id,origin:target.origin,owner,login,theorem,proposition,state,attempts,project,sourceSha,readAt:Date.now()};
+  const pool = attempts.some(a => ['queued','waiting','running'].includes(a.status)) || ['queued','running'].includes(state)
+    ? await verificationPool(target.origin,key,signal,fetcher) : undefined;
+  return {pool,id:target.id,origin:target.origin,owner,login,theorem,proposition,state,attempts,project,sourceSha,readAt:Date.now()};
 }
 
 /** Only compare the trusted editor file. A remote path must never select a local file. */
@@ -183,7 +186,7 @@ export async function notebookMatch(run: Awaited<ReturnType<typeof readOdin>>, f
 
 /** Standalone arithmetic only. Never include a notebook prefix or infer section variables. */
 export function odinGoal(saved: Buffer, selection: {name:unknown; sha:unknown; line:unknown}) {
-  if (sha(saved) !== selection.sha) throw new Error('Notebook changed. Refresh Review first.');
+  if (sha(saved.toString('utf8').replaceAll('\r\n','\n')) !== selection.sha) throw new Error('Notebook changed. Refresh Review first.');
   const unsupported = new Error('Ask Odin supports one-line arithmetic goals with at most one Nat binder. Use Leave feedback to copy a handoff.');
   if (typeof selection.line !== 'number' || !Number.isSafeInteger(selection.line)) throw unsupported;
   const line = saved.toString('utf8').split(/\r?\n/)[selection.line - 1];
@@ -241,4 +244,20 @@ export async function odinRunners(origin:string, key:string, signal:AbortSignal,
     requireField(new Set(agents).size === agents.length);
     return {name,status,agents};
   }).sort((a,b) => Number(a.status === 'busy') - Number(b.status === 'busy'));
+}
+
+/** Pool visibility is optional and must never prevent reading an existing run. */
+export async function verificationPool(origin:string,key:string,signal:AbortSignal,fetcher=fetch) {
+  try {
+    const get = odinReader(origin,key,AbortSignal.any([signal,AbortSignal.timeout(2500)]),fetcher);
+    const {workers} = await get('/v1/glitnir/workers');
+    requireField(Array.isArray(workers));
+    const states = workers.map(raw => {
+      const worker = record(raw);
+      requireField(typeof worker.headless === 'boolean');
+      const status = field(worker.status,32,/^(Ready|Busy|Offline|Legacy|Never connected)$/);
+      return worker.headless ? status : undefined;
+    });
+    return states.includes('Ready') ? 'ready' : states.includes('Busy') ? 'busy' : 'offline';
+  } catch { return 'unknown'; }
 }

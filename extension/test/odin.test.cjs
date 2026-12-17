@@ -263,3 +263,30 @@ test('Odin discovery uses account credentials, keeps rosters separate and reject
     await assert.rejects(read([{...a,...entry}]));
   }
 });
+
+test('local Odin trials require one matching saved goal and a checked host attempt', () => {
+  const {localCandidate} = require('../../dist/odin-local');
+  const saved = Buffer.from('import Std\ntheorem sq (n : Nat) : n = n := by sorry');
+  const run = {theorem:'sq', proposition:'∀ n : Nat, n = n',attempts:[
+    {checkId:'a', status:'checked',proofPreview:'by intro n; rfl'}]};
+  const build = (file=saved, id='a') => localCandidate(run,id,file,sha(file));
+  assert.deepEqual(build(),{theorem:'sq',insert_after_line:1,block:'theorem sq : ∀ n : Nat, n = n := by intro n; rfl'});
+  assert.deepEqual(localCandidate(run,'a',Buffer.from(String(saved).replace('\n','\r\n')),sha(saved)),build());
+  assert.throws(()=>build(saved,'b'));
+  assert.throws(()=>build(Buffer.from(saved+'\n'+saved)));
+  assert.throws(()=>build(Buffer.from(String(saved).replace('n = n','n = 0'))));
+  assert.throws(()=>localCandidate(run,'a',saved,sha('stale')));
+  run.attempts[0].status='rejected';
+  assert.throws(()=>build());
+});
+
+test('verification pool distinguishes busy, offline and missing telemetry',async()=>{
+  const {verificationPool} = require('../../dist/odin');
+  const pool = workers=>verificationPool('https://example.org','key',new AbortController().signal,
+    async url=>{assert.ok(url.endsWith('/v1/glitnir/workers'));return Response.json(workers);});
+  assert.equal(await pool([]),'offline');
+  assert.equal(await pool([{headless:true,status:'Busy'}]),'busy');
+  assert.equal(await pool([{headless:true,status:'Ready'}]),'ready');
+  assert.equal(await pool({}),'unknown');
+  assert.equal(await pool([{}]),'unknown');
+});
