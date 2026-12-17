@@ -1,0 +1,14 @@
+body { margin:0; padding:0; min-height:100vh; display:flex; flex-direction:column; }
+main { width:min(88%,670px); display:flex; align-items:center; justify-content:space-between; margin:auto; padding:40px 0; }
+h1 { font-size:clamp(30px,5vw,44px); font-weight:600; letter-spacing:-.04em; margin:0 0 16px; }
+p { font-size:clamp(16px,2.2vw,19px); line-height:1.55; max-width:426px; margin:0 0 28px; color:var(--vscode-descriptionForeground); }
+button { display:block; font:500 14px var(--vscode-font-family); padding:11px 16px; border:0; border-radius:4px; background:var(--vscode-button-background); color:var(--vscode-button-foreground); cursor:pointer; }
+button:hover { background:var(--vscode-button-hoverBackground); }
+button:focus-visible { outline:2px solid var(--vscode-focusBorder); outline-offset:3px; }
+span, #existing { color:var(--vscode-textLink-foreground); }
+#existing { background:none; padding-left:0; margin-top:6px; }
+#existing:hover { text-decoration:underline; }
+.scribe { width:min(18vw,124px); filter:url(#cut); margin-left:20px; }
+.land { width:100%; margin-top:-12vw; pointer-events:none; mask-image:linear-gradient(90deg,transparent,#000 12%,#000 88%,transparent); }
+.vscode-dark .land { filter:brightness(.72) saturate(.8); }
+@media(max-width:520px) { main { flex-direction:column-reverse; align-items:start; gap:18px; } .scribe { margin:0; } }

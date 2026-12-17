@@ -298,7 +298,7 @@ export class EnvironmentSetup {
       if (installRequested) await this.context.globalState.update(`backend:${backendDescriptor(this.context.extension?.packageJSON.glitnirBackend).sha256}`, env.python);
       await this.context.workspaceState.update(key, env);
       this.output.appendLine(`Glitnir environment selected: ${env.python}`);
-      void vscode.window.showInformationMessage('Glitnir environment is ready. Close existing preview tabs, then open them again to use it.');
+      if (configure) void vscode.window.showInformationMessage('Glitnir is ready. Choose Open in Glitnir on a Lean file.');
       return env;
     };
     let detected: Environment | undefined;
@@ -323,9 +323,12 @@ export class EnvironmentSetup {
         }
         if (choice !== 'Other Setup Options') return undefined;
       }
+      const simple = canInstall && !input.pythonOverride && !configure;
       const action = await vscode.window.showInformationMessage(
-        'Set up Glitnir to open this notebook',
-        {modal: true, detail: `${error.message}\n\n${canInstall ? `${SET_UP} installs this build's verified backend with uv in one step. ` : ''}Source preview needs an installed Python backend only. Explicit project checks also need the supported Lean toolchain and prepared dependencies. ${MORE_OPTIONS} offers a downloaded wheel, an existing environment and the setup guide.`},
+        simple ? 'Set up Glitnir' : 'Set up the Glitnir environment',
+        {modal: true, detail: simple
+          ? `Glitnir will use uv and Python 3.12 or later to download and install its verified notebook tools in a separate environment. Then it will open ${path.basename(uri.fsPath)}. Checking proofs also requires Lean.`
+          : `${error.message}\n\n${canInstall ? setUpDetail : 'Choose an environment with the installed Python backend.'}`},
         ...(canInstall ? [SET_UP] : ['Choose Existing Environment']), MORE_OPTIONS,
       );
       this.check();

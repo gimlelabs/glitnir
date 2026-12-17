@@ -1,0 +1,60 @@
+/* Only the unchanged, bundled example gets a compact reading layout. */
+body.starter {
+  --paper:var(--vscode-editor-background);
+  --ground:var(--paper);
+  --ink:var(--vscode-editor-foreground);
+  --sans:var(--vscode-font-family);
+  padding:0;
+}
+.starter .app { border:none; border-radius:0; }
+.starter .bar { background:var(--paper); padding:12px 18px; }
+.starter .brand, .starter [data-mode=graph], .starter [data-mode=review],
+.starter #reading-tools, .starter .live-bar, .starter .rail, .starter .inspector,
+.starter #outline-resize, .starter #panel-show, .starter #claim-navigation,
+.starter #claim-graph-mobile, .starter .cell-tools, .starter #keys-open { display:none !important; }
+.starter .workspace { display:block; }
+.starter .heading, .starter .doc-inner {
+  max-width:740px;
+  margin:auto;
+  padding:16px 22px;
+  border:none;
+}
+.starter .heading { padding:30px 22px 0; }
+.starter #title { font:600 clamp(24px,4vw,31px)/1.2 var(--sans); letter-spacing:-.03em; }
+.starter .prose { font:16px/1.55 var(--sans); color:var(--muted); }
+.starter .prose p { margin:0 0 12px; }
+.starter #doc .cellwrap { margin-bottom:18px; }
+.starter-pairs {
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:clamp(2px,1vw,9px);
+  background:var(--chrome);
+  color:var(--muted);
+  padding:18px 0;
+  border-radius:7px;
+  margin:16px 0;
+}
+.starter-pairs span {
+  display:flex;
+  gap:2px;
+  padding:clamp(1px,.5vw,5px);
+  border-radius:18px;
+  border:1px solid var(--border);
+}
+.starter-pairs span:has(:only-child) { border-style:dashed; }
+.starter-pairs i { width:clamp(4px,1.8vw,13px); aspect-ratio:1; border-radius:50%; background:var(--blue); }
+.starter-pairs .o { background:#d99025; }
+.starter-current .claim-head { background:var(--green-soft); }
+.starter .starter-verdict { color:var(--green); margin-bottom:18px; }
+.starter-verdict::before { content:"✓ Proof verified"; display:block; font-size:17px; font-weight:600; }
+.starter:not(.starter-current) #doc .cellwrap:last-child:has(.prose) { display:none; }
+.starter .starter-full { color:var(--blue); }
+@media(max-width:480px) {
+  .starter .heading, .starter .doc-inner { padding-inline:12px; }
+  .starter .bar { padding:8px; gap:6px; }
+}
+/* Keep the renderer’s diagnostic details accessible without repeating the theorem. */
+.starter-current #project-check .check-result > :is(h3, article) { display:none; }
+.starter-current #project-check .check-result { padding:8px 16px; }
+.starter-current #project-check .check-result-details { margin:0; }

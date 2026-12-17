@@ -69,7 +69,9 @@ test('Set Up downloads and installs the matching backend in one step, without su
   assert.deepEqual(await h.setup.resolve(h.uri), {python: NEW_PYTHON});
   assert.equal(h.state.modals.length, 1, 'one prompt, no confirmation dialog');
   assert.deepEqual(h.state.modals[0][2], ['Set Up', 'More Options…'], 'Set Up is the first, default choice; the guide is not in the menu');
-  assert.match(h.state.modals[0][1], /Set Up installs this build's verified backend with uv in one step/);
+  assert.equal(h.state.modals[0][0], 'Set up Glitnir');
+  assert.match(h.state.modals[0][1], /uv and Python .*verified notebook tools in a separate environment/);
+  assert.doesNotMatch(h.state.modals[0][1], /Select an interpreter/);
   assert.equal(h.state.pickItems.length + h.state.dialogCalls, 0, 'no source menu and no file dialog');
   assert.deepEqual(h.state.installs, [{d: PIN, uv: '/installed/uv', wheel: undefined}], 'the pinned wheel is downloaded from the release');
   assert.equal(h.global.get(`backend:${PIN.sha256}`), NEW_PYTHON, 'the installed backend is shared');
