@@ -60,9 +60,9 @@ function projectInfo(value: unknown) {
   return {name:field(p.name,48,/^[\w-]+$/), path:field(p.path,512,/^[^\n\t]+$/), manifest_sha256:field(p.manifest_sha256,64,digest)};
 }
 
-// Display only. Odin indents every submitted line by four spaces, including blank
-// lines. Recognize only the complete current or legacy wrapper. Never edit or
-// verify a notebook using this excerpt.
+// Recognize only the complete current or legacy wrapper. The extracted text
+// is an untrusted proposal. Only the local checker can authorize a reviewed
+// replacement, and the host always derives its range from the saved source.
 function proofPreview(block: string, header: string, target: string): string | undefined {
   const lines = block.slice(header.length).split('\n');
   if (lines[0] === '  unfold ' + target) lines.shift();

@@ -24,13 +24,15 @@
     const id = ++sequence;
     return new Promise((resolve, reject) => {
       const timeout = setTimeout(() => { pending.delete(id); reject(new Error('Glitnir did not answer')); }, type === 'odinRun' ? 390000 : 150000);
-      pending.set(id, {resolve, timeout});
+      pending.set(id, {resolve, timeout,progress:options.progress});
       vscode.postMessage({type, id, path, method: options.method || 'GET', body: options.body, ...(options.token ? {token: options.token} : {})});
     });
   }
   window.addEventListener('message', event => {
     const message = event.data;
-    if (message.type === 'response') {
+    if (message.type === 'proofProgress' && typeof message.phase === 'string') {
+      pending.get(message.id)?.progress?.(message.phase);
+    } else if (message.type === 'response') {
       const item = pending.get(message.id);
       if (item) { clearTimeout(item.timeout); pending.delete(message.id); item.resolve(message); }
     } else if (message.type === 'revealCell') {
@@ -87,8 +89,8 @@
       const reply = await request('', {body: id}, 'stopLeanJob');
       return reply.json?.cancelled === true;
     },
-    async odinRun(action) {
-      const reply = await request('', {body:action}, 'odinRun');
+    async odinRun(action,progress) {
+      const reply = await request('', {body:action,progress}, 'odinRun');
       if (reply.status !== 200) throw new Error(reply.json?.error || 'Odin unavailable.');
       return reply.json;
     },

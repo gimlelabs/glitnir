@@ -235,11 +235,14 @@ export function activate(context: vscode.ExtensionContext) {
     }
     const positionKey = 'atlas.position.' + uri.toString();
     const currentPreview = () => previews.get(key) === preview;
-    function guardRecheck() {
+    function guardPreview() {
       if (!currentPreview() || !vscode.workspace.isTrusted || shuttingDown || epoch !== environmentEpoch ||
           vscode.workspace.getWorkspaceFolder(uri)?.uri.fsPath !== cwd) {
         throw new Error('Notebook or workspace changed. Reopen the preview.');
       }
+    }
+    function guardRecheck() {
+      guardPreview();
       if (dirty()) throw new Error('Save or revert unsaved Lean files before rechecking.');
     }
 
@@ -375,7 +378,25 @@ export function activate(context: vscode.ExtensionContext) {
       }
       if (message.type === 'odinRun' && Number.isSafeInteger(message.id)) {
         try {
-          const run = await odin.handle(message.body, cwd, key, dirty, environment.python, localEnv);
+          const reviewing = ['review','apply','undo','retry'].includes(message.body?.kind);
+          if (reviewing) {
+            guardRecheck();
+            if (config.get<string>('executionBackend','local') !== 'local') throw new Error('Proof review requires local checking.');
+            if (preview.accepting || reviewWritePending) throw new Error('Another review is in progress.');
+            preview.accepting = reviewWritePending = true;
+          }
+          let run;
+          try {
+            run = await odin.handle(message.body, cwd, key, dirty, environment.python, localEnv, {
+              api:vscode,uri,backend,guard:guardRecheck,guardPreview,
+              progress:phase=>{
+                if (currentPreview()) void panel.webview.postMessage({type:'proofProgress',id:message.id,phase});
+              },
+              pins:()=>context.workspaceState.get<ProtectedTheorem[]>('protected.v1.' + uri.toString(),[]),
+            });
+          } finally {
+            if (reviewing) preview.accepting = reviewWritePending = false;
+          }
           await replyToPreview(message.id, 200, run);
         } catch (error) {
           await replyToPreview(message.id, 400, {error:error instanceof Error ? error.message : 'Odin unavailable.'});
@@ -394,9 +415,9 @@ export function activate(context: vscode.ExtensionContext) {
           }
           if (!vscode.workspace.isTrusted || previews.get(key) !== preview) throw new Error('Review unavailable.');
           const current = reviewSource(response.json);
-          if (reviewWritePending) throw new Error('Review is being updated. Please retry.');
+          if (action !== 'read' && reviewWritePending) throw new Error('Review is being updated. Please retry.');
           writing = action !== 'read';
-          reviewWritePending = writing;
+          if (writing) reviewWritePending = true;
           const stored = context.workspaceState.get<Partial<ReviewPoint> & {marks?: ReviewMarks}>(storageKey);
           const previous = stored?.source && stored.history ? {source: stored.source, history: stored.history} : undefined;
           const pinKey = 'protected.v1.' + uri.toString();
@@ -605,6 +626,7 @@ export function activate(context: vscode.ExtensionContext) {
         const reply = (status: number, json: object) => panel.webview.postMessage({type: 'response', id: message.id, status, json});
         try {
           if (!vscode.workspace.isTrusted) throw new Error('The workspace is no longer trusted.');
+          if (preview.accepting) throw new Error('Wait for proof review to finish.');
           const unsaved = vscode.workspace.textDocuments.filter(d => d.isDirty && d.uri.path.endsWith('.lean'));
           const document = unsaved.find(d => d.uri.scheme === 'file' && d.uri.fsPath === uri.fsPath);
           if (unsaved.some(d => d !== document)) throw new Error('Save or revert other unsaved Lean files before checking.');

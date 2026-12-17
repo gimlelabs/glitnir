@@ -227,16 +227,32 @@ For a **Worker checked** standalone proof, choose **Try proof locally** and
 confirm. Glitnir checks the full goal with the saved lines before the matching
 theorem in the local Lean sandbox. The declaration must follow at least one
 line and match the arithmetic goal exactly. The trial skips later claims and
-leaves the notebook and check records untouched. If your theorem already binds
-\`n\`, omit the corresponding \`intro n\` when adapting the proof. Replace
-\`sorry\` and run **Check** to update the notebook’s **Admitted** status.
+leaves the notebook and check records untouched.
+
+### Review and apply an Odin proof
+
+Choose **Review proof** to compare the saved notebook with the proposed edit.
+This works in a locally checked Lake project for simple standalone arithmetic
+proofs. The matching theorem must end in `:= by` followed by a line containing
+only two spaces and `sorry`. If the theorem already binds `n`, Glitnir shows
+why it skips the matching `intro n`.
+
+Inspect the diff and the dependent theorems. Glitnir checks both versions in
+the local sandbox, compares every canonical Lean statement and checks all
+protected statements against their pins. Every proposed claim must pass
+kernel checking, including claims outside the affected chain.
+
+**Apply and check** asks for confirmation, revalidates the proposal, saves
+the edit and checks the saved file. Review marks stay unchanged. If checking
+fails after saving, inspect the file and choose **Retry check**. **Undo proof
+edit** asks before restoring the admission and rechecks the notebook. These
+actions require the same unchanged editor and review session.
 
 For Lake runs, Glitnir compares the saved file, project-relative path and Lake
 manifest at refresh. Matching those inputs does not establish that the local
 environment or the theorem is unchanged. Standalone runs have no notebook binding.
 
-Opening an existing run is read-only. It cannot start agents, apply edits or clear local
-warnings. Use **Check** to verify the notebook itself.
+Opening an existing run is read-only. Applying a proof is a separate, confirmed action.
 
 ### Changes dialog
 

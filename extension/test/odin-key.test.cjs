@@ -217,3 +217,21 @@ test('Odin browser approval can finish before the bridge timeout',async()=>{
   void window.glitnirHost.odinRun('open');
   assert.ok(calls.includes(390000));
 });
+
+test('proof progress belongs only to its pending request',async()=>{
+  const phases=[];
+  let receive,request;
+  const window={addEventListener(type,fn){if(type==='message')receive=fn;}};
+  require('node:vm').runInNewContext(require('node:fs').readFileSync('extension/media/bridge.js','utf8'),{
+    acquireVsCodeApi:()=>({postMessage(msg){request=msg;}}),window,document:{readyState:'loading',addEventListener(){}},
+    setTimeout,clearTimeout
+  });
+  const result=window.glitnirHost.odinRun({kind:'review'},phase=>phases.push(phase));
+  const {id}=request;
+  receive({data:{type:'proofProgress',id:id+1,phase:'wrong'}});
+  receive({data:{type:'proofProgress',id,phase:'Checking 263 claims'}});
+  receive({data:{type:'response',id,status:200,json:null}});
+  await result;
+  receive({data:{type:'proofProgress',id,phase:'late'}});
+  assert.deepEqual(phases,['Checking 263 claims']);
+});

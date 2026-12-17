@@ -8735,3 +8735,52 @@ test('Ask Odin previews locally and requests agent selection without typed names
     assert.equal(tab.querySelector('.odin-run').hidden,true);
   } finally {w.close();}
 });
+
+test('Odin proof review shows the exact edit, blocks regressions and only sends a host token to apply',async()=>{
+  const current=projectNotebook(),w=await renderSnapshot(current),d=w.document;
+  try {
+    w.glitnirHost.reviewPoint=async()=>({current,pins:[],reviewed:[]});
+    const calls=[];
+    let blocked=true,finish;
+    w.glitnirHost.odinRun=async (action,progress)=>{
+      if (action.kind==='review' && !blocked) {
+        progress('Checking proposed proof across 263 claims');
+        await new Promise(resolve=>{finish=resolve;});
+      }
+      calls.push(action);
+      if(action==='open') return {id:'run1',state:'completed',theorem:'foo',readAt:Date.now(),
+        attempts:[{checkId:'abc',agent:'A',status:'checked',proofPreview:'by rfl'}]};
+      if(action.kind==='apply') return null;
+      return {line:10,declaration:'theorem foo : True := by',replacement:'  rfl',original:'<img>',
+        token:blocked?undefined:'nonce',issues:blocked?['Protected theorem failed · bar']:[],
+        count:263,protectedCount:1,rows:[{name:'bar',protected:true,depth:2,before:'admitted',after:'checked'}]};
+    };
+    async function click(selector){
+      d.querySelector(selector).click();
+      await new Promise(resolve=>setTimeout(resolve,35));
+    }
+    await click('[data-mode=review]');
+    await click('[data-odin-open]');
+    await click('[data-review-proof]');
+    const panel=d.querySelector('.odin-run');
+    assert.match(panel.textContent,/Protected theorem failed/);
+    assert.equal(panel.querySelector('[data-proof=apply],img'),null);
+    await click('[data-proof=back]');
+    blocked=false;
+    await click('[data-review-proof]');
+    assert.match(panel.querySelector('[role=status]').textContent,/263 claims/);
+    assert.match(panel.querySelector('[role=timer]').textContent,/elapsed/);
+    assert.equal(d.querySelector('[data-save]').disabled,true);
+    assert.equal(panel.querySelector('[data-proof=apply]'),null);
+    finish();
+    await new Promise(resolve=>setTimeout(resolve,35));
+    assert.equal(panel.querySelector('[role=timer]'),null);
+    assert.equal(d.querySelector('[data-save]').disabled,false);
+    assert.match(panel.textContent,/263 canonical statements/);
+    assert.equal(panel.querySelector('.added').textContent,'+   rfl');
+    await click('[data-proof=apply]');
+    assert.deepEqual({...calls.at(-1)},{kind:'apply',id:'run1',token:'nonce'});
+    w.dispatchEvent(new w.MessageEvent('message',{data:{type:'protectedTheorems',pins:[{name:'bar'}]}}));
+    assert.equal(panel.querySelector('[data-proof=apply]'),null);
+  } finally {w.close();}
+});
