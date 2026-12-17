@@ -201,3 +201,26 @@ test('stalled checker escalates cancellation and waits for exit despite stdin er
   done(Error('exit'));
   await assert.rejects(result,/Local check stopped/);
 });
+
+test('incremental acceptance permits only unchanged unrelated admissions',()=>{
+  const edit=proofEdit(run(),'a',Buffer.from(text),digest(text));
+  const ax=[{name:'sorryAx',module:'Init.Prelude'}];
+  const claims=['sq','dependent','unrelated','done'].map((name,i)=>({name,status:i===3?'checked':'admitted',
+    canonical:name,typeHash:digest(name),uses:i===1?['sq']:[],start:2,end:3,dependencies:['sorryAx','Imported.foo'],axioms:i===3?[]:ax}));
+  const before={sha:digest(text),environment:'inputs',claims};
+  const after={sha:digest(edit.after),environment:'inputs',claims:claims.map((c,i)=>i<2?{...c,status:'checked',axioms:[]}:c)};
+  const compare=(x,pins=[claims[1]])=>compareProof(edit,before,x,pins);
+  const ok=compare(after);
+  assert.deepEqual(ok.issues,[]);
+  assert.equal(ok.checked,3);
+  assert.equal(ok.improved,2);
+  assert.deepEqual(ok.remaining,['unrelated']);
+  assert.ok(compare(after,[claims[2]]).issues.length);
+  for(const mutate of [
+    c=>c[0].status='admitted',c=>c[3].status='admitted',c=>c[2].uses=['sq'],
+    c=>c[2].axioms.push({name:'newAxiom'}),c=>delete c[2].axioms,c=>c[2].status='assumptions',
+    c=>c[2].dependencies=['sorryAx','Imported.bar'],c=>delete c[2].dependencies,
+    c=>c[2].canonical='changed',c=>c[0].uses=['unrelated'],c=>c[2].typeHash='different']){
+    const copy=structuredClone(after);mutate(copy.claims);assert.ok(compare(copy).issues.length);
+  }
+});

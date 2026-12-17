@@ -8858,3 +8858,24 @@ test('cancel only a pending review, retry and show the verified saved result',as
     assert.ok(d.querySelector('[data-proof=undo]'));
   } finally {w.close();}
 });
+
+test('Ask Odin Lake requires explicit file sharing and keeps source out of the action',async()=>{
+  const current=projectNotebook(),w=await renderSnapshot(current),d=w.document,calls=[];
+  try {
+    w.glitnirHost.reviewPoint=async()=>({current,pins:[],reviewed:[]});
+    w.glitnirHost.odinRun=async a=>{
+      calls.push(a);
+      return a.kind==='preview'?{theorem:'foo',proposition:'oddSum 1 = 1',requiresLake:true,
+        lake:{path:'OddSums.lean',bytes:63299,manifest:'a'.repeat(64),token:'bind'}}:null;
+    };
+    const click=async selector=>{d.querySelector(selector).click();await new Promise(r=>setTimeout(r,40));};
+    await click('[data-mode=review]');await click('[data-ask]');
+    assert.match(d.querySelector('.odin-draft').textContent,/OddSums.lean/);
+    assert.equal(d.querySelector('[data-lake-context]'),null);
+    assert.ok(d.querySelector('[data-share-lake]').getAttribute('aria-describedby'));
+    assert.ok(d.querySelector('[data-send-ask]').disabled);
+    await click('[data-share-lake]');await click('[data-send-ask]');
+    assert.equal(calls[1].lakeToken,'bind');
+    assert.equal(calls[1].source,undefined);
+  }finally{w.close();}
+});

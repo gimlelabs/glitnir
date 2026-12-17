@@ -139,7 +139,7 @@ export async function readOdin(target: ReturnType<typeof odinTarget>, key: strin
     }
     const check = await get('/v1/glitnir/checks/' + checkId);
     const spec = record(check.check), candidate = record(spec.candidate), receipt = record(check.receipt);
-    const source = field(check.source,32000), block = field(candidate.block,32000);
+    const source = field(check.source,project ? 64000 : 32000), block = field(candidate.block,32000);
     const targetName = 'gimleOdinTarget_' + target.id.replaceAll('-','');
     const declaration = 'set_option autoImplicit false\ndef ' + targetName + ' : Prop := (' + proposition + ')\n';
     const header = 'theorem ' + theorem + ' : ' + targetName + ' := by\n';
@@ -180,7 +180,7 @@ export async function notebookMatch(run: Awaited<ReturnType<typeof readOdin>>, f
     const root = await projectRoot(folder,file);
     return path.relative(root,file).split(path.sep).join('/') === run.project.path &&
       sha(await readSaved(path.join(root,'lake-manifest.json'))) === run.project.manifest_sha256 &&
-      sha(await readSaved(file)) === run.sourceSha;
+      sha((await readSaved(file)).toString('utf8').replaceAll('\r\n','\n')) === run.sourceSha;
   } catch { return false; }
 }
 
@@ -190,7 +190,7 @@ type GoalSelection = {name:unknown; sha:unknown; line:unknown};
 export function goalHeader(saved:Buffer, selection:GoalSelection, project=false) {
   const text = saved.toString('utf8').replaceAll('\r\n','\n');
   if (sha(text) !== selection.sha) throw new Error('Notebook changed. Refresh Review first.');
-  const unsupported = new Error('Use an arithmetic statement with explicit Nat binders. For local definitions, choose Open Odin run… for a matching Lake run or use Leave feedback to copy a handoff.');
+  const unsupported = new Error('Use an arithmetic statement with explicit Nat binders. For local definitions, use a prepared Lake project or copy a handoff with Leave feedback.');
   if (typeof selection.line !== 'number' || !Number.isSafeInteger(selection.line) || selection.line < 1) throw unsupported;
   const lines = text.split('\n');
   const start = selection.line-1;
@@ -229,13 +229,37 @@ export function goalHeader(saved:Buffer, selection:GoalSelection, project=false)
   return {theorem:match[1],proposition,binders,declaration,end};
 }
 
-/** Only the closed arithmetic goal can leave the editor via Ask Odin. */
+/** A prepared runner already has the project. No paths or file bodies come from the webview. */
+export async function lakeGoal(folder:string,file:string,selection:GoalSelection) {
+  const root = await projectRoot(folder,file);
+  const relative = path.relative(root,file).split(path.sep).join('/');
+  if (!relative.endsWith('.lean') || relative.length>512 || relative.split('/').length>64 ||
+      relative.split('/').some(part=>!part || part==='.' || part==='..') || /[\\:\x00-\x1f\u202a-\u202e\u2066-\u2069]/.test(relative)) {
+    throw new Error('Use a portable Lean path inside the Lake project.');
+  }
+  const saved = await readSaved(file);
+  if (saved.length>64000) throw new Error('Lake submissions support up to 64,000 bytes.');
+  const source = saved.toString('utf8').replaceAll('\r\n','\n');
+  if (!Buffer.from(saved.toString('utf8')).equals(saved)) throw new Error('Save the file as UTF-8.');
+  field(source,64000);
+  const {theorem,proposition} = goalHeader(saved,selection,true);
+  const insert_after_line = Number(selection.line)-1;
+  if (insert_after_line<1) throw new Error('Lake runs need a line before the theorem.');
+  const manifest_sha256 = sha(await readSaved(path.join(root,'lake-manifest.json')));
+  return {theorem,proposition,source,path:relative,manifest_sha256,insert_after_line};
+}
+
+type LakeContext = {
+  project:{name:string;path:string;manifest_sha256:string}; source:string; insert_after_line:number;
+};
+
+/** Standalone requests omit all notebook data. */
 export function odinGoal(saved:Buffer, selection:GoalSelection) {
   const {theorem,proposition} = goalHeader(saved,selection);
   return {theorem,proposition};
 }
 
-export function odinRequest(goal: ReturnType<typeof odinGoal>, options: {agents:unknown; seconds:unknown}, id:string) {
+export function odinRequest(goal: ReturnType<typeof odinGoal>, options: {agents:unknown; seconds:unknown}, id:string, context?:LakeContext) {
   const agents = typeof options.agents === 'string' ? options.agents.split(',').map(name => name.trim()) : [];
   const seconds = options.seconds;
   if (!agents.length || agents.length > 4 || new Set(agents).size !== agents.length ||
@@ -245,7 +269,7 @@ export function odinRequest(goal: ReturnType<typeof odinGoal>, options: {agents:
   if (typeof seconds !== 'number' || !Number.isInteger(seconds) || seconds < 5 || seconds > 300) {
     throw new Error('Choose 5 to 300 seconds per attempt.');
   }
-  return {request_id:id,theorem:goal.theorem,proposition:goal.proposition,agents,attempt_timeout_seconds:seconds};
+  return {...(context ? {context}:{}),request_id:id,theorem:goal.theorem,proposition:goal.proposition,agents,attempt_timeout_seconds:seconds};
 }
 
 export async function submitOdin(origin:string, key:string, request:ReturnType<typeof odinRequest>, signal:AbortSignal, fetcher=fetch) {
@@ -262,18 +286,22 @@ export async function submitOdin(origin:string, key:string, request:ReturnType<t
 }
 
 /** Recent offers are snapshots. Scheduling matches agent names, never a machine ID. */
-export async function odinRunners(origin:string, key:string, signal:AbortSignal, fetcher=fetch) {
+export async function odinRunners(origin:string, key:string, signal:AbortSignal, fetcher=fetch, manifest?:string) {
   const get = odinReader(origin,key,signal,fetcher);
-  const {runners} = await get('/v1/odin/runners');
+  const {runners} = await get('/v1/odin/runners' + (manifest?'?projects=true':''));
   requireField(Array.isArray(runners));
-  return runners.map(raw => {
+  return runners.flatMap<{name:string;status:string;agents:string[];projectName?:string}>(raw => {
     const runner = record(raw);
     const name = field(runner.name,160,/^[^\n\r\t]+$/);
     const status = field(runner.status,12,/^(connected|busy)$/);
     requireField(Array.isArray(runner.agents) && runner.agents.length >= 1 && runner.agents.length <= 4);
     const agents = runner.agents.map(item => field(item,32,/^[A-Za-z0-9][A-Za-z0-9_-]*$/));
     requireField(new Set(agents).size === agents.length);
-    return {name,status,agents};
+    if (!manifest) return [{name,status,agents}];
+    const projects = record(runner.projects ?? {});
+    return Object.entries(projects).filter(([,hash])=>hash===manifest).map(([alias])=>({
+      name,status,agents,projectName:field(alias,48,/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/),
+    }));
   }).sort((a,b) => Number(a.status === 'busy') - Number(b.status === 'busy'));
 }
 

@@ -359,18 +359,46 @@
         panel.innerHTML = '<strong>Ask Odin · ' + esc(goal.theorem) + '</strong>' +
           '<pre class="odin-proof">' + esc(goal.proposition) + '</pre>' +
           '<div class="odin-options">' +
+          (goal.requiresLake ? '<span class="lake-required">Lake project · uses local definitions</span>' :
+            goal.lake ? '<label>Context<select data-lake-context><option value="goal">Goal only</option>' +
+            '<option value="lake">Lake project</option></select></label>' : '') +
           '<label>Seconds per agent<input data-seconds required type="number" min="5" max="300" value="60"></label></div>' +
+          '<details class="odin-help"><summary>Connection and setup</summary>' +
           (goal.local ? '<p>Use a local test key only. Production keys are for the installed extension.</p>' :
             '<p>Sign in with Gimle using the CLI on this computer, or use a <a href="https://app.gimlelabs.com/account/setup#keys">client API key</a>.</p>') +
-          '<p>A runner proposes the proof. A separate Glitnir verification worker checks it.</p>' +
-          '<p class="muted">Only the goal, name and run settings are shared. Standalone Lean may interpret notation differently.</p>' +
+          '<p>A runner proposes the proof. A separate Glitnir verification worker checks it. Both need the same prepared checkout for Lake runs.</p></details>' +
+          '<p data-standalone class="muted">Only the goal, name and run settings are shared. Standalone Lean may interpret notation differently.</p>' +
+          (goal.lake ? '<section data-lake hidden><p id="lake-file"><strong>' + esc(goal.lake.path) + '</strong> · ' + goal.lake.bytes.toLocaleString('en-US') +
+            ' bytes · entire saved file, including comments</p>' +
+            '<details><summary>Inspect what will be shared</summary><p>Project alias, relative path, insertion point, goal, agents, time limit, request ID and manifest hash · ' +
+            esc(goal.lake.manifest) + '</p><pre>' + esc(goal.lake.source || '') + '</pre></details>' +
+            '<p id="lake-audience">Glitnir sends this file to ' + (goal.local?'the local test server':'Gimle') +
+            '. Any matching runner and verifier can read it. Agents may also share other checkout files with their providers.</p>' +
+            '<p class="muted">Check for secrets. VS Code will ask you to confirm before sending.</p>' +
+            '<label class="odin-consent"><input type="checkbox" aria-describedby="lake-file lake-audience" data-share-lake>Share this file for this run</label></section>' : '') +
           '<button class="primary" data-send-ask>Choose agents…</button> <button class="secondary" data-dismiss-ask>Cancel</button>';
         const seconds = panel.querySelector('[data-seconds]');
-        seconds.focus({preventScroll:true});
+        const scope = panel.querySelector('[data-lake-context]');
+        const consent = panel.querySelector('[data-share-lake]');
+        const send = panel.querySelector('[data-send-ask]');
+        const isLake = ()=>goal.requiresLake || scope?.value==='lake';
+        if (consent) {
+          const syncScope = ()=>{
+            panel.querySelector('[data-lake]').hidden=!isLake();
+            panel.querySelector('[data-standalone]').hidden=isLake();
+            send.disabled=readingOdin || (isLake() && !consent.checked);
+          };
+          if (scope) scope.onchange=()=>{consent.checked=false;syncScope();};
+          consent.onchange=syncScope;
+          syncScope();
+        }
+        (scope || seconds).focus({preventScroll:true});
         panel.querySelector('[data-dismiss-ask]').onclick = () => button.click();
         panel.querySelector('[data-send-ask]').onclick = () => {
-          if (!seconds.reportValidity()) return;
-          void readOdin({kind:'ask',name,sha,line,seconds:seconds.valueAsNumber});
+          if (!seconds.reportValidity() || (isLake() && !consent.checked)) return;
+          const sharing = isLake() ? {lakeToken:goal.lake.token} : {};
+          if (consent) consent.checked=false;
+          void readOdin({kind:'ask',name,sha,line,seconds:seconds.valueAsNumber,...sharing});
         };
       } catch (error) {
         panel.textContent = error.message;
@@ -448,7 +476,11 @@
         esc(new Intl.ListFormat('en-GB').format(result.binder.split(' '))) + '. Glitnir omitted the matching introductions.</p>' : '') +
       (result.helpers?.length ? '<p>Uses local lemmas · ' + result.helpers.map(esc).join(', ') + '</p>' : '') +
       '<details><summary>Original Odin proof</summary><pre>' + esc(result.original) + '</pre></details></section>' : '';
-    const impact = result?.rows.length && outcome?.applied !== false ? '<h3>Impact in this notebook</h3><div class="proof-impact"><table><thead><tr><th>Theorem</th><th>Before</th><th>Proposed</th></tr></thead><tbody>' +
+    const pending = result?.remaining || [];
+    const summary = pending.length ? '<p>' + result.checked + ' of ' + result.count + ' kernel checked · ' +
+      result.improved + ' newly checked · ' + pending.length + (pending.length===1?' still relies':' still rely') + ' on sorry</p>' +
+      '<details><summary>Unchanged unfinished claims</summary><p>' + pending.map(esc).join(', ') + '</p></details>' : '';
+    const impact = result?.rows.length && outcome?.applied !== false ? '<h3>Impact in this notebook</h3><div class="proof-impact"><table><thead><tr><th>Theorem</th><th>Before</th><th>' + (outcome?.verified?'Saved':'Proposed') + '</th></tr></thead><tbody>' +
       result.rows.map(row=>'<tr><td>' + (row.depth ? '↳ ' : '') + esc(row.name) +
         (row.protected ? ' <span class="odin-label">Protected</span>' : '') +
         (row.depth ? '<div class="muted">' + (row.depth===1?'Uses this theorem':'Indirectly uses it · '+row.depth+' steps') + '</div>' : '') +
@@ -460,9 +492,10 @@
       (busy || p.cancelled ? '' : problems.length ? 'negative':'positive') + '">' + esc(title) + '</strong>' +
       (busy ? '<span role="timer" aria-live="off" class="muted proof-elapsed">' + elapsed(p) + '</span>' : '') +
       (!busy && !stale && !error && outcome?.applied && outcome.verified ?
-        '<p>' + result.count + (result.count === 1 ? ' claim' : ' claims') + ' checked · 1 admission removed · ' +
+        summary + '<p>' + (pending.length?'':result.count + (result.count === 1 ? ' claim' : ' claims') + ' checked · ') + '1 admission removed · ' +
         (result.protectedCount ? result.protectedCount + (result.protectedCount === 1 ? ' protected theorem' : ' protected theorems') + ' preserved' : 'No protected theorems') + '</p>' : '') +
-      (!busy && result && !blocked && !outcome ? '<p>All ' + result.count + ' canonical statements match. All proposed claims passed kernel checks.</p><p>' +
+      (!busy && result && !blocked && !outcome ? '<p>All ' + result.count + ' canonical statements match. ' +
+          (pending.length ? 'No new admissions or nonstandard assumptions.' : 'All proposed claims passed kernel checks.') + '</p>' + summary + '<p>' +
         result.protectedCount + ' protected · project inputs unchanged</p><p class="muted">Saves this notebook and rechecks it. Review marks stay unchanged.</p>' : '') +
       '<div class="proof-issues">' + problems.map(reason=>'<p>'+esc(reason)+'</p>').join('') + '</div>' +
       '<div class="odin-line">' + controls + '</div></section></div>' + impact;
@@ -566,7 +599,9 @@
     const ask = find('[data-ask]');
     if (ask) {
       ask.hidden = Boolean(odin) || readingOdin;
-      find('.odin-draft').querySelectorAll('button,input').forEach(el => { el.disabled = readingOdin; });
+      const draft = find('.odin-draft');
+      draft.querySelectorAll('button,input,select').forEach(el => { el.disabled = readingOdin; });
+      draft.querySelector('[data-share-lake]')?.onchange();
       if (odin) {
         ask.setAttribute('aria-expanded','false');
         find('.odin-draft').hidden = true;

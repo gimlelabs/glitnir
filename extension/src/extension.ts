@@ -202,7 +202,7 @@ export function activate(context: vscode.ExtensionContext) {
         enableScripts: true, localResourceRoots: [media, ...[...integrations.entries.values()].map(item => item.resources)], retainContextWhenHidden: true,
       });
     } catch (error) { await backend.close(); throw error; }
-    const odin = new OdinSession(context.extensionMode !== undefined && context.extensionMode === vscode.ExtensionMode.Development, context.secrets);
+    const odin = new OdinSession(context.extensionMode !== undefined && [vscode.ExtensionMode.Development,vscode.ExtensionMode.Test].includes(context.extensionMode), context.secrets);
     const preview: Preview = {odin, panel, backend, uri, python: environment.python, ready: false, accepting: false};
     previews.set(key, preview);
     const gitHistory = new GitHistory(key);
@@ -380,6 +380,7 @@ export function activate(context: vscode.ExtensionContext) {
         try {
           const reviewing = ['review','apply','undo','retry'].includes(message.body?.kind);
           if (reviewing) {
+            if (!folder) throw new Error('Open the Lake project folder in VS Code, then reopen this notebook to review the proof.');
             guardRecheck();
             if (config.get<string>('executionBackend','local') !== 'local') throw new Error('Proof review requires local checking.');
             if (preview.accepting || reviewWritePending) throw new Error('Another review is in progress.');

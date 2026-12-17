@@ -189,20 +189,27 @@ can span several lines and use explicit natural number arguments such as
 `(a b : Nat)` or `(left : Nat) (right : Nat)`. Glitnir closes the goal over
 these arguments in order. Check that the preview matches your intention.
 
-Standalone requests omit local definitions and lemmas. If the proof needs
-them, choose **Open Odin run…** for an existing Lake run or use **Leave
-feedback** to copy a handoff.
+**Goal only** sends the theorem name, closed proposition, selected agents,
+time limit and request ID. It omits the notebook. Use **Lake project** for
+earlier lemmas in the file. Glitnir requires Lake when a goal uses a local
+definition. A prepared project needs a saved `lake-manifest.json`. Both an
+Odin runner and a Glitnir verifier need the same project alias, file,
+manifest and compatible build. Lake notebooks can be up to 64,000 bytes.
 
-Check the standalone goal and choose 5–300 seconds per agent. Select
-**Choose agents…** and sign in if prompted. Glitnir finds your
-connected runners that support agent selection. If several appear, choose
-one list, then select up to four agents together and press Enter. Any matching
-runner can take the job. A busy runner may queue it. If none appear, start or
-update your Odin runner and choose agents again.
+**Inspect what will be shared** before checking the sharing box. A Lake run
+adds the entire saved Lean file including comments, its relative path,
+the insertion line, project alias and manifest hash. The file goes to
+Gimle. Any matching runner and verifier can read it. Agents can inspect
+the prepared checkout and share additional context with their providers.
 
-Review the account, destination and selected agents. **Start run** sends
-the theorem name, proposition, agent names, timeout and request ID. It can
-start paid work. No proof, other notebook text or project files are sent.
+Choose 5–300 seconds per agent. Select **Choose agents…** and sign in if
+prompted. For Lake runs, Glitnir lists matching project offers. Select
+one list, then up to four agents together and press Enter. Matching is by
+project and agents. A busy runner may queue the request.
+
+Confirm the account, destination, project and selected agents in VS Code.
+Starting a run can incur costs. If the file or manifest changes, preview
+the request again.
 
 Use **Refresh** to see attempts. Standalone Lean can interpret notation
 differently from your project. A worker check leaves the notebook and its
@@ -251,8 +258,11 @@ stop a remote Odin run.
 
 Inspect the diff and the dependent theorems. Glitnir checks both versions in
 the local sandbox, compares every canonical Lean statement and checks all
-protected statements against their pins. Every proposed claim must pass
-kernel checking, including claims outside the affected chain.
+protected statements against their pins. The selected proof, its dependents
+and every protected theorem must pass. An unrelated admission may remain
+only if its statement, replay dependencies and axioms are unchanged. A new
+admission or a previously checked claim regressing blocks the edit.
+Expand **Unchanged unfinished claims** to see what remains.
 
 **Apply and check** asks for confirmation, revalidates the proposal, saves
 the edit and checks the saved file. The confirmation counts the checked

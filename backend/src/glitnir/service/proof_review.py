@@ -79,6 +79,7 @@ def review(
                 ),
             }
     canonical: dict[str, str] = {}
+    dependencies: dict[str, list[str]] = {}
     inputs: list[str] = []
     result = _check_text(
         source,
@@ -88,6 +89,7 @@ def review(
         progress=lambda _: None,
         job_kind="candidate",
         canonical=canonical,
+        dependencies=dependencies,
         observed_inputs=lambda snapshot: inputs.append(snapshot.environment_identity),
     )
     if read_regular(source, MAX_SOURCE_BYTES) != saved or not inputs[0]:
@@ -103,6 +105,8 @@ def review(
                 "key": item["proposition_sha256"],
                 "typeHash": digest(item["type"]),
                 "status": item["status"],
+                "axioms": item["axioms"],
+                "dependencies": dependencies[item["name"]],
                 "start": item["start_line"],
                 "end": item["end_line"],
                 "uses": [use["name"] for use in item["uses"] if use["in_notebook"]],

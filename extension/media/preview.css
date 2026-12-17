@@ -178,5 +178,18 @@ body[data-view="review"] :is(.review-nav,.live-bar,.live-follow-control,.noteboo
 .proof-impact table { width:100%; text-align:left; border-collapse:collapse; font-size:13px }
 .proof-impact :is(th,td) { padding:8px; border-bottom:1px solid var(--border) }
 .proof-impact th { position:sticky; top:0; background:var(--paper) }
-.proof-impact .odin-label { display:inline-block }
+.proof-impact .odin-label { display:inline-block; white-space:nowrap }
+.proof-impact th { white-space:nowrap }
+.proof-impact td:first-child { overflow-wrap:anywhere }
+@media (max-width:500px) {
+  .proof-impact :is(th,td) { padding:6px 3px }
+  .proof-impact .odin-label { padding:2px 4px }
+}
 .proof-verdict .proof-elapsed { display:inline-block; margin-left:8px; font-size:12px; font-variant-numeric:tabular-nums }
+
+.odin-draft .odin-options select { padding:6px; border:1px solid var(--border); border-radius:5px; background:var(--paper); color:var(--ink); font:inherit }
+.odin-draft .odin-consent { display:flex; align-items:center; gap:7px }
+.odin-draft [data-lake] { margin:12px 0 }
+.odin-draft .lake-required { align-self:center; font-weight:600; color:var(--ink) }
+.odin-draft .odin-help { margin-top:10px }
+.odin-draft .odin-consent input { margin:0 }

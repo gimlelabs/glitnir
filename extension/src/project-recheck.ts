@@ -1,7 +1,7 @@
 /** Run one whole-file check in a dedicated server, using the preview protocol. */
 import {setTimeout as delay} from 'node:timers/promises';
 
-import {digest as hashText, type Observation} from './proof-review';
+import {axiomKey, digest as hashText, type Observation} from './proof-review';
 import type {Backend} from './backend';
 
 export async function checkSaved(server: Pick<Backend,'request'>, digest: string, guard: () => void, expected?: Observation) {
@@ -29,9 +29,10 @@ export async function checkSaved(server: Pick<Backend,'request'>, digest: string
     }
     if (expected && (result.environment_sha256 !== expected.snapshot ||
         !Array.isArray(result.theorems) || result.theorems.length !== expected.claims.length ||
-        expected.claims.some(({name,status,key,typeHash,start,end,uses},i)=>{
+        expected.claims.some(({name,status,key,typeHash,start,end,uses,axioms},i)=>{
           const claim = result.theorems[i];
           return claim?.name !== name || claim.status !== status || claim.proposition_sha256 !== key ||
+            (axioms && (!Array.isArray(claim.axioms) || axiomKey(axioms) !== axiomKey(claim.axioms))) ||
             typeof claim.type !== 'string' || hashText(claim.type) !== typeHash ||
             claim.start_line !== start || claim.end_line !== end || claim.uses_truncated ||
             !Array.isArray(claim.uses) || JSON.stringify(uses) !== JSON.stringify(

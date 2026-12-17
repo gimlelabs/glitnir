@@ -36,11 +36,14 @@ def test_review_stages_without_saving(tmp_path, monkeypatch):
     source.write_text("theorem t : True := by\n  sorry\n")
     sha = hashlib.sha256(source.read_bytes()).hexdigest()
 
-    def check(file, text, *, canonical, observed_inputs, saved_sha256, **kwargs):
+    def check(
+        file, text, *, canonical, dependencies, observed_inputs, saved_sha256, **kwargs
+    ):
         assert saved_sha256 == sha
         assert file.read_text().endswith("  sorry\n")
         observed_inputs(SimpleNamespace(environment_identity="inputs"))
         canonical["t"] = "unchanged"
+        dependencies["t"] = ["sorryAx"] if "sorry" in text else []
         key = hashlib.sha256(text.encode()).hexdigest()
         return dict(
             source_sha256=key,
@@ -56,6 +59,11 @@ def test_review_stages_without_saving(tmp_path, monkeypatch):
                     start_line=1,
                     end_line=2,
                     uses=[],
+                    axioms=(
+                        [{"name": "sorryAx", "module": "Init.Prelude"}]
+                        if "sorry" in text
+                        else []
+                    ),
                     status="admitted" if "sorry" in text else "checked",
                 )
             ],
@@ -69,6 +77,8 @@ def test_review_stages_without_saving(tmp_path, monkeypatch):
     assert before["claims"][0]["canonical"] == after["claims"][0]["canonical"]
     assert before["claims"][0]["key"] != after["claims"][0]["key"]
     assert after["claims"][0]["status"] == "checked"
+    assert before["claims"][0]["dependencies"] == ["sorryAx"]
+    assert before["claims"][0]["axioms"][0]["name"] == "sorryAx"
     assert source.read_text().endswith("  sorry\n")
 
 
