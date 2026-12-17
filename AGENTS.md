@@ -85,8 +85,9 @@ point. Public CI and releases must not need or publish private provider code.
 Evidence never changes a claim status or the check exit code. A decision provider only
 proposes a Lean block: the project kernel check is the proof authority, and the
 backend never writes the `.lean` file. The editor-applied **Accept**
-(`acceptDecision`, a `WorkspaceEdit` plus save, refused for a dirty or changed
-document) is the only path that writes Lean source.
+path in `accept-decision.ts` handles decision insertion and confirmed Odin proof
+replacement or undo. Only this path edits Lean source. Refuse dirty or changed
+documents and recheck saved proof edits without changing review marks.
 The backend is layered: `glitnir.providers` (interfaces and `outcomes`), `glitnir.lean` (the checker), `glitnir.execution` (optional remote checker interface), `glitnir.notebook` (document, directives, saved records; `records_schema` says what a well-formed records file is), `glitnir.preview` (the renderer's view-model and assets; it serves and builds what the renderer shows and starts no thread or server, but the editor's `--export` writes the renderer bundle and snapshot fingerprints may run git) and `glitnir.service` (server, workers, CLI, gallery export). A module imports only from its own layer or below; `backend/tests/test_layering.py` enforces it for every import, function-local ones included, with no exception (the remote execution identity a fingerprint records is passed in by the caller). `glitnir/notebook/__main__.py` is a shim onto `glitnir.service.cli` so `python -m glitnir.notebook` keeps working. See [engineering history](docs/repository-restart.md) for the standalone repository cutover.
 
 Live Lean tests skip locally unless `GLITNIR_REQUIRE_PROJECT_INSPECTION=1` and

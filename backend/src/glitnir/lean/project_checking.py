@@ -1004,7 +1004,8 @@ def _observe(
     }
 
 
-def _check_text(
+@contextmanager
+def _frozen_text(
     source: Path,
     text: str,
     *,
@@ -1013,19 +1014,10 @@ def _check_text(
     progress: Callable[[str], None],
     rest: str | None = None,
     acquired: Callable[[], None] = lambda: None,
-    observed_inputs: Callable[[ProjectSnapshot], None] | None = None,
     stages: StageTimes | None = None,
-    job_kind: str = "check",
-) -> Checked:
-    """Check one LF-normalised source text under a private project snapshot.
-
-    ``text`` may be a prefix of the saved file whose digest is ``saved_sha256``;
-    environment resolution is bound to the saved file, the snapshot to ``text``.
-    With ``rest``, the saved text after that prefix, the reader also refuses a
-    prefix whose last command Lean would read further into ``rest``.
-    ``acquired`` is called once the Lean slot is held, before anything is read.
-    ``stages`` records how long each stage takes (`StageTimes`).
-    """
+    job_kind: str = "candidate",
+) -> Iterator[tuple[_Check, _Environment, _Frozen]]:
+    """Capture the same inputs for a full replay or an identity-only guard."""
     if "\r" in text:
         # Lean converts CRLF again, so a stray carriage return before a line
         # end would move every position Lean reports against these bytes.
@@ -1060,13 +1052,56 @@ def _check_text(
         acquired()
         environment = _resolve(check)
         frozen = _capture(check, environment, Path(temporary).resolve(), store)
+        yield check, environment, frozen
+
+
+def _check_text(
+    source: Path,
+    text: str,
+    *,
+    saved_sha256: str,
+    cancel: threading.Event,
+    progress: Callable[[str], None],
+    rest: str | None = None,
+    acquired: Callable[[], None] = lambda: None,
+    observed_inputs: Callable[[ProjectSnapshot], None] | None = None,
+    stages: StageTimes | None = None,
+    job_kind: str = "check",
+    canonical: dict[str, str] | None = None,
+) -> Checked:
+    """Check one LF-normalised source text under a private project snapshot.
+
+    ``text`` may be a prefix of the saved file whose digest is ``saved_sha256``;
+    environment resolution is bound to the saved file, the snapshot to ``text``.
+    With ``rest``, the saved text after that prefix, the reader also refuses a
+    prefix whose last command Lean would read further into ``rest``.
+    ``acquired`` is called once the Lean slot is held, before anything is read.
+    ``stages`` records how long each stage takes (`StageTimes`).
+    """
+    with _frozen_text(
+        source,
+        text,
+        saved_sha256=saved_sha256,
+        cancel=cancel,
+        progress=progress,
+        rest=rest,
+        acquired=acquired,
+        stages=stages,
+        job_kind=job_kind,
+    ) as (check, environment, frozen):
         if observed_inputs is not None:
             observed_inputs(frozen.snapshot)
         read = _read(check, frozen)
         compiled = _compile(check, frozen, read)
         reported = _report(check, frozen, environment, read)
         replayed = _replay(check, frozen, environment, reported)
-        return _observe(frozen, environment, compiled, reported, replayed)
+        result = _observe(frozen, environment, compiled, reported, replayed)
+        if canonical is not None:
+            # Compare across two source snapshots only after checking their
+            # environment identities. Saved proposition keys remain source-bound.
+            for item in reported.theorems:
+                canonical[item["name"]] = item["canonical"]
+        return result
 
 
 def through_line_end(data: bytes, line: int) -> int:
