@@ -12,6 +12,7 @@ import {setupAgent} from './agent-setup';
 import {sourceCell, sourceTactic, cellAtLine} from './navigation';
 import {validationCommand} from './validation-command';
 import {planSnapshot, planToken, proofPlan} from './proof-plan';
+import {ResearchGoal, researchGoal, researchNext} from './research';
 import {markReviewed, ProtectedTheorem, ReviewMarks, ReviewPoint, reviewProgress, reviewSource, updateProtection} from './review';
 import {forgetOdinKey} from './odin-key';
 import {OdinSession} from './odin-session';
@@ -427,13 +428,20 @@ export function activate(context: vscode.ExtensionContext) {
           const previous = stored?.source && stored.history ? {source: stored.source, history: stored.history} : undefined;
           const pinKey = 'protected.v1.' + uri.toString();
           const pins = context.workspaceState.get<ProtectedTheorem[]>(pinKey, []);
+          const goalKey = 'research.v1.' + uri.toString();
+          const focus = context.workspaceState.get<ResearchGoal>(goalKey);
+          const goalToken = createHash('sha256').update(JSON.stringify([current.sha256,focus,
+            current.project_claims.map(row=>[row.name,row.type_sha256])])).digest('hex');
           const comparisonId = createHash('sha256').update(JSON.stringify([current, previous?.history])).digest('hex');
-          const token = createHash('sha256').update(JSON.stringify([comparisonId, pins])).digest('hex');
+          const token = createHash('sha256').update(JSON.stringify([comparisonId, pins, focus])).digest('hex');
           const progress = reviewProgress(current, stored?.marks ?? []);
           let json: object = {};
           if (action === 'read') {
             const session = previous && await readSession(key, previous.source.sha256, current.sha256, previous.history[0]?.at);
-            json = {current, previous, token, pins, plan:proofPlan(current), planToken:planToken(current), hasRuns:history.available, comparisonId, reviewed: progress.names, session};
+            json = {current, previous, token, pins, goalToken, goal:focus && researchNext(current,focus), plan:proofPlan(current), planToken:planToken(current), hasRuns:history.available, comparisonId, reviewed: progress.names, session};
+          } else if (action === 'goal' || action === 'clearGoal') {
+            if (goalToken !== message.body.token) throw new Error('Review changed. Refresh before updating your research goal.');
+            await context.workspaceState.update(goalKey,action === 'goal' ? researchGoal(current,message.body.name) : undefined);
           } else if (action === 'mark' || action === 'unmark') {
             if (token !== message.body.token) throw new Error('Comparison changed. Refresh Review before marking this item.');
             const marks = progress.update(action, message.body.name);

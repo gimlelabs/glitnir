@@ -8994,3 +8994,44 @@ test('offline summary surfaces missing protections and counts stale and skipped 
       /1 outdated.*1 skipped/);
   } finally {w.close();}
 });
+
+test('research goal resumes the relevant gap and leaves proof submission explicit',async()=>{
+  const current=projectNotebook(),w=await renderSnapshot(current),d=w.document;
+  try {
+    let goal,reads=0;
+    current.project_claims[1].type_sha256='a'.repeat(64);
+    const calls=[];
+    w.glitnirHost.reviewPoint=async(action,token,name)=>{
+      if(action==='goal') {
+        w.glitnirWorkbench.UI.data.project_claims[0].current=false;
+        w.glitnirWorkbench.renderReview(true);
+        await new Promise(resolve=>setTimeout(resolve,10));
+        goal={name,next:'Demo.floor',state:'open'};
+      }
+      if(action==='clearGoal') goal=null;
+      if(action==='read' && goal && ++reads===1){
+        w.glitnirWorkbench.UI.data.project_claims[0].current=true;
+        w.glitnirWorkbench.renderReview(true);
+        await new Promise(resolve=>setTimeout(resolve,10));
+      }
+      return {current,token:'point',pins:[],goal};
+    };
+    w.glitnirHost.odinRun=async action=>calls.push(action);
+    const click=async selector=>{
+      d.querySelector(selector).click();
+      await new Promise(resolve=>setTimeout(resolve,50));
+    };
+    await click('[data-mode=review]');
+    await click('[data-set-goal]');
+    assert.ok(d.querySelector('.research-goal'));
+    assert.ok(reads>=2);
+    await click('[data-mode=source]');
+    await click('[data-mode=review]');
+    assert.match(d.querySelector('.research-goal').textContent,/Demo.floor/);
+    await click('[data-next-proof]');
+    assert.equal(d.querySelector('#review-tab article h2').textContent,'Demo.floor');
+    assert.equal(calls.length,0);
+    await click('[data-clear-goal]');
+    assert.equal(d.querySelector('.research-goal'),null);
+  } finally {w.close();}
+});

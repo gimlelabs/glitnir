@@ -101,7 +101,7 @@
         add(name, previous ? 'No source change' : 'Saved theorem', old, next);
       }
     }
-    return {after, before, parent, guards, rows, ordered:[...rows.values()].sort((a,b) => a.group - b.group)};
+    return {after, before, parent, guards, rows, hasBaseline:Boolean(previous), ordered:[...rows.values()].sort((a,b) => a.group - b.group)};
   }
 
   function coverage(data) {
@@ -276,9 +276,11 @@
     const impact = next?.start && (next.status || old?.status) && workbench().canReviewImpact();
     const bodies = comparable && proofOnly;
     const comparison = bodies ? {...row, old:{...old, text:old.value}, next:{...next, text:next.value}} : row;
-    const evidence = workbench().comparison(comparison, true, 0, true);
+    const evidence = workbench().comparison(comparison, true, 0, true, !model.hasBaseline);
     find('article').innerHTML = '<div class="review-tools"><h2 tabindex="-1">' + esc(name) + '</h2>' +
       (next?.start ? '<button class="secondary" data-jump>Go to line ' + next.start + '</button>' : '') +
+      (next?.typeHash && !historical(next) && !next.axiom && (research?.name !== name || research.state === 'changed') ?
+        '<button class="secondary" data-set-goal>' + (research?.name === name ? 'Update goal' : research ? 'Switch goal' : 'Set as goal') + '</button>' : '') +
       (protect ? '<button class="secondary" data-pin>' + (pin ? 'Unprotect' : 'Protect theorem') + '</button>' : '') +
       (next?.start || old?.start ? '<button class="secondary" data-feedback aria-expanded="false">Leave feedback</button>' : '') +
       (next?.start && !next.axiom ? '<button class="secondary" data-ask aria-expanded="false">Ask Odin…</button>' : '') +
@@ -320,6 +322,13 @@
       };
     }
     if (find('[data-jump]')) find('[data-jump]').onclick = () => workbench().showSourceLines(next.start, next.end);
+    const target = find('[data-set-goal]');
+    if (target) target.onclick = ()=>{
+      if (research?.name === name && research.state === 'changed') {
+        target.textContent = 'Confirm new statement';
+        target.onclick = ()=>load('goal',name);
+      } else void load('goal',name);
+    };
     if (protect) find('[data-pin]').onclick = () => load(pin ? 'unprotect' : 'protect', name);
     if (find('[data-mark]')) {
       find('[data-mark]').onclick = () => load(reviewed.has(name) ? 'unmark' : 'mark', name);
@@ -459,7 +468,7 @@
 
   let proposal;
   function syncReviewControls() {
-    for (const button of tab.querySelectorAll('[data-save],[data-pin],[data-mark]')) {
+    for (const button of tab.querySelectorAll('[data-save],[data-pin],[data-mark],[data-set-goal],[data-clear-goal],[data-export-review],[data-next-proof]')) {
       if (proposal?.busy && !button.disabled) {
         button.disabled = true;
         button.dataset.proofLocked = '';
@@ -840,6 +849,41 @@
     }
   }
 
+  let research, goalToken, writingGoal = false, refreshAfterGoal = false;
+  function showResearch(goal) {
+    research = goal;
+    if (!goal) return;
+    const {name,state,next,other} = goal;
+    const panel = document.createElement('section');
+    panel.className = 'research-goal';
+    panel.setAttribute('aria-label','Research goal');
+    const copy = {
+      missing:'The goal is missing from the saved results. Check the file or choose another goal.',
+      stale:'Results are out of date. Check the saved notebook.',
+      changed:'Statement changed or unavailable. Compare the theorem before continuing.',
+      blocked:'Check dependencies and assumptions before continuing.',
+      open:next === name ? 'This theorem needs a proof.' : 'Start with the unfinished prerequisite.',
+      checked:'Goal checked with matching inputs.',
+      incomplete:'Run Check for the full saved notebook.',
+      unverified:'Checked at last replay. Current inputs or statement unverified.',
+    };
+    const available = model.after.claims.has(name);
+    const remaining = other ? ' ' + other + (other===1 ? ' unrelated admission remains.' : ' unrelated admissions remain.') : '';
+    const action = next && model.after.claims.has(next) ? '<button class="primary" data-next-proof>Work on ' + esc(next) + '</button>' :
+      (available && state !== 'checked' ? '<button class="secondary" data-next-proof>Inspect goal</button>' : '');
+    panel.innerHTML = '<div><strong>Research goal</strong> ' + (available ? link(name) : '<code>'+esc(name)+'</code>') +
+      '<p>' + esc(copy[state] + remaining) + '</p></div><div class="goal-actions">' + action +
+      '<button class="secondary" data-clear-goal>Clear goal</button></div>';
+    find('.risk').after(panel);
+    panel.querySelector('[data-clear-goal]').onclick = ()=>load('clearGoal');
+    const proceed = panel.querySelector('[data-next-proof]');
+    if (proceed) proceed.onclick = ()=>{
+      find('input').value = '';
+      select(next || name);
+      find('article').scrollIntoView?.({block:'center'});
+    };
+  }
+
   function draw(data, feedbackClaim) {
     const queueOpen = find('.proof-queue')?.open;
     const query = find('input')?.value || '';
@@ -867,7 +911,7 @@
       '<div class="risk' + (regression ? ' regression' : '') + '" role="status">' + (warnings.length ? '<strong>Protected theorems need attention</strong>' +
         warnings.map(w => '<div>' + w + '</div>').join('') : '<strong>Saved Lean results</strong>') +
       (incomplete ? ' · ' + esc(incomplete) : '') + (unchecked ? ' · ' + unchecked + ' require a recheck' : '') + (unverified ? ' · Some inputs unverified' : '') +
-      '</div><details class="proof-queue"></details><div class="odin-run" role="region" aria-label="Odin run" aria-live="polite" hidden></div><div class="review-layout"><aside><input type="search" aria-label="Search all theorems" placeholder="Find a theorem to review or protect">' +
+      '</div><details class="proof-queue"></details><div class="odin-run" role="region" aria-label="Odin run" aria-live="polite" hidden></div><div class="review-layout"><aside><input type="search" aria-label="Search all theorems" placeholder="Find a theorem">' +
       '<p class="progress-count muted"></p><div class="review-list"></div></aside><article>' +
       '<p>Search for a theorem to protect its statement and monitor its assumptions.</p></article></div>';
     find('.proof-queue').open = Boolean(queueOpen);
@@ -888,6 +932,8 @@
         }});
       find('.review-tools').append(share);
     }
+    goalToken = data.goalToken;
+    showResearch(data.goal);
     showSession(data);
     find('[data-save]').disabled = running;
     showOdin();
@@ -902,14 +948,20 @@
       if (restoreImpact) {
         selected = undefined;
         find('article').textContent = 'This claim is no longer available. Search for another theorem.';
-      } else selected = (ordered.find(row => !reviewed.has(row.name)) || ordered[0])?.name;
+      } else if (research && after.claims.has(research.name)) selected = research.name;
+      else selected = (ordered.find(row => !reviewed.has(row.name)) || ordered[0])?.name;
     }
     if (selected) showDetail(selected, selected === feedbackClaim);
     else showQueue();
   }
 
   async function load(action = 'read', name) {
+    if (writingGoal) {
+      if (action === 'read') refreshAfterGoal = true;
+      return;
+    }
     if (proposal?.busy && action !== 'read') return;
+    writingGoal = action === 'goal' || action === 'clearGoal';
     const id = ++request;
     const editing = find('[data-note]');
     const restoreNote = editing && document.activeElement === editing && action === 'read';
@@ -924,7 +976,7 @@
     tab.inert = true;
     try {
       if (action !== 'read') {
-        const result = await host.reviewPoint(action, identity, name);
+        const result = await host.reviewPoint(action, writingGoal ? goalToken : identity, name);
         if (id !== request) return;
         if (action === 'mark' || action === 'unmark') {
           reviewed = new Set(result.reviewed.filter(item => model.rows.has(item)));
@@ -963,7 +1015,7 @@
           find('article').prepend(note);
         }
         (find('[data-impact]') || find('article h2') || find('input')).focus();
-      } else if (name) find('[data-pin]')?.focus();
+      } else if (name && !writingGoal) find('[data-pin]')?.focus();
       else if (!tab.hidden && document.activeElement === document.body && origin === selected) {
         if (draftFocus && draftFocus.isConnected) draftFocus.focus({preventScroll:true});
         else if (focusResults && refreshed) refreshed.querySelector('summary').focus({preventScroll:true});
@@ -980,6 +1032,14 @@
       retry.onclick = () => load();
       tab.append(retry);
     } finally {
+      if (action === 'goal' || action === 'clearGoal') {
+        writingGoal = false;
+        if (refreshAfterGoal && !dirty && !tab.hidden) {
+          refreshAfterGoal = false;
+          await load();
+        }
+        find(action === 'goal' ? '[data-next-proof], [data-clear-goal]' : '[data-set-goal]')?.focus();
+      }
       if (id === request) tab.inert = dirty;
     }
   }

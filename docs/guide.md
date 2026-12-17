@@ -121,6 +121,26 @@ Changing the source, saved results or baseline starts a new review for that file
 An incomplete scan can omit files, including large Git blobs. The list shows
 up to 200 changed files.
 
+## Follow a research goal
+
+1. **Check** the notebook. In **Review**, search for the theorem you want to
+   prove and choose **Set as goal**. Use **Protect theorem** separately to
+   guard its statement during proof acceptance.
+2. **Work on** opens the next unfinished prerequisite in the saved graph.
+   You can edit locally, use **Ask Odin** or resume a run in **Proof queue**.
+   Selecting a goal never starts an agent.
+3. Compare attempts and their assumptions. **Review proof** checks the proposed
+   edit locally. After **Apply and check**, inspect the goal and remaining
+   admissions. You can undo the edit while the review is open.
+4. Open **Show impact** to see downstream users or their prerequisites.
+   Use **Export HTML** to share a static notebook. The research goal stays
+   private. Share protection labels only with the explicit Review export.
+
+VS Code stores one goal name and statement fingerprint per notebook in this
+workspace. It recalculates the next step from saved results. If the statement
+changes, compare it before choosing **Update goal**. **Clear goal** leaves
+your Lean file, protection settings and run links intact.
+
 ## Reviewing edits
 
 In VS Code, choose **Review → Set baseline** before an edit. Search for the

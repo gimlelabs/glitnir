@@ -364,7 +364,7 @@
     return {removed, added, before, after};
   }
 
-  function comparison(change, expanded, index, focused = false) {
+  function comparison(change, expanded, index, focused = false, savedOnly = false) {
     const {esc} = window.glitnirWorkbench;
     const left = change.old?.text.split('\n') || [], right = change.next?.text.split('\n') || [];
     const {removed, added, before, after} = changedLines(left, right);
@@ -399,6 +399,10 @@
       return '<div><dl><dt>Last check</dt><dd>' + esc(status) + '</dd>' + fields + '</dl>' +
         (entry.truncated ? '<p>Dependency list shortened</p>' : '') + kernel + '</div>';
     };
+    if (savedOnly && change.next) {
+      return '<section><h4>Saved source</h4><pre>' + esc(change.next.text) + '</pre></section>' +
+        '<div class="change-evidence"><details><summary>Recorded Lean results</summary>' + evidence(change.next) + '</details></div>';
+    }
     const tags = change.reason.split(' · ').map(reason => '<span>' + esc(reason.replace(/^Recorded (dependencies|assumptions)/, '$1').replace(/ changed$/, '')) + '</span>').join('');
     const differences = [];
     for (const field of ['dependencies', 'assumptions']) {

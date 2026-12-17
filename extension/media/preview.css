@@ -201,3 +201,8 @@ body[data-view="review"] :is(.review-nav,.live-bar,.live-follow-control,.noteboo
 .queue-body .odin-line { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:8px 0; overflow-wrap:anywhere }
 .queue-body .odin-line code { flex-basis:100% }
 .queue-body .odin-line .muted { margin-right:auto }
+
+.research-goal { margin-top:12px; padding:16px; background:var(--blue-soft); border-radius:8px; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px }
+.research-goal p { margin:6px 0 0 }
+.research-goal [data-claim] { font:13px var(--mono); margin-left:6px }
+.research-goal .goal-actions { display:flex; flex-wrap:wrap; gap:8px }
