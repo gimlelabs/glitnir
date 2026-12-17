@@ -7758,6 +7758,9 @@ test('offline reading links matched branch goals to claims and source, omitting 
     const page = await exported('export-goals');
     assert.ok(page.querySelector('.export-outline a[href="#cell-Demo.k_pos"]'));
     assert.ok(page.querySelector('details .snapshot'));
+    assert.match(page.querySelector('.export-review').textContent,/1 admitted/);
+    assert.ok(page.querySelector('.export-review a[href="#cell-Demo.floor"]'));
+    assert.doesNotMatch(page.querySelector('.export-review').textContent,/Protected/);
     assert.ok(page.querySelector('#derivation .export-branch details a[href="#source-L14"]'));
     assert.match(page.querySelector('#derivation').textContent, /⊢ <script>unsafe/);
     assert.equal(page.querySelector('script'), null);
@@ -7943,6 +7946,7 @@ test('Explore shows project impact, keeps it out of export and restores the orig
       requests.push(body);
       if (body.action === 'recheck') return null;
       return {token:'test', direct:1, indirect:1, partial:true, edges:[[0,1],[1,2]],
+        prerequisites:{token:'up',direct:0,indirect:0,edges:[],nodes:[{name:'base',distance:0,file:'base.lean',line:1}] },
         nodes:['base','middle','result'].map((name,distance)=>({name,distance,file:name+'.lean',line:1,changed:distance===2}))};
     };
     d.querySelector('[data-mode="graph"]').click();
@@ -7957,6 +7961,11 @@ test('Explore shows project impact, keeps it out of export and restores the orig
     assert.match(d.querySelector('.impact-summary').textContent,/1 direct.*1 indirect.*Partial/s);
     assert.equal(d.querySelectorAll('.impact-direct').length,1);
     assert.equal(d.querySelectorAll('.impact-indirect').length,1);
+    act('impact-direction').click();
+    assert.match(d.querySelector('.impact-summary').textContent,/Prerequisites/);
+    assert.match(d.querySelector('#graph-view').textContent,/toward the starting theorem/);
+    assert.equal(act('impact-recheck'),null);
+    act('impact-direction').click();
     act('impact-recheck').click();
     await new Promise(resolve=>setTimeout(resolve,20));
     assert.deepEqual({...requests.at(-1)}, {action:'recheck',token:'test'});
@@ -8945,5 +8954,43 @@ test('queue only prepares independent assignments and sends the saved plan for r
     await click('[data-send-ask]');
     assert.equal(calls[1].planToken,'evidence');
     assert.match(phase,/Checking saved proof dependencies/);
+  } finally {w.close();}
+});
+
+test('only an explicit review export includes protected theorem labels',async()=>{
+  const current=projectNotebook(),w=await renderSnapshot(current,{katex:true}),d=w.document;
+  try {
+    let html;
+    w.glitnirHost.saveHTML=async value=>{html=value;};
+    w.glitnirHost.reviewPoint=async()=>({current,pins:[{name:'Demo.k_pos',typeHash:'private-hash'}]});
+    d.querySelector('[data-mode=review]').click();
+    await new Promise(resolve=>setTimeout(resolve,50));
+    await d.querySelector('[data-export-review]').onclick();
+    const page=new JSDOM(html).window.document;
+    assert.match(page.querySelector('.export-review a[href="#cell-Demo.k_pos"]').parentElement.textContent,/Protected/);
+    assert.doesNotMatch(html,/private-hash/);
+    html=null;
+    w.glitnirHost.prepareHTMLExport=async()=>{
+      w.glitnirHost.reviewPoint=async()=>({current,pins:[],token:'changed'});
+      return {saved:true,siblings:[]};
+    };
+    await d.querySelector('[data-export-review]').onclick();
+    assert.equal(html,null);
+    await d.querySelector('#export-html').onclick();
+    assert.doesNotMatch(new JSDOM(html).window.document.querySelector('.export-review').textContent,/Protected/);
+  } finally {w.close();}
+});
+
+test('offline summary surfaces missing protections and counts stale and skipped records separately',async()=>{
+  const w=await renderSnapshot(projectNotebook(),{katex:true});
+  try {
+    const report=async results=>{
+      const html=await w.glitnirExport({content:w.document.createElement('div'),css:'',results,review:{pins:[{name:'deletedSecret'}]}});
+      assert.doesNotMatch(html,/deletedSecret/);
+      return new JSDOM(html).window.document.querySelector('.export-review summary').textContent;
+    };
+    assert.match(await report([]),/1 protected statement missing/);
+    assert.match(await report([{name:'old',status:'checked',current:false},{name:'skip',status:'admitted',not_rechecked:true}]),
+      /1 outdated.*1 skipped/);
   } finally {w.close();}
 });

@@ -51,7 +51,9 @@ Choose **Search project** to find a saved claim across notebooks or **Show
 impact** for the selected claim. The starting point is purple. Direct users
 have a solid blue outline and indirect users have a dashed outline. Select a
 node to see its file, distance and connections, then choose **Open source**.
-**Back to notebook graph** restores your previous selection.
+Choose **Show prerequisites** to see what the starting claim uses across
+files. Arrows always point from a lemma to its user. **Show affected proofs**
+returns to downstream users. **Back to notebook graph** restores your selection.
 
 In the Command Palette, run
 **Glitnir: Find Project Claim** and type a claim name, filename or saved
@@ -483,6 +485,10 @@ source and the results available at export time. To include a Derivation, open
 **Show proof steps** first, then choose **More → Export HTML with proof steps**.
 This includes recorded tactics and goals for all claims with matching source
 and Lean inputs. Review the goals before sharing. The offline copy cannot recheck them.
+Open **Proof summary** in the HTML to jump to admissions, skipped checks
+and other results. Ordinary exports omit your protection labels. To include
+them, choose **Export HTML with protected labels** in Review. Missing protected
+statements appear as a count. Run history and review notes stay local.
 Export linked notebooks first and into the same folder to preserve their links.
 **More → History** shows recent Git commits and diffs.
 

@@ -875,6 +875,19 @@
     plan = new Map((data.plan || []).map(row=>[row.name,row]));
     planToken = data.planToken;
     planStatus = data.current.preview?.freshness?.status;
+    if (guards.size && workbench().exportHTML) {
+      const share = document.createElement('button');
+      share.className = 'secondary';
+      share.dataset.exportReview = '';
+      share.textContent = 'Export HTML with protected labels';
+      share.onclick = ()=>workbench().exportHTML(false,{sha:after.sha,pins:[...guards.values()],
+        validate:async()=>{
+          const latest = await host.reviewPoint('read');
+          return latest.token === data.token && latest.current.sha256 === after.sha &&
+            JSON.stringify(latest.pins) === JSON.stringify(data.pins);
+        }});
+      find('.review-tools').append(share);
+    }
     showSession(data);
     find('[data-save]').disabled = running;
     showOdin();

@@ -16,6 +16,48 @@
     return link;
   }
 
+  function proofSummary(heading,body,results,protectedClaims = []) {
+    const pins = new Map(protectedClaims.map(pin=>[pin.name,pin]));
+    const summary = add(heading, 'details', '', 'export-review');
+    const title = add(summary, 'summary');
+    add(summary, 'p', 'Saved results only. Review gaps and assumptions before relying on these proofs.');
+    const list = add(summary, 'ol');
+    const counts = new Map();
+    let warnings = 0;
+    const entries = results.map(row=>{
+      const pin = pins.get(row.name);
+      pins.delete(row.name);
+      const state = row.not_rechecked ? 'skipped' : row.current === false ? 'outdated' : row.status;
+      counts.set(state,(counts.get(state) || 0)+1);
+      const flags = [];
+      if (pin) {
+        flags.push('Protected');
+        if (!pin.typeHash || !row.type_sha256) flags.push('Statement unverified');
+        else if (pin.typeHash !== row.type_sha256) flags.push('Statement changed');
+      }
+      if (row.uses_truncated) flags.push('Incomplete dependencies');
+      if (!row.axioms) flags.push('Assumptions unavailable');
+      const extra = row.axioms?.filter(a=>!['propext','Quot.sound','Classical.choice'].includes(a.name)) || [];
+      const warning = state !== 'checked' || flags.length > Number(Boolean(pin)) || extra.length > 0;
+      if (pin && (warning || row.current !== true)) warnings++;
+      flags.push(state);
+      if (row.current == null) flags.push('Inputs unverified');
+      if (extra.length) flags.push(extra.map(a=>a.name === 'sorryAx' ? 'Depends on sorry' : a.name).join(', '));
+      return {row,flags,warning,priority:warning ? pin ? 0 : 1 : pin ? 2 : 3};
+    });
+    const labels = ['Proof summary',...[...counts].map(([state,count])=>count+' '+state)];
+    if (warnings) labels.push(warnings + ' protected requiring review');
+    if (pins.size) labels.push(pins.size + (pins.size === 1 ? ' protected statement missing' : ' protected statements missing'));
+    title.textContent = labels.join(' · ');
+    for (const {row,flags,warning} of entries.sort((a,b)=>a.priority-b.priority)) {
+      const item = add(list,'li','',warning ? 'review-warning' : '');
+      const card = body.ownerDocument.getElementById('cell-' + row.name);
+      if (card && body.contains(card)) jump(item,card,row.name);
+      else add(item,'code',row.name);
+      add(item,'span',flags.join(' · '));
+    }
+  }
+
   function outline(body) {
     const layout = add(body.parentNode, 'div', '', 'export-layout');
     const nav = add(layout, 'nav', '', 'export-outline');
@@ -82,7 +124,7 @@
     return groups.size ? pane : null;
   }
 
-  window.glitnirExport = async ({content, source, title, renderedTitle, file, sha256, preview, results = [], withheld, trace, css, availableExports = []}) => {
+  window.glitnirExport = async ({review, content, source, title, renderedTitle, file, sha256, preview, results = [], withheld, trace, css, availableExports = []}) => {
     const page = document.implementation.createHTMLDocument(title);
     page.documentElement.lang = 'en';
     // A shared document keeps the light palette, regardless of editor or OS theme.
@@ -236,6 +278,7 @@
       if (sourceBody) tabs.querySelector('.source-tab').before(tab);
       main.before(pane);
     }
+    if (results.length || review?.pins?.length) proofSummary(heading,body,results,review?.pins);
     outline(body);
     const footer = page.createElement('footer'); footer.className = 'footer';
     footer.textContent = 'Exported from Glitnir. Evidence and figures are not proof.'; app.append(footer);
