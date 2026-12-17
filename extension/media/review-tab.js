@@ -12,6 +12,10 @@
   tab.id = 'review-tab';
   tab.hidden = true;
   document.getElementById('graph-view').after(tab);
+  const announcement = document.createElement('span');
+  announcement.className = 'goal-announcement';
+  announcement.setAttribute('role','status');
+  tab.after(announcement);
   const standard = new Set(['propext', 'Classical.choice', 'Quot.sound']);
   const extra = claim => (claim?.assumptions || []).filter(name => !standard.has(name));
   const historical = claim => claim?.skipped || claim?.current === false;
@@ -290,7 +294,8 @@
       '<label hidden><input type="checkbox" data-reconfirm> The comparison changed. I reviewed the updated handoff.</label>' +
       '<button class="primary" data-copy-feedback disabled>Copy handoff</button> <span role="status" data-feedback-status></span></div>' +
       '<p>' + esc(row.label || row.reason) + '</p>' +
-      (next?.current === null ? '<p class="muted">Inputs unverified. Protection uses the last recorded statement.</p>' : '') +
+      (next?.current === null && !(research?.state === 'unverified' && research.name === name) ?
+        '<p class="muted">Inputs unverified.' + (pin ? ' Protection uses the last recorded statement.' : '') + '</p>' : '') +
       (next?.head ? '<pre class="statement">' + esc(next.head) + '</pre>' : '') +
       (path.length > 1 ? '<h3>Recorded path to protected theorem</h3><div class="proof-path">' + path.map(link).join(' → ') + '</div>' : '') +
       (affected.length ? '<p>Recorded assumption of ' + affected.map(link).join(' ') + '</p>' : '') +
@@ -852,10 +857,11 @@
   let research, goalToken, writingGoal = false, refreshAfterGoal = false;
   function showResearch(goal) {
     research = goal;
-    if (!goal) return;
+    if (!goal) { announcement.textContent = ''; return; }
     const {name,state,next,other} = goal;
     const panel = document.createElement('section');
-    panel.className = 'research-goal';
+    const replayed = state === 'checked' || state === 'unverified';
+    panel.className = 'research-goal' + (replayed ? ' goal-replayed' : '');
     panel.setAttribute('aria-label','Research goal');
     const copy = {
       missing:'The goal is missing from the saved results. Check the file or choose another goal.',
@@ -863,18 +869,24 @@
       changed:'Statement changed or unavailable. Compare the theorem before continuing.',
       blocked:'Check dependencies and assumptions before continuing.',
       open:next === name ? 'This theorem needs a proof.' : 'Start with the unfinished prerequisite.',
-      checked:'Goal checked with matching inputs.',
+      checked:'Project inputs match the saved check.',
       incomplete:'Run Check for the full saved notebook.',
-      unverified:'Checked at last replay. Current inputs or statement unverified.',
+      unverified:'Project inputs unverified.',
     };
     const available = model.after.claims.has(name);
     const remaining = other ? ' ' + other + (other===1 ? ' unrelated admission remains.' : ' unrelated admissions remain.') : '';
     const action = next && model.after.claims.has(next) ? '<button class="primary" data-next-proof>Work on ' + esc(next) + '</button>' :
       (available && state !== 'checked' ? '<button class="secondary" data-next-proof>Inspect goal</button>' : '');
-    panel.innerHTML = '<div><strong>Research goal</strong> ' + (available ? link(name) : '<code>'+esc(name)+'</code>') +
-      '<p>' + esc(copy[state] + remaining) + '</p></div><div class="goal-actions">' + action +
+    const heading = !replayed ? 'Research goal' : state === 'checked' ? 'Goal verified' : 'Goal checked in saved proof';
+    panel.innerHTML = '<div>' + (replayed ? '<strong class="research-milestone"><span aria-hidden="true">✓</span> ' +
+      heading + '</strong> ' : '<strong>Research goal</strong> ') +
+      (available ? link(name) : '<code>'+esc(name)+'</code>') +
+      '<p>' + (state === 'unverified' ? '<span class="goal-freshness">' + copy[state] + '</span>' : copy[state]) +
+      esc(remaining) + '</p></div><div class="goal-actions">' + action +
       '<button class="secondary" data-clear-goal>Clear goal</button></div>';
     find('.risk').after(panel);
+    const message = heading + ' ' + name + '. ' + copy[state] + remaining;
+    if (announcement.textContent !== message) announcement.textContent = message;
     panel.querySelector('[data-clear-goal]').onclick = ()=>load('clearGoal');
     const proceed = panel.querySelector('[data-next-proof]');
     if (proceed) proceed.onclick = ()=>{
@@ -886,6 +898,7 @@
 
   function draw(data, feedbackClaim) {
     const queueOpen = find('.proof-queue')?.open;
+    const optionsOpen = find('.review-options')?.open;
     const query = find('input')?.value || '';
     const running = data.current.preview?.check?.status === 'running';
     model = analyze(data);
@@ -904,22 +917,32 @@
     }
     const incomplete = coverage(data.current);
     const unchecked = [...after.claims.values()].filter(c => !c.axiom && (!c.status || historical(c))).length;
+    const goalCoversFreshness = data.goal?.state === 'unverified' &&
+      guards.size === 1 && guards.has(data.goal.name) && uncertain;
     const unverified = !uncertain && [...after.claims.values()].some(c => c.current === null);
-    tab.innerHTML = '<div class="review-tools"><strong>' + (data.previous ? 'Since baseline · ' + esc(data.previous.source.sha256.slice(0,8)) : 'No review baseline') +
-      '</strong><button class="secondary" data-odin-open>Open Odin run…</button><span>' + guards.size + ' protected</span><button class="secondary" data-save>' +
-      (data.previous ? 'Replace baseline' : 'Set baseline') + '</button></div>' +
-      '<div class="risk' + (regression ? ' regression' : '') + '" role="status">' + (warnings.length ? '<strong>Protected theorems need attention</strong>' +
-        warnings.map(w => '<div>' + w + '</div>').join('') : '<strong>Saved Lean results</strong>') +
-      (incomplete ? ' · ' + esc(incomplete) : '') + (unchecked ? ' · ' + unchecked + ' require a recheck' : '') + (unverified ? ' · Some inputs unverified' : '') +
+    const notes = [incomplete, unchecked && unchecked + ' require a recheck',
+      unverified && 'Some inputs unverified'].filter(Boolean);
+    const showWarnings = warnings.length && !goalCoversFreshness;
+    const showRisk = showWarnings || notes.length;
+    tab.innerHTML = '<div class="review-tools"><span class="muted">' + guards.size + ' protected' +
+      (data.previous ? ' · Baseline ' + esc(data.previous.source.sha256.slice(0,8)) : '') +
+      '</span><button class="secondary" data-odin-open>Open Odin run…</button>' +
+      '<details class="review-options"><summary>Review options</summary><div><button class="secondary" data-save>' +
+      (data.previous ? 'Replace baseline' : 'Set baseline') + '</button></div></details></div>' +
+      '<div class="risk' + (regression ? ' regression' : '') + '" role="status"' + (showRisk ? '' : ' hidden') + '>' +
+      (showWarnings ? '<strong>' + (regression ? 'Protected theorems need attention' : 'Check protected results') +
+        '</strong>' + warnings.map(w => '<div>' + w + '</div>').join('') : '') + (showWarnings && notes.length ? ' · ' : '') + esc(notes.join(' · ')) +
       '</div><details class="proof-queue"></details><div class="odin-run" role="region" aria-label="Odin run" aria-live="polite" hidden></div><div class="review-layout"><aside><input type="search" aria-label="Search all theorems" placeholder="Find a theorem">' +
       '<p class="progress-count muted"></p><div class="review-list"></div></aside><article>' +
       '<p>Search for a theorem to protect its statement and monitor its assumptions.</p></article></div>';
     find('.proof-queue').open = Boolean(queueOpen);
+    find('.review-options').open = Boolean(optionsOpen);
     hasRuns = Boolean(data.hasRuns);
     plan = new Map((data.plan || []).map(row=>[row.name,row]));
     planToken = data.planToken;
     planStatus = data.current.preview?.freshness?.status;
     if (guards.size && workbench().exportHTML) {
+      find('.review-options summary').textContent = 'Baseline and export';
       const share = document.createElement('button');
       share.className = 'secondary';
       share.dataset.exportReview = '';
@@ -930,7 +953,7 @@
           return latest.token === data.token && latest.current.sha256 === after.sha &&
             JSON.stringify(latest.pins) === JSON.stringify(data.pins);
         }});
-      find('.review-tools').append(share);
+      find('.review-options div').append(share);
     }
     goalToken = data.goalToken;
     showResearch(data.goal);
@@ -963,6 +986,8 @@
     if (proposal?.busy && action !== 'read') return;
     writingGoal = action === 'goal' || action === 'clearGoal';
     const id = ++request;
+    const optionFocus = ['.review-options summary','[data-save]','[data-export-review]']
+      .find(selector=>document.activeElement === find(selector));
     const editing = find('[data-note]');
     const restoreNote = editing && document.activeElement === editing && action === 'read';
     const openNote = editing && !find('.feedback-panel').hidden && action === 'read';
@@ -1015,6 +1040,8 @@
           find('article').prepend(note);
         }
         (find('[data-impact]') || find('article h2') || find('input')).focus();
+      } else if (optionFocus && !tab.hidden && document.activeElement === document.body) {
+        (find(optionFocus + ':enabled') || find('.review-options summary')).focus({preventScroll:true});
       } else if (name && !writingGoal) find('[data-pin]')?.focus();
       else if (!tab.hidden && document.activeElement === document.body && origin === selected) {
         if (draftFocus && draftFocus.isConnected) draftFocus.focus({preventScroll:true});
@@ -1067,6 +1094,7 @@
     }
     else if (data?.type === 'editorState' && dirty !== data.dirty) {
       dirty = data.dirty;
+      tab.classList.toggle('unsaved',dirty);
       trial = undefined;
       if (dirty && odin) showOdin();
       tab.inert = dirty;
@@ -1082,7 +1110,7 @@
       tab.hidden = !available || workbench().UI.mode !== 'review';
       if (tab.hidden || dirty) return;
       const data = workbench().UI.data;
-      const key = JSON.stringify([data.sha256, data.project_claims, coverage(data)]);
+      const key = JSON.stringify([data.sha256, data.project_claims, coverage(data), data.preview?.freshness?.status]);
       if (opening || signature !== key) {
         signature = key;
         void load();

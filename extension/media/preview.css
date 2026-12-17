@@ -203,6 +203,14 @@ body[data-view="review"] :is(.review-nav,.live-bar,.live-follow-control,.noteboo
 .queue-body .odin-line .muted { margin-right:auto }
 
 .research-goal { margin-top:12px; padding:16px; background:var(--blue-soft); border-radius:8px; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px }
+.goal-announcement { position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden }
+#review-tab.unsaved .research-goal { display:none }
+#review-tab .review-options summary { cursor:pointer; color:var(--blue); padding:6px }
+#review-tab .review-options > div { display:flex; flex-wrap:wrap; gap:8px; padding:6px }
+#review-tab .review-options[open] { max-width:100% }
+.research-goal.goal-replayed { background:var(--green-soft); border-left:4px solid var(--green) }
+.research-milestone { color:var(--green); font-size:17px }
+.goal-freshness { color:var(--amber); font-weight:600 }
 .research-goal p { margin:6px 0 0 }
 .research-goal [data-claim] { font:13px var(--mono); margin-left:6px }
 .research-goal .goal-actions { display:flex; flex-wrap:wrap; gap:8px }

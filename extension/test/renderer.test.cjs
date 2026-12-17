@@ -9035,3 +9035,74 @@ test('research goal resumes the relevant gap and leaves proof submission explici
     assert.equal(d.querySelector('.research-goal'),null);
   } finally {w.close();}
 });
+
+test('goal milestone separates successful replay from project freshness and real regressions', async()=>{
+  for (const state of ['unverified','checked','blocked']) {
+    const current=projectNotebook(), name='Demo.k_pos', typeHash='c'.repeat(64);
+    Object.assign(current.project_claims[0],{current:state==='unverified'?null:true,type_sha256:typeHash});
+    current.preview.check={status:'checked_snapshot',source_sha256:current.sha256};
+    const w=await renderSnapshot(current),d=w.document;
+    try {
+      w.glitnirHost.reviewPoint=async()=>({current,token:'point',pins:[{name:state==='blocked'?'Demo.floor':name,typeHash}],goal:{state,name,other:1}});
+      d.querySelector('[data-mode=review]').click();
+      await new Promise(resolve=>setTimeout(resolve,60));
+      const goal=d.querySelector('.research-goal');
+      assert.equal(Boolean(goal.querySelector('.research-milestone')),state!=='blocked');
+      assert.equal(Boolean(goal.querySelector('.goal-freshness')),state==='unverified');
+      assert.equal(d.querySelector('.risk').hidden,state!=='blocked');
+      assert.ok(d.querySelector('details.review-options [data-save]'));
+      assert.ok(d.querySelector('details.review-options [data-export-review]'));
+    } finally {w.close();}
+  }
+});
+
+test('export groups shared freshness once and retains mixed exceptions',async()=>{
+  const w=await renderSnapshot(projectNotebook(),{katex:true});
+  try {
+    const report=async current=>{
+      const results=[{name:'A',current,status:'checked',axioms:[]},{name:'B',current:null,status:'admitted',axioms:[{name:'sorryAx'}]}];
+      const html=await w.glitnirExport({content:w.document.createElement('div'),css:'',results});
+      return new JSDOM(html).window.document.querySelector('.export-review');
+    };
+    const shared=await report(null);
+    assert.equal(shared.querySelectorAll('summary .proof-count').length,2);
+    assert.match(shared.querySelector('p').textContent,/Inputs unverified/);
+    assert.doesNotMatch(shared.querySelector('ol').textContent,/Inputs unverified/);
+    assert.match(shared.querySelector('li').textContent,/B.*Depends on sorry/);
+    const mixed=await report(true);
+    assert.match(mixed.querySelector('li').textContent,/Inputs unverified/);
+    assert.doesNotMatch(mixed.querySelector('li:last-child').textContent,/Inputs unverified/);
+  } finally {w.close();}
+});
+
+test('goal milestone refresh keeps keyboard focus and announces changes to input verification',async()=>{
+  const current=projectNotebook(), w=await renderSnapshot(current),d=w.document;
+  try {
+    let state='checked';
+    w.glitnirHost.reviewPoint=async()=>({current,token:'point',pins:[],goal:{state,name:'Demo.k_pos'}});
+    d.querySelector('[data-mode=review]').click();
+    await new Promise(resolve=>setTimeout(resolve,60));
+    d.querySelector('.review-options').open=true;
+    d.querySelector('[data-save]').focus();
+    state='unverified';
+    w.glitnirWorkbench.UI.data.preview.freshness={status:'checking'};
+    w.glitnirWorkbench.renderReview(true);
+    await new Promise(resolve=>setTimeout(resolve,60));
+    assert.ok(d.querySelector('.goal-freshness'));
+    assert.equal(d.activeElement,d.querySelector('[data-save]'));
+    assert.match(d.querySelector('.goal-announcement').textContent,/saved proof.*unverified/i);
+    await d.querySelector('[data-save]').onclick();
+    assert.equal(d.activeElement,d.querySelector('[data-save]'));
+  } finally {w.close();}
+});
+
+test('export groups missing freshness and flags checked assumptions before expanding',async()=>{
+  const w=await renderSnapshot(projectNotebook(),{katex:true});
+  try {
+    const results=[{name:'A',status:'checked',axioms:[{name:'custom'}]}];
+    const html=await w.glitnirExport({content:w.document.createElement('div'),css:'',results});
+    const page=new JSDOM(html).window.document;
+    assert.match(page.querySelector('.export-status').textContent,/Inputs unverified/);
+    assert.match(page.querySelector('.export-review summary').textContent,/1 checked claim needs review/);
+  } finally {w.close();}
+});

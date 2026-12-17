@@ -141,9 +141,15 @@ workspace. It recalculates the next step from saved results. If the statement
 changes, compare it before choosing **Update goal**. **Clear goal** leaves
 your Lean file, protection settings and run links intact.
 
+**Goal verified** means the proof passed and the project inputs match.
+**Goal checked in saved proof** means Lean accepted the saved proof, but
+Glitnir could not verify the current project inputs. An unrelated admission
+can remain in either case.
+
 ## Reviewing edits
 
-In VS Code, choose **Review → Set baseline** before an edit. Search for the
+Before editing, open **Review** and choose **Set baseline** under **Review options**
+(or **Baseline and export** if you have protected theorems). Search for the
 main theorem and choose **Protect theorem**. After the edit, run **Check**
 and return to **Review**. Start with **Check first**, then follow a recorded
 path to a protected theorem. A proof can inherit an admission or an axiom
@@ -507,8 +513,9 @@ This includes recorded tactics and goals for all claims with matching source
 and Lean inputs. Review the goals before sharing. The offline copy cannot recheck them.
 Open **Proof summary** in the HTML to jump to admissions, skipped checks
 and other results. Ordinary exports omit your protection labels. To include
-them, choose **Export HTML with protected labels** in Review. Missing protected
-statements appear as a count. Run history and review notes stay local.
+them, choose **Review → Baseline and export → Export HTML with protected labels**.
+Missing protected statements appear as a count. Run history and review notes
+stay local.
 Export linked notebooks first and into the same folder to preserve their links.
 **More → History** shows recent Git commits and diffs.
 

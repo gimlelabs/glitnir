@@ -20,10 +20,12 @@
     const pins = new Map(protectedClaims.map(pin=>[pin.name,pin]));
     const summary = add(heading, 'details', '', 'export-review');
     const title = add(summary, 'summary');
-    add(summary, 'p', 'Saved results only. Review gaps and assumptions before relying on these proofs.');
+    const shared = results.length > 0 && results.every(row=>row.current == null);
+    add(summary, 'p', shared ? 'Inputs unverified for all claims. These are saved results.' :
+      'Saved results only. Review gaps and assumptions before relying on these proofs.');
     const list = add(summary, 'ol');
     const counts = new Map();
-    let warnings = 0;
+    let warnings = 0, flagged = 0;
     const entries = results.map(row=>{
       const pin = pins.get(row.name);
       pins.delete(row.name);
@@ -39,16 +41,22 @@
       if (!row.axioms) flags.push('Assumptions unavailable');
       const extra = row.axioms?.filter(a=>!['propext','Quot.sound','Classical.choice'].includes(a.name)) || [];
       const warning = state !== 'checked' || flags.length > Number(Boolean(pin)) || extra.length > 0;
+      if (warning && state === 'checked') flagged++;
       if (pin && (warning || row.current !== true)) warnings++;
       flags.push(state);
-      if (row.current == null) flags.push('Inputs unverified');
+      if (!shared && row.current == null) flags.push('Inputs unverified');
       if (extra.length) flags.push(extra.map(a=>a.name === 'sorryAx' ? 'Depends on sorry' : a.name).join(', '));
       return {row,flags,warning,priority:warning ? pin ? 0 : 1 : pin ? 2 : 3};
     });
-    const labels = ['Proof summary',...[...counts].map(([state,count])=>count+' '+state)];
-    if (warnings) labels.push(warnings + ' protected requiring review');
-    if (pins.size) labels.push(pins.size + (pins.size === 1 ? ' protected statement missing' : ' protected statements missing'));
-    title.textContent = labels.join(' · ');
+    title.textContent = 'Proof summary';
+    const countLabel = (label, checked=false)=>{
+      title.append(' ');
+      add(title,'span',label,checked ? 'proof-count recorded-checks' : 'proof-count');
+    };
+    for (const [state,count] of counts) countLabel(count+' '+state,state === 'checked');
+    if (flagged) countLabel(flagged + (flagged === 1 ? ' checked claim needs review' : ' checked claims need review'));
+    if (warnings) countLabel(warnings + ' protected requiring review');
+    if (pins.size) countLabel(pins.size + (pins.size === 1 ? ' protected statement missing' : ' protected statements missing'));
     for (const {row,flags,warning} of entries.sort((a,b)=>a.priority-b.priority)) {
       const item = add(list,'li','',warning ? 'review-warning' : '');
       const card = body.ownerDocument.getElementById('cell-' + row.name);
@@ -161,7 +169,7 @@
     }
     if (withheld) add(status, 'strong', 'Some results withheld · ');
     if (results.some(result => result.current === false)) add(status, 'strong', 'Outdated results · ');
-    if (results.some(result => result.current === null)) add(status, 'strong', 'Inputs unverified · ');
+    if (results.some(result => result.current == null)) add(status, 'strong', 'Inputs unverified · ');
     status.append(recorded ? words : 'Offline copy');
     const metadata = add(heading, 'details');
     add(metadata, 'summary', 'Export details');
