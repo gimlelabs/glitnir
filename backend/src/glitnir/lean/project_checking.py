@@ -83,6 +83,7 @@ from glitnir.lean.results import (
 )
 from glitnir.lean.sandbox import SandboxUnavailable
 from glitnir.lean.scratch import scratch_directory
+from glitnir.lean.shared_cache import SharedCache
 
 PROGRAMS = Path(__file__).parent
 #: The one-time replay of an import closure has its own, longer deadline; the
@@ -743,9 +744,14 @@ def _replay_imports(
             deadline=frozen.deadline,
         )
     replay_key, context, digested = identity
-    if cache is not None and replay_cache.contains(
-        cache, replay_key, context=context, modules=digested
-    ):
+    shared = SharedCache.configured()
+    if shared is not None and shared.issuing():
+        # Never bless a warm private entry or extend a private base on the issuer.
+        cache = None
+    if (
+        cache is not None
+        and replay_cache.contains(cache, replay_key, context=context, modules=digested)
+    ) or (shared is not None and shared.replayed(replay_key)):
         return _ImportsReplay(
             mode="imports-cached",
             replayed_now=False,
@@ -820,6 +826,9 @@ def _replay_imports(
                 modules=digested,
                 extendable=imported["extendable"],
             )
+        # Never attest an incremental result based on a private cache.
+        if shared is not None and base is None and imported["replay"] == "imports only":
+            shared.record_replay(replay_key)
         replayed_now = True
         if imported["replay"] == "imports incremental":
             added_modules = len(reported.closure) - imported["base_modules"]
