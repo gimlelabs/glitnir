@@ -406,6 +406,7 @@
       (!odin.project && status === 'checked' && proofPreview && item.checkId ?
         '<button class="secondary" data-trial="' + esc(item.checkId) + '"' + (readingOdin ? ' disabled' : '') + '>' +
         (readingOdin && trial?.checkId === item.checkId ? 'Checking locally…' : 'Try proof locally') + '</button>' +
+        ' <button class="primary" data-review-proof="' + esc(item.checkId) + '"' + (readingOdin ? ' disabled' : '') + '>Review proof</button>' +
         trialResult(item.checkId) : '') +
       (block ? '<details data-check="' + esc(item.checkId) + '"><summary aria-label="Verification block for ' + esc(agent) + '">Verification block</summary><pre>' + esc(block) + '</pre>' +
         (axioms ? '<p class="muted">Axioms · ' + (axioms.map(esc).join(', ') || 'None reported') + '</p>' : '') +
@@ -413,10 +414,92 @@
       '</section>';
   }
 
+  let proposal;
+  function showProposal(panel) {
+    const p = proposal;
+    const {result,error,busy,outcome} = p;
+    const stale = !busy && (dirty || (outcome?.sha ?? p.sha) !== model.after.sha || p.pins !== JSON.stringify(pins));
+    const blocked = error || stale || result?.issues.length || !result?.token;
+    const title = busy || (error ? 'Review stopped' : stale ? 'Review out of date' : outcome ?
+      (outcome.applied ? 'Proof saved' : 'Admission restored') + (outcome.verified ? ' · rechecked' : ' · check incomplete') :
+      blocked ? 'Apply blocked' : '✓ Ready to apply');
+    const control = (kind,label,secondary=false)=>'<button data-proof="'+kind+'"'+(secondary?' class="secondary"':' class="primary"')+'>'+label+'</button>';
+    const controls = busy ? '' : error || stale ? control('review','Review again') :
+      outcome ? (!outcome.verified ? control('retry','Retry check') : '') + (outcome.applied ? control('undo','Undo proof edit',true) : '') :
+      blocked ? '' : control('apply','Apply and check');
+    const problems = error ? [error] : outcome?.message ? [outcome.message] : stale ? ['Save your changes and review again.'] : result?.issues || [];
+    const diff = result ? '<section><strong>Proposed change · line ' + result.line + '</strong><pre class="proof-diff">' +
+      esc(result.declaration) + '\n<span class="removed">−   sorry</span>' +
+      result.replacement.split('\n').map(line=>'<span class="added">+ ' + esc(line) + '</span>').join('') + '</pre>' +
+      (result.binder ? '<p class="muted">Skipped “intro ' + esc(result.binder) + '” because the theorem already binds this variable.</p>' : '') +
+      '<details><summary>Original Odin proof</summary><pre>' + esc(result.original) + '</pre></details></section>' : '';
+    const impact = result?.rows.length && outcome?.applied !== false ? '<h3>Impact in this notebook</h3><div class="proof-impact"><table><thead><tr><th>Theorem</th><th>Before</th><th>Proposed</th></tr></thead><tbody>' +
+      result.rows.map(row=>'<tr><td>' + (row.depth ? '↳ ' : '') + esc(row.name) +
+        (row.protected ? ' <span class="odin-label">Protected</span>' : '') +
+        (row.depth ? '<div class="muted">' + (row.depth===1?'Uses this theorem':'Indirectly uses it · '+row.depth+' steps') + '</div>' : '') +
+        '</td>' + [row.before,row.after].map(status=>'<td><span class="odin-label ' + (status==='checked'?'positive':'negative')+'">'+esc(status)+'</span></td>').join('') +
+        '</tr>').join('') + '</tbody></table></div>' : '';
+    panel.innerHTML = '<div class="odin-line"><strong>Proof review · ' + esc(odin.theorem) + '</strong>' +
+      (busy ? '' : control('back','Back to Odin',true)) + '</div><div class="proof-columns">' + diff +
+      '<section class="proof-verdict"><strong role="status" class="odin-label ' +
+      (busy ? '' : problems.length ? 'negative':'positive') + '">' + esc(title) + '</strong>' +
+      (result && !blocked && !outcome ? '<p>All ' + result.count + ' canonical statements match. All proposed claims passed kernel checks.</p><p>' +
+        result.protectedCount + ' protected · project inputs unchanged</p><p class="muted">Saves this notebook and rechecks it. Review marks stay unchanged.</p>' : '') +
+      '<div class="proof-issues">' + problems.map(reason=>'<p>'+esc(reason)+'</p>').join('') + '</div>' +
+      '<div class="odin-line">' + controls + '</div></section></div>' + impact;
+    panel.querySelectorAll('[data-proof]').forEach(button=>button.onclick=()=>proofAction(button.dataset.proof,p.checkId));
+  }
+
+  async function proofAction(kind,checkId) {
+    if (readingOdin) return;
+    if (kind === 'back') {
+      proposal = undefined;
+      showOdin();
+      Array.from(tab.querySelectorAll('[data-review-proof]')).find(el=>el.dataset.reviewProof===checkId)?.focus();
+      return;
+    }
+    const id = ++odinRequest;
+    if (kind === 'review') proposal = {checkId,sha:model.after.sha,pins:JSON.stringify(pins)};
+    const p = proposal;
+    readingOdin = true;
+    p.busy = {review:'Checking saved and proposed proofs…',apply:'Confirming proof and rechecking…',undo:'Restoring and rechecking…',retry:'Checking saved notebook…'}[kind];
+    showOdin();
+    try {
+      const reply = await host.odinRun(kind === 'review' ? {kind,id:odin.id,checkId,sha:p.sha} : {kind,id:odin.id,token:p.result.token});
+      if (id !== odinRequest) return;
+      if (kind === 'review') {
+        if (!reply) proposal = undefined;
+        else p.result = reply;
+      } else if (reply) {
+        p.outcome = reply;
+        if (!dirty && !tab.hidden) { await workbench().refresh(); await load(); }
+      }
+    } catch (error) {
+      p.error = error.message || 'Review unavailable.';
+    } finally {
+      if (id === odinRequest) {
+        readingOdin = false;
+        p.busy = '';
+        showOdin();
+        (find('[data-proof=apply]') || find('[data-proof=back]') || find('[data-review-proof]'))?.focus({preventScroll:true});
+      }
+    }
+  }
+
   const expandedChecks = new Set();
   function showOdin() {
     const panel = find('.odin-run'), open = find('[data-odin-open]');
     if (!panel || !open) return;
+    const risk = find('.risk');
+    if (risk) {
+      let label = risk.querySelector('.saved-label');
+      if (proposal && !label) {
+        label = document.createElement('span');
+        label.className = 'saved-label';
+        label.textContent = 'Saved notebook · ';
+        risk.prepend(label);
+      } else if (!proposal) label?.remove();
+    }
     const ask = find('[data-ask]');
     if (ask) {
       ask.hidden = Boolean(odin) || readingOdin;
@@ -434,6 +517,7 @@
       panel.textContent = readingOdin ? 'Waiting for Odin…' : odinError;
       return;
     }
+    if (proposal) return showProposal(panel);
     const {id,login,origin,readAt,attempts,project,sourceSha,matches,theorem,proposition,state} = odin;
     const matched = project && matches && sourceSha === model.after.sha && !dirty;
     const context = !project ? 'Standalone run · independent of this notebook' :
@@ -466,6 +550,9 @@
       '<details data-check="run"><summary>Run details</summary>' +
       '<p class="muted">' + esc(login) + ' · ' + esc(origin) + ' · Run ' + esc(id) + ' · ' +
       esc(new Date(readAt).toLocaleTimeString()) + '</p></details>';
+    panel.querySelectorAll('[data-review-proof]').forEach(button=>{
+      button.onclick = ()=>proofAction('review',button.dataset.reviewProof);
+    });
     panel.querySelectorAll('[data-trial]').forEach(button => {
       button.onclick = () => readOdin({kind:'trial',id,checkId:button.dataset.trial,sha:model.after.sha});
     });
@@ -670,6 +757,7 @@
   window.addEventListener('message', ({data}) => {
     if (data?.type === 'odinDisconnected') {
       ++odinRequest;
+      proposal = undefined;
       trial = undefined;
       odin = undefined;
       readingOdin = false;
@@ -682,7 +770,10 @@
       if (!tab.hidden && !dirty) void refreshSession();
       return;
     }
-    if (data?.type === 'protectedTheorems') pins = data.pins;
+    if (data?.type === 'protectedTheorems') {
+      pins = data.pins;
+      if (proposal) showOdin();
+    }
     else if (data?.type === 'editorState' && dirty !== data.dirty) {
       dirty = data.dirty;
       trial = undefined;

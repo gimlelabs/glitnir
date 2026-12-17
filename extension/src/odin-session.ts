@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 
 import * as vscode from 'vscode';
 
+import {ProofAcceptance, ProofContext} from './accept-decision';
 import {notebookMatch, odinGoal, odinRequest, odinRunners, odinTarget, production, readOdin, submitOdin} from './odin';
 import {connectOdin} from './odin-key';
 import {localCandidate, tryCandidate} from './odin-local';
@@ -36,6 +37,7 @@ async function chooseAgents(runners:Awaited<ReturnType<typeof odinRunners>>, log
 export class OdinSession {
   constructor(private readonly development: boolean, private readonly secrets: vscode.SecretStorage) {}
 
+  private readonly proofs = new ProofAcceptance();
   private connection?: {target: ReturnType<typeof odinTarget>; key: string; owner: string};
   private run?: Awaited<ReturnType<typeof readOdin>>;
   private pending?: AbortController;
@@ -48,15 +50,16 @@ export class OdinSession {
   }
 
   disconnect() {
+    this.proofs.clear();
     this.pending?.abort();
     this.connection = undefined;
     this.run = undefined;
   }
 
-  async handle(action: unknown, folder: string, file: string, dirty:()=>boolean, python?:string, env?:NodeJS.ProcessEnv) {
+  async handle(action: unknown, folder: string, file: string, dirty:()=>boolean, python?:string, env?:NodeJS.ProcessEnv, context?:ProofContext) {
     if (action === 'disconnect') { this.disconnect(); return null; }
     if (this.pending || this.disposed || !vscode.workspace.isTrusted) throw new Error('Odin is unavailable.');
-    const input = action && typeof action === 'object' ? action as Selection & {kind:unknown; id:unknown; checkId:unknown} : undefined;
+    const input = action && typeof action === 'object' ? action as Selection & {kind:unknown; id:unknown; checkId:unknown; token:unknown} : undefined;
     const goal = async () => {
       const saved = await readSaved(file);
       if (dirty()) throw new Error('Save your Lean edits before asking Odin.');
@@ -69,6 +72,11 @@ export class OdinSession {
     let submitted: string | undefined;
     const deadline = setTimeout(() => controller.abort(), 360000);
     try {
+      if (input && ['review','apply','undo','retry'].includes(String(input.kind))) {
+        if (!python || !context || !this.run || this.run.id !== input.id) throw new Error('Reopen the Odin run.');
+        return await this.proofs.handle(input,this.run,context,python,env ?? process.env,controller.signal);
+      }
+      this.proofs.clear();
       if (input?.kind === 'trial') {
         const run = this.run;
         if (!python || !run || run.id !== input.id || typeof input.sha !== 'string' || dirty()) {
@@ -154,7 +162,7 @@ export class OdinSession {
         return {...view, matches};
       } finally { clearTimeout(timer); }
     } catch (error) {
-      if (input?.kind === 'trial') throw error;
+      if (input && ['trial','review','apply','undo','retry'].includes(String(input.kind))) throw error;
       this.disconnect();
       if (submitted) throw new Error('Odin accepted run ' + submitted + '. Use Open Odin run to reconnect. Do not start another run.');
       throw error;

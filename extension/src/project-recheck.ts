@@ -1,9 +1,10 @@
 /** Run one whole-file check in a dedicated server, using the preview protocol. */
 import {setTimeout as delay} from 'node:timers/promises';
 
+import type {Observation} from './proof-review';
 import type {Backend} from './backend';
 
-export async function checkSaved(server: Pick<Backend,'request'>, digest: string, guard: () => void) {
+export async function checkSaved(server: Pick<Backend,'request'>, digest: string, guard: () => void, expected?: Observation) {
   async function snapshot() {
     guard();
     const {status,json} = await server.request('/api/notebook');
@@ -25,6 +26,12 @@ export async function checkSaved(server: Pick<Backend,'request'>, digest: string
     if (result?.status !== 'checked_snapshot' || result.source_sha256 !== digest ||
         result.withheld || result.through_line != null || result.message?.includes('Results could not be saved')) {
       throw new Error(result?.withheld?.message || result?.message || 'Check did not complete.');
+    }
+    if (expected && (result.environment_sha256 !== expected.snapshot ||
+        !Array.isArray(result.theorems) || result.theorems.length !== expected.claims.length ||
+        expected.claims.some(({name,status,key},i)=>result.theorems[i]?.name !== name ||
+          result.theorems[i].status !== status || result.theorems[i].proposition_sha256 !== key))) {
+      throw new Error('Saved check did not match the reviewed project snapshot.');
     }
     return result.message?.includes('Results were saved, but') ? String(result.message) : undefined;
   }

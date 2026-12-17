@@ -1,7 +1,11 @@
 import {createHash, randomUUID} from 'node:crypto';
 import * as path from 'node:path';
 import type * as vscode from 'vscode';
-import type {Reply} from './backend';
+import {readSaved} from './project-claims';
+import {checkSaved} from './project-recheck';
+import {compareProof, observe, proofEdit, Observation, ProofEdit} from './proof-review';
+import type {ProtectedTheorem} from './review';
+import type {Backend, Reply} from './backend';
 
 /** A checked decision block, as the backend serves it for the saved text `sha256`. */
 export interface Candidate {sha256: string; insert_after_line: number; block: string}
@@ -86,8 +90,7 @@ export async function reviewDecision(vscode: typeof import('vscode'), document: 
 }
 
 /**
- * Review and insert a decision's proposed block into the notebook and save it. This is the
- * only edit the extension makes to a notebook: the block comes from the backend,
+ * Review and insert a decision's proposed block into the notebook and save it. The block comes from the backend,
  * never from the preview, and goes only into the saved text it was checked against.
  */
 export async function acceptDecision(api: EditorApi, document: vscode.TextDocument,
@@ -114,4 +117,123 @@ export async function acceptDecision(api: EditorApi, document: vscode.TextDocume
   if (document.version !== version + 1) throw new Error(RACED);
   if (!await document.save()) throw new Error('The decision was inserted but the notebook was not saved. Save it to accept the decision.');
   return true;
+}
+
+export interface ProofContext {
+  api:typeof vscode; uri:vscode.Uri; backend:Pick<Backend,'request'>;
+  guard():void; guardPreview():void; pins():ProtectedTheorem[];
+}
+
+interface Reviewed {
+  token:string; edit:ProofEdit; pins:string; document:vscode.TextDocument; version:number;
+  before:Observation; after:Observation; applied:boolean; failed?:boolean; completed?:boolean;
+}
+
+/** One host-owned proposal per Odin connection. The renderer only echoes a nonce. */
+export class ProofAcceptance {
+  private current?:Reviewed;
+
+  clear() { this.current = undefined; }
+
+  async handle(input:{kind:unknown;checkId:unknown;sha:unknown;token:unknown},
+    run:Parameters<typeof proofEdit>[0],context:ProofContext,python:string,env:NodeJS.ProcessEnv,signal:AbortSignal) {
+    const {api,uri,guard,backend} = context;
+    const file = uri.fsPath;
+    const stale = new Error('Notebook, protection or workspace changed. Review again.');
+    const check = (item:Pick<Reviewed,'document'|'version'|'pins'>,text:string) => {
+      guard();
+      const doc = item.document;
+      if (signal.aborted || item.pins !== JSON.stringify(context.pins()) || doc.isClosed || doc.isDirty ||
+          doc.version !== item.version || doc.getText().replaceAll('\r\n','\n') !== text) throw stale;
+    };
+    const disk = async (text:string) => {
+      const bytes = await readSaved(file);
+      if (!bytes.equals(Buffer.from(bytes.toString())) || bytes.toString().replaceAll('\r\n','\n') !== text) throw stale;
+    };
+    const stage = (edit:ProofEdit)=>observe(python,file,env,signal,edit.before,edit.line,edit.replacement);
+    guard();
+    if (input.kind === 'review') {
+      this.clear();
+      const document = await api.workspace.openTextDocument(uri);
+      const pins = context.pins();
+      const binding = {document,version:document.version,pins:JSON.stringify(pins)};
+      const edit = proofEdit(run,input.checkId,await readSaved(file),input.sha);
+      check(binding,edit.before);
+      const consent = await api.window.showWarningMessage('Review ' + edit.theorem + ' locally?',{
+        modal:true,detail:'Run the saved notebook and the proposed proof in the local Lean sandbox. No edits or uploads.',
+      },'Review proof');
+      if (consent !== 'Review proof') return null;
+      check(binding,edit.before);
+      const before = await observe(python,file,env,signal,edit.before);
+      check(binding,edit.before);
+      const after = await stage(edit);
+      await disk(edit.before);
+      check(binding,edit.before);
+      const result = compareProof(edit,before,after,pins);
+      const token = result.issues.length ? undefined : randomUUID();
+      if (token) this.current = {...binding,token,edit,before,after,applied:false};
+      const {line,declaration,replacement,binder,original} = edit;
+      return {...result,line,declaration,replacement,binder,original,token};
+    }
+    const item = this.current;
+    if (!item || input.token !== item.token) throw stale;
+    const {document,edit} = item;
+    const undo = input.kind === 'undo';
+    const retry = input.kind === 'retry';
+    if ((retry && !item.failed) || (!undo && !retry && item.completed)) throw stale;
+    if (!retry && (undo !== item.applied || (!undo && input.kind !== 'apply'))) throw stale;
+    const from = item.applied ? edit.after : edit.before;
+    check(item,from);
+    if (!retry) {
+      const action = undo ? 'Undo and save' : 'Apply and save';
+      const insert = undo ? '  sorry' : edit.replacement;
+      const remove = undo ? edit.replacement : '  sorry';
+      const answer = await api.window.showWarningMessage(action + ' in ' + path.basename(file) + '?',{
+        modal:true,detail:edit.declaration + '\n' + insert + '\n\nReplace line ' + edit.line +
+          (undo ? ' and restore the admission.' : ' and remove sorry.') + ' Glitnir will recheck the saved notebook.',
+      },action);
+      if (answer !== action) return null;
+      check(item,from);
+      if (!undo) {
+        const fresh = await stage(edit);
+        if (JSON.stringify(fresh) !== JSON.stringify(item.after)) throw stale;
+      }
+      await disk(from);
+      check(item,from);
+      const start = edit.line-1;
+      const end = start + remove.split('\n').length-1;
+      const change = new api.WorkspaceEdit();
+      change.replace(uri,new api.Range(start,0,end,document.lineAt(end).text.length),insert);
+      if (!await api.workspace.applyEdit(change)) throw new Error('VS Code refused the edit. Review again.');
+      item.completed = true;
+      item.version++;
+      item.applied = !undo;
+      if (signal.aborted || !api.workspace.isTrusted || document.isClosed || document.version !== item.version ||
+          document.getText().replaceAll('\r\n','\n') !== (undo ? edit.before : edit.after)) throw new Error(RACED);
+      context.guardPreview();
+      if (item.pins !== JSON.stringify(context.pins())) throw new Error(RACED);
+      if (!await document.save()) throw new Error('Edited but not saved. Inspect the editor before saving or reverting.');
+    }
+    const saved = item.applied ? edit.after : edit.before;
+    const expected = item.applied ? item.after : item.before;
+    item.failed = true;
+    try {
+      await disk(saved);
+      check(item,saved);
+      // Lake also hashes the on-disk copy in sources/. Bind the saved check
+      // to its own snapshot, comparing source-independent evidence first.
+      const actual = item.applied ? await observe(python,file,env,signal,saved) : expected;
+      const evidence = (observation:Observation)=>JSON.stringify(observation.claims.map(({key,...facts})=>facts));
+      if (actual.sha !== expected.sha || actual.environment !== expected.environment ||
+          evidence(actual) !== evidence(expected)) throw new Error('The saved proof or project differs from the proposal.');
+      const warning = await checkSaved(backend,expected.sha,()=>check(item,saved),actual);
+      await disk(saved);
+      check(item,saved);
+      if (warning) throw new Error(warning);
+      item.failed = false;
+      return {applied:item.applied,verified:true,sha:expected.sha};
+    } catch (error) {
+      return {applied:item.applied,verified:false,sha:expected.sha,message:'Saved but unverified. Inspect the editor. ' + String(error)};
+    }
+  }
 }
