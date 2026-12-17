@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import * as vscode from 'vscode';
 import {EditorIntegrations} from './editor-integrations';
 import {Backend, heldWhileDirty} from './backend';
+import {registerWelcome} from './welcome';
 import {previewHtml} from './webview';
 import {EnvironmentSetup, openSetupGuide} from './setup';
 import {ExtensionPackages} from './extension-packages';
@@ -108,8 +109,11 @@ export function activate(context: vscode.ExtensionContext) {
   upgrade = new BackendUpgrade(context, output, setup, packages);
   setup.upgrade = upgrade;
   // After an extension update, offer this build's backend once; nothing downloads without the click.
-  void upgrade.offer().catch(error => output.appendLine(`Glitnir backend update check failed: ${error}`));
+  const firstInstall = context.extensionMode === vscode.ExtensionMode.Production &&
+    !context.globalState.keys().length && !context.workspaceState.keys().length;
+  if (!firstInstall) void upgrade.offer().catch(error => output.appendLine(`Glitnir backend update check failed: ${error}`));
   const media = vscode.Uri.joinPath(context.extensionUri, 'dist', 'media');
+  registerWelcome(context, media, openPreview, firstInstall);
 
   function dirty(): boolean {
     // Include imported files: the backend always reads their saved versions too.
@@ -151,7 +155,7 @@ export function activate(context: vscode.ExtensionContext) {
     return {jobs: [...jobs, ...requests], incomplete: replies.some(reply => reply.jobs === null)};
   }
 
-  async function openPreview(requested?: vscode.Uri): Promise<void> {
+  async function openPreview(requested?: vscode.Uri, starter = false): Promise<void> {
     if (shuttingDown) return;
     if (!vscode.workspace.isTrusted) throw new Error('Trust this workspace before starting Glitnir.');
     if (vscode.env.remoteName) throw new Error('This first preview supports local VS Code windows. Open the project locally.');
@@ -176,6 +180,10 @@ export function activate(context: vscode.ExtensionContext) {
       || memorySetting?.workspaceValue !== undefined || memorySetting?.workspaceFolderValue !== undefined;
     const epoch = environmentEpoch;
     const environment = await setup!.resolve(uri);
+    if (!environment && starter && !shuttingDown) {
+      void vscode.window.showInformationMessage('Notebook saved at ' + uri.fsPath, 'Open in Glitnir')
+        .then(choice => { if (choice) void vscode.commands.executeCommand('glitnir.openPreview', uri); });
+    }
     if (!environment || shuttingDown) return;
     if (epoch !== environmentEpoch) throw new Error('Glitnir settings changed during setup. Open the preview again.');
     if (!vscode.workspace.isTrusted) throw new Error('Trust this workspace before starting Glitnir.');
@@ -675,7 +683,7 @@ export function activate(context: vscode.ExtensionContext) {
       }
     });
     try {
-      panel.webview.html = previewHtml(panel.webview, media, context.workspaceState?.get<string>(positionKey), [...integrations.entries.values()]);
+      panel.webview.html = previewHtml(panel.webview, media, context.workspaceState?.get<string>(positionKey), [...integrations.entries.values()], /^OddSum(-[0-9]+)?\.lean$/.test(path.basename(uri.fsPath)));
       await backend.ready;
       updateState();
     }
