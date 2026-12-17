@@ -70,3 +70,31 @@ def test_review_stages_without_saving(tmp_path, monkeypatch):
     assert before["claims"][0]["key"] != after["claims"][0]["key"]
     assert after["claims"][0]["status"] == "checked"
     assert source.read_text().endswith("  sorry\n")
+
+
+def test_identity_refresh_never_compiles(tmp_path, monkeypatch):
+    """Resnapshot the exact proposal, including its original file binding."""
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+
+    from glitnir.service import proof_review
+
+    source = tmp_path / "Test.lean"
+    source.write_text("theorem t : True := by\n  sorry\n")
+    sha = hashlib.sha256(source.read_bytes()).hexdigest()
+
+    @contextmanager
+    def capture(file, text, *, saved_sha256, **kwargs):
+        assert saved_sha256 == sha
+        assert text.endswith("  trivial\n")
+        yield None, SimpleNamespace(resolution={}, module="Test"), SimpleNamespace(
+            identity="bound", snapshot=SimpleNamespace(environment_identity="inputs")
+        )
+
+    monkeypatch.setattr(proof_review, "describe_project", lambda _: {"kind": "lake"})
+    monkeypatch.setattr(proof_review, "_frozen_text", capture)
+    monkeypatch.setattr(proof_review, "_check_text", lambda *_a, **_kw: pytest.fail())
+    result = review(source, sha, 2, "  trivial", identity_only=True)
+    assert result["snapshot"] == "bound"
+    assert "claims" not in result
+    assert source.read_text().endswith("  sorry\n")

@@ -1,7 +1,7 @@
 /** Run one whole-file check in a dedicated server, using the preview protocol. */
 import {setTimeout as delay} from 'node:timers/promises';
 
-import type {Observation} from './proof-review';
+import {digest as hashText, type Observation} from './proof-review';
 import type {Backend} from './backend';
 
 export async function checkSaved(server: Pick<Backend,'request'>, digest: string, guard: () => void, expected?: Observation) {
@@ -29,8 +29,14 @@ export async function checkSaved(server: Pick<Backend,'request'>, digest: string
     }
     if (expected && (result.environment_sha256 !== expected.snapshot ||
         !Array.isArray(result.theorems) || result.theorems.length !== expected.claims.length ||
-        expected.claims.some(({name,status,key},i)=>result.theorems[i]?.name !== name ||
-          result.theorems[i].status !== status || result.theorems[i].proposition_sha256 !== key))) {
+        expected.claims.some(({name,status,key,typeHash,start,end,uses},i)=>{
+          const claim = result.theorems[i];
+          return claim?.name !== name || claim.status !== status || claim.proposition_sha256 !== key ||
+            typeof claim.type !== 'string' || hashText(claim.type) !== typeHash ||
+            claim.start_line !== start || claim.end_line !== end || claim.uses_truncated ||
+            !Array.isArray(claim.uses) || JSON.stringify(uses) !== JSON.stringify(
+              claim.uses.filter((u:{in_notebook:boolean})=>u.in_notebook).map((u:{name:string})=>u.name));
+        }))) {
       throw new Error('Saved check did not match the reviewed project snapshot.');
     }
     return result.message?.includes('Results were saved, but') ? String(result.message) : undefined;

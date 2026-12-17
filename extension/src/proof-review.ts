@@ -33,28 +33,55 @@ export function proofEdit(run:Parameters<typeof localCandidate>[0], checkId:unkn
   return {theorem, before, after:lines.join('\n'), line:index+2, declaration, original, binder, replacement};
 }
 
-export async function observe(python:string,file:string,env:NodeJS.ProcessEnv,signal:AbortSignal,
-  saved:string, line=0, replacement=''):Promise<Observation> {
+async function requestObservation(identityOnly:boolean,python:string,file:string,env:NodeJS.ProcessEnv,signal:AbortSignal,
+  saved:string, line=0, replacement='') {
   const sha = digest(saved);
   const output = await new Promise<string>((resolve,reject)=>{
     const child = execFile(python,['-I','-B','-m','glitnir.service.proof_review',file],
       {signal,timeout:300000,maxBuffer:16*1024*1024,
         env:{...env,GLITNIR_EXECUTION_BACKEND:'local',GLITNIR_UNSANDBOXED:'0'}},(error,out)=>{
-        if (error) reject(new Error('Local review stopped. Check the matching Glitnir backend is installed.'));
+        if (error?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
+          reject(new Error('The local proof report exceeds the 16 MiB review limit.'));
+        } else if (error) reject(new Error('Local review stopped. Check the matching Glitnir backend is installed.'));
         else resolve(out);
       });
     child.stdin?.on('error',reject);
-    child.stdin?.end(JSON.stringify({sha,line,replacement}));
+    child.stdin?.end(JSON.stringify({sha,line,replacement,identityOnly}));
   });
   const result = JSON.parse(output);
   if (result.error) throw new Error(String(result.error));
   const hash = (value:unknown)=>typeof value==='string' && /^[a-f0-9]{64}$/.test(value);
-  if (!hash(result.environment) || !hash(result.snapshot) || !Array.isArray(result.claims) ||
-      !result.claims.every((c:Claim)=>hash(c.canonical) && hash(c.key) && hash(c.typeHash) && typeof c.name==='string' &&
+  if (!hash(result.environment) || !hash(result.snapshot) || !hash(result.sha)) {
+    throw new Error('Incomplete snapshot identity. Review again.');
+  }
+  if (identityOnly) return result;
+  if (!Array.isArray(result.claims) ||
+      !result.claims.every((c:Claim)=>typeof c.canonical==='string' && c.canonical.length > 0 &&
+        c.key===digest(result.snapshot+'\0'+c.canonical) && hash(c.typeHash) && typeof c.name==='string' &&
         Array.isArray(c.uses) && ['checked','admitted','assumptions'].includes(c.status))) {
     throw new Error('Incomplete Lean evidence. Review again.');
   }
   return result;
+}
+
+type Inputs = [python:string,file:string,env:NodeJS.ProcessEnv,signal:AbortSignal,
+  saved:string,line?:number,replacement?:string];
+
+export function observe(...args:Inputs):Promise<Observation> {
+  return requestObservation(false,...args);
+}
+
+export function identity(...args:Inputs):Promise<Omit<Observation,'claims'>> {
+  return requestObservation(true,...args);
+}
+
+/** The saved Lake snapshot also includes the new on-disk source. Bind the reviewed
+ * expressions to that identity for comparison with the independent saved check. */
+export function expectedSaved(reviewed:Observation, saved:Omit<Observation,'claims'>):Observation {
+  if (saved.sha !== reviewed.sha || saved.environment !== reviewed.environment) {
+    throw new Error('The saved proof or project differs from the proposal.');
+  }
+  return {...saved,claims:reviewed.claims.map(c=>({...c,key:digest(saved.snapshot+'\0'+c.canonical)}))};
 }
 
 /** Impact is explanatory. Every statement and every pin is checked, even off-path. */

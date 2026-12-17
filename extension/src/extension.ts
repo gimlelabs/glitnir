@@ -389,6 +389,9 @@ export function activate(context: vscode.ExtensionContext) {
           try {
             run = await odin.handle(message.body, cwd, key, dirty, environment.python, localEnv, {
               api:vscode,uri,backend,guard:guardRecheck,guardPreview,
+              progress:phase=>{
+                if (currentPreview()) void panel.webview.postMessage({type:'proofProgress',id:message.id,phase});
+              },
               pins:()=>context.workspaceState.get<ProtectedTheorem[]>('protected.v1.' + uri.toString(),[]),
             });
           } finally {

@@ -43,11 +43,11 @@ test('compare every canonical statement and every pin, including indirect and un
 
 test('a saved snapshot must reproduce every checked theorem, including its proposition key',async()=>{
   const {checkSaved}=require('../../dist/project-recheck');
-  const actual={name:'sq',status:'checked',proposition_sha256:'key'};
+  const actual={type:'Nat',start_line:2,end_line:3,uses:[],name:'sq',status:'checked',proposition_sha256:'key'};
   const result={status:'checked_snapshot',environment_sha256:'snapshot',source_sha256:'source',theorems:[actual]};
   const server={request:async (url,method)=>method==='POST'?{status:202}:{status:200,json:{
     sha256:'source',preview:{project:{kind:'lake'},mode:'project',check:result}}}};
-  const check=()=>checkSaved(server,'source',()=>{},{snapshot:'snapshot',claims:[{name:'sq',status:'checked',key:'key'}]});
+  const check=()=>checkSaved(server,'source',()=>{},{snapshot:'snapshot',claims:[{name:'sq',status:'checked',key:'key',typeHash:digest('Nat'),start:2,end:3,uses:[]}]});
   await check();
   actual.status='admitted';
   await assert.rejects(check,/snapshot/);
@@ -77,17 +77,21 @@ test('only an unchanged, confirmed host proposal can replace the admission, retr
     }},
   };
   t.mock.method(saved,'readSaved',async()=>Buffer.from(disk));
-  const claim=status=>({name:'sq',typeHash:'type',canonical:'canonical',key:'key',uses:[],start:2,end:3,status});
-  t.mock.method(proofs,'observe',async (python,file,env,signal,source,line)=>{
+  const claim=status=>({name:'sq',typeHash:digest('Nat'),canonical:'canonical',key:'key',uses:[],start:2,end:3,status});
+  const phases=[];
+  const observations=t.mock.method(proofs,'observe',async (python,file,env,signal,source,line)=>{
     const staged=line?after:source;
     return {sha:digest(staged),environment:changed?'changed':'same',snapshot:'snapshot',
       claims:[claim(staged===after?'checked':'admitted')]};
   });
+  t.mock.method(proofs,'identity',async (python,file,env,signal,source,line)=>({
+    sha:digest(line?after:source),snapshot:changed?'different':'snapshot',environment:'same',
+  }));
   const backend={request:async (url,method)=>method==='POST'?{status:fail?409:202}:{status:200,json:{
     sha256:digest(disk),preview:{project:{kind:'lake'},mode:'project',check:{
       status:'checked_snapshot',environment_sha256:'snapshot',source_sha256:digest(disk),
-      theorems:[{...claim(disk===after?'checked':'admitted'),proposition_sha256:'key'}]}}}}};
-  const context={api,uri:{fsPath:'Test.lean'},backend,pins:()=>pins,guard(){},guardPreview(){}};
+      theorems:[{...claim(disk===after?'checked':'admitted'),type:'Nat',start_line:2,end_line:3,proposition_sha256:disk===after?digest('snapshot\0canonical'):'key'}]}}}}};
+  const context={api,progress:phase=>phases.push(phase),uri:{fsPath:'Test.lean'},backend,pins:()=>pins,guard(){},guardPreview(){}};
   const session=new ProofAcceptance();
   const send=(kind,token)=>session.handle({kind,token,checkId:'a',sha:digest(text),replacement:'  sorry'},
     run(),context,'python',{},new AbortController().signal);
@@ -115,5 +119,22 @@ test('only an unchanged, confirmed host proposal can replace the admission, retr
   assert.equal(edits,1);
   assert.equal((await send('undo',current)).verified,true);
   assert.equal(disk,text);
+  assert.equal(observations.mock.callCount(),4); // Two reviews, no duplicate replay on apply or retry
+  assert.ok(phases.some(phase=>phase.includes('saved notebook')));
+  assert.ok(phases.some(phase=>phase.includes('proposed proof')));
+  assert.ok(phases.some(phase=>phase.includes('project inputs')));
   await assert.rejects(send('apply',current));
+});
+
+test('saved comparison binds the same canonical expression to the new Lake snapshot only',()=>{
+  const {expectedSaved}=require('../../dist/proof-review');
+  const canonical='∀ n : Nat, n = n';
+  const reviewed={sha:'proposal',environment:'env',snapshot:'before',claims:[
+    {canonical,key:digest('before\0'+canonical)}]};
+  const saved={sha:'proposal',environment:'env',snapshot:'after'};
+  const expected=expectedSaved(reviewed,saved);
+  assert.equal(expected.claims[0].key,digest('after\0'+canonical));
+  assert.equal(reviewed.claims[0].key,digest('before\0'+canonical));
+  assert.throws(()=>expectedSaved(reviewed,{...saved,environment:'changed'}));
+  assert.throws(()=>expectedSaved(reviewed,{...saved,sha:'changed'}));
 });

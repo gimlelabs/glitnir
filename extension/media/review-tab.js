@@ -302,6 +302,7 @@
       '<div class="review-diff' + (same ? ' same' : '') + '">' + evidence + '</div>' +
       (rows.has(name) ? '<div class="review-tools"><button class="primary" data-mark>' +
         (reviewed.has(name) ? 'Mark unread' : 'Mark reviewed') + '</button><button class="secondary" data-next>Next unread</button></div>' : '');
+    syncReviewControls();
     askOdin(name, after.sha, next);
     if (find('[data-feedback]')) feedback(row, path, reopenFeedback);
     if (comparable) find('[data-compare]').onclick = () => {
@@ -415,6 +416,18 @@
   }
 
   let proposal;
+  function syncReviewControls() {
+    for (const button of tab.querySelectorAll('[data-save],[data-pin],[data-mark]')) {
+      if (proposal?.busy && !button.disabled) {
+        button.disabled = true;
+        button.dataset.proofLocked = '';
+      } else if (!proposal?.busy && button.hasAttribute('data-proof-locked')) {
+        button.disabled = false;
+        delete button.dataset.proofLocked;
+      }
+    }
+  }
+
   function showProposal(panel) {
     const p = proposal;
     const {result,error,busy,outcome} = p;
@@ -427,7 +440,7 @@
     const controls = busy ? '' : error || stale ? control('review','Review again') :
       outcome ? (!outcome.verified ? control('retry','Retry check') : '') + (outcome.applied ? control('undo','Undo proof edit',true) : '') :
       blocked ? '' : control('apply','Apply and check');
-    const problems = error ? [error] : outcome?.message ? [outcome.message] : stale ? ['Save your changes and review again.'] : result?.issues || [];
+    const problems = busy ? [] : error ? [error] : outcome?.message ? [outcome.message] : stale ? ['Save your changes and review again.'] : result?.issues || [];
     const diff = result ? '<section><strong>Proposed change · line ' + result.line + '</strong><pre class="proof-diff">' +
       esc(result.declaration) + '\n<span class="removed">−   sorry</span>' +
       result.replacement.split('\n').map(line=>'<span class="added">+ ' + esc(line) + '</span>').join('') + '</pre>' +
@@ -443,11 +456,16 @@
       (busy ? '' : control('back','Back to Odin',true)) + '</div><div class="proof-columns">' + diff +
       '<section class="proof-verdict"><strong role="status" class="odin-label ' +
       (busy ? '' : problems.length ? 'negative':'positive') + '">' + esc(title) + '</strong>' +
-      (result && !blocked && !outcome ? '<p>All ' + result.count + ' canonical statements match. All proposed claims passed kernel checks.</p><p>' +
+      (busy ? '<span role="timer" aria-live="off" class="muted proof-elapsed">' + elapsed(p) + '</span>' : '') +
+      (!busy && result && !blocked && !outcome ? '<p>All ' + result.count + ' canonical statements match. All proposed claims passed kernel checks.</p><p>' +
         result.protectedCount + ' protected · project inputs unchanged</p><p class="muted">Saves this notebook and rechecks it. Review marks stay unchanged.</p>' : '') +
       '<div class="proof-issues">' + problems.map(reason=>'<p>'+esc(reason)+'</p>').join('') + '</div>' +
       '<div class="odin-line">' + controls + '</div></section></div>' + impact;
     panel.querySelectorAll('[data-proof]').forEach(button=>button.onclick=()=>proofAction(button.dataset.proof,p.checkId));
+  }
+
+  function elapsed(p) {
+    return p.started === undefined ? '' : Math.floor((Date.now()-p.started)/1000) + 's elapsed';
   }
 
   async function proofAction(kind,checkId) {
@@ -462,10 +480,25 @@
     if (kind === 'review') proposal = {checkId,sha:model.after.sha,pins:JSON.stringify(pins)};
     const p = proposal;
     readingOdin = true;
-    p.busy = {review:'Checking saved and proposed proofs…',apply:'Confirming proof and rechecking…',undo:'Restoring and rechecking…',retry:'Checking saved notebook…'}[kind];
+    p.started = undefined;
+    p.busy = kind === 'retry' ? 'Preparing saved check' : 'Waiting for confirmation in VS Code';
     showOdin();
+    const timer = setInterval(()=>{
+      if (id !== odinRequest) { clearInterval(timer); return; }
+      const clock = find('.proof-elapsed');
+      if (clock) clock.textContent = elapsed(p);
+    },1000);
     try {
-      const reply = await host.odinRun(kind === 'review' ? {kind,id:odin.id,checkId,sha:p.sha} : {kind,id:odin.id,token:p.result.token});
+      const action = kind === 'review' ? {kind,id:odin.id,checkId,sha:p.sha} : {kind,id:odin.id,token:p.result.token};
+      const reply = await host.odinRun(action,phase=>{
+        if (id !== odinRequest || !p.busy) return;
+        p.started ??= Date.now();
+        p.busy = phase;
+        const clock = find('.proof-elapsed');
+        if (clock) clock.textContent = elapsed(p);
+        const status = find('.proof-verdict [role=status]');
+        if (status) status.textContent = phase;
+      });
       if (id !== odinRequest) return;
       if (kind === 'review') {
         if (!reply) proposal = undefined;
@@ -477,6 +510,7 @@
     } catch (error) {
       p.error = error.message || 'Review unavailable.';
     } finally {
+      clearInterval(timer);
       if (id === odinRequest) {
         readingOdin = false;
         p.busy = '';
@@ -490,6 +524,7 @@
   function showOdin() {
     const panel = find('.odin-run'), open = find('[data-odin-open]');
     if (!panel || !open) return;
+    syncReviewControls();
     const risk = find('.risk');
     if (risk) {
       let label = risk.querySelector('.saved-label');
@@ -660,8 +695,8 @@
       '<p class="progress-count muted"></p><div class="review-list"></div></aside><article>' +
       '<p>Search for a theorem to protect its statement and monitor its assumptions.</p></article></div>';
     showSession(data);
-    showOdin();
     find('[data-save]').disabled = running;
+    showOdin();
     find('input').value = query;
     find('input').oninput = showQueue;
     find('[data-save]').onclick = () => {
@@ -680,6 +715,7 @@
   }
 
   async function load(action = 'read', name) {
+    if (proposal?.busy && action !== 'read') return;
     const id = ++request;
     const editing = find('[data-note]');
     const restoreNote = editing && document.activeElement === editing && action === 'read';

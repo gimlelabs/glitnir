@@ -179,3 +179,4 @@ body[data-view="review"] :is(.review-nav,.live-bar,.live-follow-control,.noteboo
 .proof-impact :is(th,td) { padding:8px; border-bottom:1px solid var(--border) }
 .proof-impact th { position:sticky; top:0; background:var(--paper) }
 .proof-impact .odin-label { display:inline-block }
+.proof-verdict .proof-elapsed { display:inline-block; margin-left:8px; font-size:12px; font-variant-numeric:tabular-nums }

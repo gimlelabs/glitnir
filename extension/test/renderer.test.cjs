@@ -8737,8 +8737,12 @@ test('Odin proof review shows the exact edit, blocks regressions and only sends 
   try {
     w.glitnirHost.reviewPoint=async()=>({current,pins:[],reviewed:[]});
     const calls=[];
-    let blocked=true;
-    w.glitnirHost.odinRun=async action=>{
+    let blocked=true,finish;
+    w.glitnirHost.odinRun=async (action,progress)=>{
+      if (action.kind==='review' && !blocked) {
+        progress('Checking proposed proof across 263 claims');
+        await new Promise(resolve=>{finish=resolve;});
+      }
       calls.push(action);
       if(action==='open') return {id:'run1',state:'completed',theorem:'foo',readAt:Date.now(),
         attempts:[{checkId:'abc',agent:'A',status:'checked',proofPreview:'by rfl'}]};
@@ -8760,6 +8764,14 @@ test('Odin proof review shows the exact edit, blocks regressions and only sends 
     await click('[data-proof=back]');
     blocked=false;
     await click('[data-review-proof]');
+    assert.match(panel.querySelector('[role=status]').textContent,/263 claims/);
+    assert.match(panel.querySelector('[role=timer]').textContent,/elapsed/);
+    assert.equal(d.querySelector('[data-save]').disabled,true);
+    assert.equal(panel.querySelector('[data-proof=apply]'),null);
+    finish();
+    await new Promise(resolve=>setTimeout(resolve,35));
+    assert.equal(panel.querySelector('[role=timer]'),null);
+    assert.equal(d.querySelector('[data-save]').disabled,false);
     assert.match(panel.textContent,/263 canonical statements/);
     assert.equal(panel.querySelector('.added').textContent,'+   rfl');
     await click('[data-proof=apply]');

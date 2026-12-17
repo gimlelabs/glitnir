@@ -3,7 +3,7 @@ import * as path from 'node:path';
 import type * as vscode from 'vscode';
 import {readSaved} from './project-claims';
 import {checkSaved} from './project-recheck';
-import {compareProof, observe, proofEdit, Observation, ProofEdit} from './proof-review';
+import {compareProof, expectedSaved, identity, observe, proofEdit, Observation, ProofEdit} from './proof-review';
 import type {ProtectedTheorem} from './review';
 import type {Backend, Reply} from './backend';
 
@@ -121,6 +121,7 @@ export async function acceptDecision(api: EditorApi, document: vscode.TextDocume
 
 export interface ProofContext {
   api:typeof vscode; uri:vscode.Uri; backend:Pick<Backend,'request'>;
+  progress(phase:string):void;
   guard():void; guardPreview():void; pins():ProtectedTheorem[];
 }
 
@@ -137,7 +138,7 @@ export class ProofAcceptance {
 
   async handle(input:{kind:unknown;checkId:unknown;sha:unknown;token:unknown},
     run:Parameters<typeof proofEdit>[0],context:ProofContext,python:string,env:NodeJS.ProcessEnv,signal:AbortSignal) {
-    const {api,uri,guard,backend} = context;
+    const {api,uri,guard,backend,progress} = context;
     const file = uri.fsPath;
     const stale = new Error('Notebook, protection or workspace changed. Review again.');
     const check = (item:Pick<Reviewed,'document'|'version'|'pins'>,text:string) => {
@@ -164,8 +165,10 @@ export class ProofAcceptance {
       },'Review proof');
       if (consent !== 'Review proof') return null;
       check(binding,edit.before);
+      progress('1 of 2 · Checking saved notebook');
       const before = await observe(python,file,env,signal,edit.before);
       check(binding,edit.before);
+      progress('2 of 2 · Checking proposed proof across ' + before.claims.length + ' claims');
       const after = await stage(edit);
       await disk(edit.before);
       check(binding,edit.before);
@@ -195,13 +198,16 @@ export class ProofAcceptance {
       if (answer !== action) return null;
       check(item,from);
       if (!undo) {
-        const fresh = await stage(edit);
-        if (JSON.stringify(fresh) !== JSON.stringify(item.after)) throw stale;
+        progress('Checking project inputs before editing');
+        const fresh = await identity(python,file,env,signal,edit.before,edit.line,edit.replacement);
+        if (fresh.sha !== item.after.sha || fresh.snapshot !== item.after.snapshot ||
+            fresh.environment !== item.after.environment) throw stale;
       }
       await disk(from);
       check(item,from);
       const start = edit.line-1;
       const end = start + remove.split('\n').length-1;
+      progress(undo ? 'Restoring the original proof' : 'Saving the reviewed proof');
       const change = new api.WorkspaceEdit();
       change.replace(uri,new api.Range(start,0,end,document.lineAt(end).text.length),insert);
       if (!await api.workspace.applyEdit(change)) throw new Error('VS Code refused the edit. Review again.');
@@ -220,13 +226,10 @@ export class ProofAcceptance {
     try {
       await disk(saved);
       check(item,saved);
-      // Lake also hashes the on-disk copy in sources/. Bind the saved check
-      // to its own snapshot, comparing source-independent evidence first.
-      const actual = item.applied ? await observe(python,file,env,signal,saved) : expected;
-      const evidence = (observation:Observation)=>JSON.stringify(observation.claims.map(({key,...facts})=>facts));
-      if (actual.sha !== expected.sha || actual.environment !== expected.environment ||
-          evidence(actual) !== evidence(expected)) throw new Error('The saved proof or project differs from the proposal.');
-      const warning = await checkSaved(backend,expected.sha,()=>check(item,saved),actual);
+      if (item.applied) progress('Checking saved project inputs');
+      const bound = item.applied ? expectedSaved(expected,await identity(python,file,env,signal,saved)) : expected;
+      progress('Rechecking ' + expected.claims.length + ' claims in the saved notebook');
+      const warning = await checkSaved(backend,expected.sha,()=>check(item,saved),bound);
       await disk(saved);
       check(item,saved);
       if (warning) throw new Error(warning);
