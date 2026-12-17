@@ -30,7 +30,7 @@
     const check = checkThroughHTML(saved, `Check lines 1–${saved.end_line}`, `Checks the saved file from the start through this declaration. Later claims keep their previous results. Shortcut: r.`, 'inspector');
     return `
       <div class="focus">${reading?.doc ? `<div class="eq">${docHTML(reading.doc)}</div>` : ''}
-        <dl><dt>name</dt><dd>${esc(saved.example === true ? c.label : c.name)}</dd><dt>lines</dt><dd>${cell ? lineLinkHTML(saved.start_line, saved.end_line) : '—'}</dd><dt>result</dt><dd>${currencyText(saved)}</dd><dt>uses</dt><dd class="insp-uses">${!Array.isArray(saved.uses) ? '<span class="muted">not recorded by this check</span>' : saved.uses.length ? `<span class="uses">${useChipsHTML(saved)}</span>` : '—'}</dd></dl></div>
+        <dl><dt>name</dt><dd>${esc(saved.example === true ? c.label : c.name)}</dd><dt>lines</dt><dd>${cell ? lineLinkHTML(saved.start_line, saved.end_line) : '—'}</dd><dt>inputs</dt><dd>${currencyText(saved, {inputsLabelled: true})}</dd><dt>uses</dt><dd class="insp-uses">${!Array.isArray(saved.uses) ? '<span class="muted">not recorded by this check</span>' : saved.uses.length ? `<span class="uses">${useChipsHTML(saved)}</span>` : '—'}</dd></dl></div>
       ${compatibility}${checked}
       ${(workbench.inspectorExtensions || []).map(extension => extension.render?.(c) || '').join('')}
       ${proofGoalsHTML(c)}

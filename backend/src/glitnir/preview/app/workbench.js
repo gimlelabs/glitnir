@@ -697,7 +697,7 @@
   const asRecorded = saved => recorded() && saved.current === true;
   const currencyPillHTML = saved => saved.current === null ? `<span class="pill" data-tone="muted">${saved.input_verification_message ? 'Inputs unverified' : 'Not compared'}</span>` : asRecorded(saved) ? '<span class="pill" data-tone="muted">As recorded</span>' : saved.current ? '' : '<span class="pill" data-tone="amber">Out of date</span>';
   const currencyNoted = saved => saved.current !== true || recorded();
-  const currencyText = saved => (saved.current === null ? (saved.input_verification_message ? 'inputs unverified' : 'not compared') : saved.current ? (recorded() ? 'as recorded' : 'current') : 'out of date') + (saved.not_rechecked ? ' · not rechecked by the last check' : '');
+  const currencyText = (saved, {inputsLabelled = false} = {}) => (saved.current === null ? (saved.input_verification_message ? (inputsLabelled ? 'unverified' : 'inputs unverified') : 'not compared') : saved.current ? (recorded() ? 'as recorded' : 'current') : 'out of date') + (saved.not_rechecked ? ' · not rechecked by the last check' : '');
   const toneOf = c => walkthroughUnchecked() ? statusOf(c).tone : (c.project && !c.project.current ? 'amber' : c.project && asRecorded(c.project) ? 'muted' : statusOf(c).tone);
   // Section summaries count a project result's status and, apart, whether it
   // is out of date.

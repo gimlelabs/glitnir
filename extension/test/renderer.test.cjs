@@ -22,6 +22,8 @@ test('review queue distinguishes unverified provenance from a missing comparison
     const badges = [...d.querySelectorAll('#doc .project-claim .claim-head')].map(header =>
       [...header.querySelectorAll('.pill')].map(pill => pill.textContent));
     assert.deepEqual(badges, [['Kernel checked', 'Inputs unverified'], ['Contains sorry', 'Inputs unverified']]);
+    const inputs = () => [...d.querySelectorAll('#insp .focus dt')].find(term => term.textContent === 'inputs')?.nextElementSibling.textContent;
+    assert.equal(inputs(), 'unverified');
     const lastCheck = d.querySelector('#subline [aria-label="Last check"]');
     const verification = d.querySelector('#subline [aria-label="Current inputs"]');
     assert.match(lastCheck?.textContent || '', /Last check.*1 kernel checked/);
@@ -32,6 +34,7 @@ test('review queue distinguishes unverified provenance from a missing comparison
     assert.match(d.getElementById('doc').textContent, /Inputs unverified/);
     for (const claim of snapshot.project_claims) delete claim.input_verification_message;
     await window.glitnirPoll();
+    assert.equal(inputs(), 'not compared');
     assert.deepEqual(reasons(), ['Not compared', 'Not compared · Contains sorry']);
     assert.deepEqual(window.glitnirWorkbench.UI.data.project_claims.map(claim => claim.status), ['checked', 'admitted']);
   } finally {window.close();}
