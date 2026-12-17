@@ -46,6 +46,7 @@ export async function tryCandidate(python:string, file:string, source_sha256:str
     throw new Error('Unexpected local check result.');
   }
   const {status,message} = reply.result;
-  return status === 'checked' ? 'Passed locally against the saved notebook prefix. No edits made.' :
-    (status === 'rejected' ? 'Rejected locally. ' : 'Local check unavailable. ') + String(message).slice(0,512);
+  if (status === 'checked') return {passed:true, message:'Checked with the saved lines before this theorem. No edits made.'};
+  const reason = status === 'rejected' ? 'Rejected locally. ' : 'Local check unavailable. ';
+  return {passed:false, message:reason + String(message).slice(0,512)};
 }
