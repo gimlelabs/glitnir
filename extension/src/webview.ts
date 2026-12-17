@@ -1,10 +1,10 @@
-import {randomBytes} from 'node:crypto';
+import {createHash, randomBytes} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import * as vscode from 'vscode';
 import {EditorIntegration} from './editor-integrations';
 
 /** Reuse the packaged browser renderer with local resources and a narrow CSP. */
-export function previewHtml(webview: vscode.Webview, media: vscode.Uri, atlasPosition = '', integrations: EditorIntegration[] = []): string {
+export function previewHtml(webview: vscode.Webview, media: vscode.Uri, atlasPosition = '', integrations: EditorIntegration[] = [], starter = false): string {
   const nonce = randomBytes(24).toString('hex');
   const resource = (name: string) => webview.asWebviewUri(vscode.Uri.joinPath(media, name)).toString();
   let html = readFileSync(vscode.Uri.joinPath(media, 'index.html').fsPath, 'utf8');
@@ -23,6 +23,11 @@ export function previewHtml(webview: vscode.Webview, media: vscode.Uri, atlasPos
   }).join('');
   html = html.replace('<!-- extension scripts -->', () => pluginAssets);
   html = html.replace('<!-- host scripts -->', script('bridge.js') + script('review.js') + script('review-tab.js'));
+  if (starter) {
+    const hash = createHash('sha256').update(readFileSync(vscode.Uri.joinPath(media, 'OddSum.lean').fsPath)).digest('hex');
+    html = html.replace('</head>', `<meta name="starter-source" content="${hash}"><link rel="stylesheet" href="${resource('starter.css')}"></head>`);
+    html = html.replace('</body>', script('starter.js') + '</body>');
+  }
   if (atlasPosition) {
     html = html.replace('</head>', () => `<meta name="atlas-position" content="${encodeURIComponent(atlasPosition)}"></head>`);
   }

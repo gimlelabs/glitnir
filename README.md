@@ -23,13 +23,14 @@ theorem addingZero (n : Nat) : n + 0 = n := by
 
 Glitnir runs in local VS Code on macOS and Linux with Python 3.12 or newer.
 Checking and recording proof steps require Lean 4.36.0.
-Try the [starter notebook](https://github.com/gimlelabs/glitnir/tree/main/examples/starter)
-if you need a Lean file.
 
-1. Install [**Glitnir Notebooks**](https://marketplace.visualstudio.com/items?itemName=gimle.glitnirvs) (`gimle.glitnirvs`).
-2. Open a `.lean` file in a trusted workspace. Run **Glitnir: Set Up Environment**
-   from the Command Palette, then choose **Set Up** to install the matching backend.
-3. Right-click the file in Explorer and choose **Open in Glitnir**.
+1. Install [**Glitnir Notebooks**](https://marketplace.visualstudio.com/items?itemName=gimle.glitnirvs).
+2. Choose **Open your first notebook** on the welcome page. To reopen it, press **F1** and run **Glitnir: Welcome**.
+3. Choose a local folder you trust for `OddSum.lean`. Choose **Set Up** if prompted.
+4. Choose **Check** to check the saved proof with Lean. **Full notebook** opens the standard review controls.
+
+Already have a Lean file? Right-click it in Explorer and choose **Open in Glitnir**.
+See the [getting started guide](https://app.gimlelabs.com/getting-started/ide) for setup help.
 
 For manual installation with the VSIX and matching wheel, see the
 [setup guide](https://github.com/gimlelabs/glitnir/blob/main/extension/media/setup.md).

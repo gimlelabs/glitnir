@@ -46,7 +46,7 @@ test('preview tabs deduplicate, restrict dirty-file checks and reject injected r
       const parsed = new URL(value);
       return {scheme: parsed.protocol.slice(0, -1), toString: () => value};
     }},
-    ViewColumn: {One: 1, Beside: 2, Active: -1}, env: {
+    ExtensionMode: {Production:1}, ViewColumn: {One: 1, Beside: 2, Active: -1}, env: {
       clipboard: {writeText: async text => { clipboard = text; }},
       openExternal: async uri => { externalUris.push(uri.toString()); return true; },
     },
@@ -139,7 +139,7 @@ test('preview tabs deduplicate, restrict dirty-file checks and reject injected r
   const positions = new Map();
   const workspaceState = {get: key => positions.get(key), update: (key, value) => positions.set(key, value)};
   const forgotten = [];
-  extension.activate({secrets:{delete:async key=>forgotten.push(key)},extension: {id: 'gimle.glitnirvs'}, workspaceState, globalStorageUri: file(path.join(path.dirname(fixture), "handoff-state")), subscriptions: [], extensionUri: file(path.resolve(__dirname, '../..'))});
+  extension.activate({globalState:{get:()=>undefined},extensionMode:2,secrets:{delete:async key=>forgotten.push(key)},extension: {id: 'gimle.glitnirvs'}, workspaceState, globalStorageUri: file(path.join(path.dirname(fixture), "handoff-state")), subscriptions: [], extensionUri: file(path.resolve(__dirname, '../..'))});
   await commands.get('glitnir.openSettings')();
   assert.deepEqual(editorCommands, [['workbench.action.openSettings', '@ext:gimle.glitnirvs']]);
   const open = commands.get('glitnir.openPreview');

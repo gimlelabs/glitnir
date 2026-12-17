@@ -317,8 +317,9 @@ admission or a previously checked claim regressing blocks the edit.
 Expand **Unchanged unfinished claims** to see what remains.
 
 **Apply and check** asks for confirmation, revalidates the proposal, saves
-the edit and checks the saved file. The confirmation counts the checked
-claims, the removed admission and protected theorems. Review marks stay unchanged. If checking
+the edit and checks the saved file. The confirmation shows the replacement
+and its line number. Proof review shows the claim counts. Review marks stay
+unchanged. If checking
 fails after saving, inspect the file and choose **Retry check**. **Undo proof
 edit** asks before restoring the admission and rechecks the notebook. These
 actions require the same unchanged editor and review session.
@@ -514,8 +515,8 @@ and Lean inputs. Review the goals before sharing. The offline copy cannot rechec
 Open **Proof summary** in the HTML to jump to admissions, skipped checks
 and other results. Ordinary exports omit your protection labels. To include
 them, choose **Review → Baseline and export → Export HTML with protected labels**.
-Missing protected statements appear as a count. Run history and review notes
-stay local.
+Missing protected statements appear as a count. The export omits research goals,
+Odin run links and review notes.
 Export linked notebooks first and into the same folder to preserve their links.
 **More → History** shows recent Git commits and diffs.
 
