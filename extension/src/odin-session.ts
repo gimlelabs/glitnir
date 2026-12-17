@@ -85,9 +85,9 @@ export class OdinSession {
         },'Try proof');
         if (choice !== 'Try proof') return null;
         if (!await current()) throw new Error('Notebook changed. Refresh Review first.');
-        const message = await tryCandidate(python,file,input.sha,candidate,controller.signal,env);
+        const result = await tryCandidate(python,file,input.sha,candidate,controller.signal,env);
         if (!await current()) throw new Error('Notebook changed. Refresh Review first.');
-        return {message};
+        return result;
       }
       let connection = this.connection;
       if (input?.kind === 'ask') {

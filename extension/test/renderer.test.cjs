@@ -8633,7 +8633,8 @@ test('completed Odin trials use the saved digest and keep run details collapsed'
     w.glitnirHost.odinRun=async action=>{
       calls.push(action);
       return action==='open' ? {id:'run1',state:'completed',theorem:'foo',readAt:Date.now(),
-        attempts:[{checkId:'abc',agent:'A',status:'checked',proofPreview:'by rfl'}]} : {message:'Passed locally'};
+        attempts:[{checkId:'abc',agent:'A',status:'checked',proofPreview:'by rfl'}]} : calls.length === 2 ? {passed:true,message:'No edits made.'} :
+        {passed:false,message:'Rejected locally. Passed locally is diagnostic text.'};
     };
     d.querySelector('[data-mode=review]').click();
     const settle=()=>new Promise(resolve=>setTimeout(resolve,30));
@@ -8645,7 +8646,14 @@ test('completed Odin trials use the saved digest and keep run details collapsed'
     assert.equal(panel.querySelector('[data-check=run]').open,false);
     panel.querySelector('[data-trial]').click();
     await settle();
-    assert.match(panel.textContent,/Passed locally/);
+    const success=panel.querySelector('.odin-local-success[role=status]');
+    assert.equal(success.querySelector('[aria-hidden=true]').textContent,'✓');
+    assert.match(success.textContent,/Passed locally.*No edits made/);
+    panel.querySelector('[data-trial]').click();
+    assert.equal(panel.querySelector('.odin-local-success'),null);
+    await settle();
+    assert.match(panel.textContent,/Rejected locally/);
+    assert.equal(panel.querySelector('.odin-local-success'),null);
     assert.deepEqual({...calls[1]},{kind:'trial',id:'run1',checkId:'abc',sha:current.sha256});
   } finally {w.close();}
 });

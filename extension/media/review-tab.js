@@ -385,6 +385,13 @@
     candidate_too_large:'Candidate too large',
   };
 
+  function trialResult(checkId) {
+    if (trial?.checkId !== checkId || trial.sha !== model.after.sha || dirty) return '';
+    if (!trial.passed) return '<p role="status">' + esc(trial.message) + '</p>';
+    return '<p role="status" class="odin-local-success"><span aria-hidden="true">✓</span>' +
+      '<span><strong>Passed locally</strong> ' + esc(trial.message) + '</span></p>';
+  }
+
   function attemptCard(item) {
     const {agent,status,axioms,block,proofPreview,message,verifier} = item;
     const label = odinLabels[status] || 'Unknown';
@@ -399,7 +406,7 @@
       (!odin.project && status === 'checked' && proofPreview && item.checkId ?
         '<button class="secondary" data-trial="' + esc(item.checkId) + '"' + (readingOdin ? ' disabled' : '') + '>' +
         (readingOdin && trial?.checkId === item.checkId ? 'Checking locally…' : 'Try proof locally') + '</button>' +
-        (trial?.checkId === item.checkId && trial.sha === model.after.sha && !dirty ? '<p role="status">' + esc(trial.message) + '</p>' : '') : '') +
+        trialResult(item.checkId) : '') +
       (block ? '<details data-check="' + esc(item.checkId) + '"><summary aria-label="Verification block for ' + esc(agent) + '">Verification block</summary><pre>' + esc(block) + '</pre>' +
         (axioms ? '<p class="muted">Axioms · ' + (axioms.map(esc).join(', ') || 'None reported') + '</p>' : '') +
         (verifier ? '<p class="muted">Verifier · ' + esc(verifier) + '</p>' : '') + '</details>' : '') +
@@ -489,7 +496,7 @@
     try {
       const result = await host.odinRun(action);
       if (id !== odinRequest) return;
-      if (local) trial = result && {...action,message:result.message};
+      if (local) trial = result && {...action,passed:result.passed === true,message:result.message};
       else odin = result;
     } catch (error) {
       if (local && id === odinRequest) trial = {...action,message:error.message};
