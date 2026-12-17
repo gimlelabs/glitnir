@@ -1016,6 +1016,7 @@ def _check_text(
     observed_inputs: Callable[[ProjectSnapshot], None] | None = None,
     stages: StageTimes | None = None,
     job_kind: str = "check",
+    canonical: dict[str, str] | None = None,
 ) -> Checked:
     """Check one LF-normalised source text under a private project snapshot.
 
@@ -1066,7 +1067,15 @@ def _check_text(
         compiled = _compile(check, frozen, read)
         reported = _report(check, frozen, environment, read)
         replayed = _replay(check, frozen, environment, reported)
-        return _observe(frozen, environment, compiled, reported, replayed)
+        result = _observe(frozen, environment, compiled, reported, replayed)
+        if canonical is not None:
+            # Compare across two source snapshots only after checking their
+            # environment identities. Saved proposition keys remain source-bound.
+            for item in reported.theorems:
+                canonical[item["name"]] = hashlib.sha256(
+                    item["canonical"].encode()
+                ).hexdigest()
+        return result
 
 
 def through_line_end(data: bytes, line: int) -> int:
