@@ -170,7 +170,7 @@ export async function readOdin(target: ReturnType<typeof odinTarget>, key: strin
   }
   const pool = attempts.some(a => ['queued','waiting','running'].includes(a.status)) || ['queued','running'].includes(state)
     ? await verificationPool(target.origin,key,signal,fetcher) : undefined;
-  return {pool,id:target.id,origin:target.origin,owner,login,theorem,proposition,state,attempts,project,sourceSha,readAt:Date.now()};
+  return {insertAfter:project ? run.insert_after_line : undefined,pool,id:target.id,origin:target.origin,owner,login,theorem,proposition,state,attempts,project,sourceSha,readAt:Date.now()};
 }
 
 /** Only compare the trusted editor file. A remote path must never select a local file. */
@@ -184,23 +184,54 @@ export async function notebookMatch(run: Awaited<ReturnType<typeof readOdin>>, f
   } catch { return false; }
 }
 
-/** Standalone arithmetic only. Never include a notebook prefix or infer section variables. */
-export function odinGoal(saved: Buffer, selection: {name:unknown; sha:unknown; line:unknown}) {
-  if (sha(saved.toString('utf8').replaceAll('\r\n','\n')) !== selection.sha) throw new Error('Notebook changed. Refresh Review first.');
-  const unsupported = new Error('Ask Odin supports one-line arithmetic goals with at most one Nat binder. Use Leave feedback to copy a handoff.');
-  if (typeof selection.line !== 'number' || !Number.isSafeInteger(selection.line)) throw unsupported;
-  const line = saved.toString('utf8').split(/\r?\n/)[selection.line - 1];
-  const declaration = /^(?:theorem|lemma) +([A-Za-z][A-Za-z0-9_]{0,79}) +(.+)$/.exec(line);
-  if (!declaration || declaration[1] !== selection.name) throw unsupported;
-  const [,theorem,signature] = declaration;
-  const parts = /^(?:\(([a-z]) *: *Nat\) *)?: *([^:]+) :=/.exec(signature);
-  if (!parts) throw unsupported;
-  const [,binder,body] = parts;
-  const expression = body.trim();
-  const arithmetic = binder ? expression.replace(/\b[a-z]\b/g, token => token === binder ? '0' : token) : expression;
-  if (!/^[0-9 ()+*%^=<>≤≥≠∨∧-]+$/.test(arithmetic) || !/[=<>≤≥≠]/.test(arithmetic) || arithmetic.includes('--')) throw unsupported;
-  const proposition = binder ? '∀ ' + binder + ' : Nat, ' + expression : expression;
+type GoalSelection = {name:unknown; sha:unknown; line:unknown};
+
+/** Bound the source excerpt before folding whitespace. Keep the original line numbers for Lean. */
+export function goalHeader(saved:Buffer, selection:GoalSelection, project=false) {
+  const text = saved.toString('utf8').replaceAll('\r\n','\n');
+  if (sha(text) !== selection.sha) throw new Error('Notebook changed. Refresh Review first.');
+  const unsupported = new Error('Use an arithmetic statement with explicit Nat binders. For local definitions, choose Open Odin run… for a matching Lake run or use Leave feedback to copy a handoff.');
+  if (typeof selection.line !== 'number' || !Number.isSafeInteger(selection.line) || selection.line < 1) throw unsupported;
+  const lines = text.split('\n');
+  const start = selection.line-1;
+  let end = start;
+  while (end < lines.length && end-start < 64 && !lines[end].includes(':=')) end++;
+  if (end >= lines.length || end-start >= 64) throw unsupported;
+  const header = lines.slice(start,end+1);
+  if (header.slice(1).some(line=>!/^ +\S/.test(line))) throw unsupported;
+  const declaration = header.join('\n');
+  const signature = declaration.split(':=',1)[0];
+  if (signature.length > 4096 || /--|\/-|\r/.test(signature)) throw unsupported;
+  const flat = signature.replace(/[ \n]+/g,' ').trimEnd();
+  const match = /^(?:theorem|lemma) ([A-Za-z][A-Za-z0-9_]{0,79})(?=[ (:])/.exec(flat);
+  if (!match || match[1] !== selection.name) throw unsupported;
+  const binders:string[] = [];
+  let rest = flat.slice(match[0].length).trimStart();
+  while (rest.startsWith('(')) {
+    const group = /^\(([a-zA-Z][a-zA-Z0-9_]*(?: [a-zA-Z][a-zA-Z0-9_]*)*) ?: ?Nat\)/.exec(rest);
+    if (!group) throw unsupported;
+    binders.push(...group[1].split(' '));
+    rest = rest.slice(group[0].length).trimStart();
+  }
+  if (!rest.startsWith(':') || new Set(binders).size !== binders.length) throw unsupported;
+  const expression = rest.slice(1).trim();
+  const names = new Set(binders);
+  if (project) {
+    for (let i=0;i<start;i++) {
+      const local = /^(?:def|abbrev) +([A-Za-z][A-Za-z0-9_]*)\b/.exec(lines[i]);
+      if (local) names.add(local[1]);
+    }
+  }
+  const arithmetic = expression.replace(/\b[A-Za-z][A-Za-z0-9_]*\b/g,name=>names.has(name)?'0':name);
+  if (!/^[0-9 ()+*%^=<>≤≥≠∨∧-]+$/.test(arithmetic) || !/[=<>≤≥≠]/.test(arithmetic)) throw unsupported;
+  const proposition = binders.length ? '∀ ' + binders.join(' ') + ' : Nat, ' + expression : expression;
   if (proposition.length > 1500) throw unsupported;
+  return {theorem:match[1],proposition,binders,declaration,end};
+}
+
+/** Only the closed arithmetic goal can leave the editor via Ask Odin. */
+export function odinGoal(saved:Buffer, selection:GoalSelection) {
+  const {theorem,proposition} = goalHeader(saved,selection);
   return {theorem,proposition};
 }
 

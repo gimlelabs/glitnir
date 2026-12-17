@@ -137,7 +137,7 @@ export class ProofAcceptance {
   clear() { this.current = undefined; }
 
   async handle(input:{kind:unknown;checkId:unknown;sha:unknown;token:unknown},
-    run:Parameters<typeof proofEdit>[0],context:ProofContext,python:string,env:NodeJS.ProcessEnv,signal:AbortSignal) {
+    run:Parameters<typeof proofEdit>[0],context:ProofContext & {projectMatches():Promise<void>},python:string,env:NodeJS.ProcessEnv,signal:AbortSignal) {
     const {api,uri,guard,backend,progress} = context;
     const file = uri.fsPath;
     const stale = new Error('Notebook, protection or workspace changed. Review again.');
@@ -170,6 +170,7 @@ export class ProofAcceptance {
       check(binding,edit.before);
       progress('2 of 2 · Checking proposed proof across ' + before.claims.length + ' claims');
       const after = await stage(edit);
+      if (run.project) await context.projectMatches();
       await disk(edit.before);
       check(binding,edit.before);
       const result = compareProof(edit,before,after,pins);
@@ -202,6 +203,7 @@ export class ProofAcceptance {
         const fresh = await identity(python,file,env,signal,edit.before,edit.line,edit.replacement);
         if (fresh.sha !== item.after.sha || fresh.snapshot !== item.after.snapshot ||
             fresh.environment !== item.after.environment) throw stale;
+        if (run.project) await context.projectMatches();
       }
       await disk(from);
       check(item,from);

@@ -8780,3 +8780,30 @@ test('Odin proof review shows the exact edit, blocks regressions and only sends 
     assert.equal(panel.querySelector('[data-proof=apply]'),null);
   } finally {w.close();}
 });
+
+test('Lake proof controls require a matching source and show the verified helper',async()=>{
+  const current=projectNotebook(),w=await renderSnapshot(current),d=w.document;
+  try {
+    w.glitnirHost.reviewPoint=async()=>({current,pins:[],reviewed:[]});
+    w.glitnirHost.odinRun=async action=>action.kind==='review' ? {
+      declaration:'theorem foo (a b : Nat) :\n  a + b = b + a := by',line:4,replacement:'  exact helper a b',
+      original:'by\n  intro a\n  intro b\n  exact helper a b',binder:'a b',helpers:['helper'],count:2,
+      rows:[],issues:[],token:'nonce',protectedCount:0,
+    } : {id:'run',state:'completed',theorem:'foo',readAt:Date.now(),sourceSha:current.sha256,
+      project:{name:'demo',path:'Notebook.lean'},matches:action==='refresh',
+      attempts:[{checkId:'abc',agent:'A',status:'checked',proofPreview:'by\n  intro a b\n  exact helper a b'}]};
+    async function click(selector){
+      d.querySelector(selector).click();
+      await new Promise(resolve=>setTimeout(resolve,35));
+    }
+    await click('[data-mode=review]');
+    await click('[data-odin-open]');
+    const panel=d.querySelector('.odin-run');
+    assert.equal(panel.querySelector('[data-trial],[data-review-proof]'),null);
+    await click('[data-odin-refresh]');
+    assert.ok(panel.querySelector('[data-trial]'));
+    await click('[data-review-proof]');
+    assert.match(panel.textContent,/Uses local lemmas · helper/);
+    assert.match(panel.textContent,/already binds a and b/);
+  } finally {w.close();}
+});

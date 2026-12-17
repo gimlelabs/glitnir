@@ -393,7 +393,7 @@
       '<span><strong>Passed locally</strong> ' + esc(trial.message) + '</span></p>';
   }
 
-  function attemptCard(item) {
+  function attemptCard(item,canTry) {
     const {agent,status,axioms,block,proofPreview,message,verifier} = item;
     const label = odinLabels[status] || 'Unknown';
     const reason = status === 'rejected' && axioms?.includes('sorryAx')
@@ -404,7 +404,7 @@
       (proofPreview ? '<pre class="odin-proof">' + esc(proofPreview) + '</pre>' :
         block ? '<p class="muted">Proof preview unavailable. See the verification block below.</p>' : '') +
       (reason && status !== 'checked' ? '<p>' + esc(reason) + '</p>' : '') +
-      (!odin.project && status === 'checked' && proofPreview && item.checkId ?
+      (canTry && status === 'checked' && proofPreview && item.checkId ?
         '<button class="secondary" data-trial="' + esc(item.checkId) + '"' + (readingOdin ? ' disabled' : '') + '>' +
         (readingOdin && trial?.checkId === item.checkId ? 'Checking locally…' : 'Try proof locally') + '</button>' +
         ' <button class="primary" data-review-proof="' + esc(item.checkId) + '"' + (readingOdin ? ' disabled' : '') + '>Review proof</button>' +
@@ -444,7 +444,9 @@
     const diff = result ? '<section><strong>Proposed change · line ' + result.line + '</strong><pre class="proof-diff">' +
       esc(result.declaration) + '\n<span class="removed">−   sorry</span>' +
       result.replacement.split('\n').map(line=>'<span class="added">+ ' + esc(line) + '</span>').join('') + '</pre>' +
-      (result.binder ? '<p class="muted">Skipped “intro ' + esc(result.binder) + '” because the theorem already binds this variable.</p>' : '') +
+      (result.binder ? '<p class="muted">The theorem already binds ' +
+        esc(new Intl.ListFormat('en-GB').format(result.binder.split(' '))) + '. Glitnir omitted the matching introductions.</p>' : '') +
+      (result.helpers?.length ? '<p>Uses local lemmas · ' + result.helpers.map(esc).join(', ') + '</p>' : '') +
       '<details><summary>Original Odin proof</summary><pre>' + esc(result.original) + '</pre></details></section>' : '';
     const impact = result?.rows.length && outcome?.applied !== false ? '<h3>Impact in this notebook</h3><div class="proof-impact"><table><thead><tr><th>Theorem</th><th>Before</th><th>Proposed</th></tr></thead><tbody>' +
       result.rows.map(row=>'<tr><td>' + (row.depth ? '↳ ' : '') + esc(row.name) +
@@ -578,7 +580,7 @@
       (project ? esc(project.name) + ' / ' + esc(project.path) + ' · ' : '') + context + '</p>' +
       (!project && proposition?.startsWith('∀ ') && attempts.some(a => /\bintro \w+/.test(a.proofPreview)) ?
         '<p class="muted">This proof starts with the full goal. Skip the introductory tactic for variables already bound in your theorem.</p>' : '') +
-      '<div class="odin-attempts">' + attempts.map(attemptCard).join('') + '</div>' +
+      '<div class="odin-attempts">' + attempts.map(item=>attemptCard(item,!project || matched)).join('') + '</div>' +
       (attempts.some(a => a.status === 'checked') ?
         '<p>Worker checked means the proposed proof passed separately. If the notebook still uses <code>sorry</code>, it stays Admitted until you replace it and run Check.</p>' : '') +
       (active ? '<p class="muted">' + (pool[odin.pool] || pool.unknown) + ' Refresh to check progress.</p>' : '') +

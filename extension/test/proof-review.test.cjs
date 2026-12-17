@@ -138,3 +138,40 @@ test('saved comparison binds the same canonical expression to the new Lake snaps
   assert.throws(()=>expectedSaved(reviewed,{...saved,environment:'changed'}));
   assert.throws(()=>expectedSaved(reviewed,{...saved,sha:'changed'}));
 });
+
+test('multiline Nat goals preserve declaration, binders and proof offsets',()=>{
+  const {odinGoal}=require('../../dist/odin');
+  const source='import Std\ntheorem sq\n    (left right : Nat)\n    (k : Nat) :\n    left + right + k =\n      left + right + k := by\n  sorry\n';
+  const goal=odinGoal(Buffer.from(source),{name:'sq',line:2,sha:digest(source)});
+  assert.deepEqual(goal,{theorem:'sq',proposition:'∀ left right k : Nat, left + right + k = left + right + k'});
+  const attempt={...run('by\n  intro left right\n  intro k\n  rfl'),...goal};
+  const edit=proofEdit(attempt,'a',Buffer.from(source),digest(source));
+  assert.equal(edit.line,7);
+  assert.equal(edit.start,2);
+  assert.equal(edit.after,source.replace('sorry','rfl'));
+  for(const bad of ['left k right','left right','left k','left right k other']){
+    assert.throws(()=>proofEdit({...attempt,...run('by\n  intro '+bad+'\n  rfl'),...goal},'a',Buffer.from(source),digest(source)));
+  }
+  for(const altered of [source.replace('(k','(left'),source.replace('left +','other +'),
+    source.replace('=','= -- hidden'),source.replace('Nat','Int'),source.replace('left right','left /- note -/ right')]){
+    assert.throws(()=>odinGoal(Buffer.from(altered),{name:'sq',line:2,sha:digest(altered)}));
+  }
+});
+
+test('project proofs bind the helper context, source and insertion point',()=>{
+  const {localCandidate}=require('../../dist/odin-local');
+  const source='def twice (n : Nat) := n + n\ntheorem helper (n : Nat) : twice n = n+n := by rfl\ntheorem sq (a b : Nat) :\n    twice a + b = a + a + b := by\n  sorry\n';
+  const input={...run('by\n  intro a b\n  rw [helper]'),proposition:'∀ a b : Nat, twice a + b = a + a + b',
+    project:{name:'demo'},sourceSha:digest(source),insertAfter:2};
+  const trial=changes=>localCandidate({...input,...changes},'a',Buffer.from(source),digest(source));
+  assert.equal(trial({}).insert_after_line,2);
+  assert.equal(proofEdit(input,'a',Buffer.from(source),digest(source)).after,source.replace('sorry','rw [helper]'));
+  for(const bad of [{project:undefined},{insertAfter:1},{sourceSha:'stale'},{proposition:'True'}]) assert.throws(()=>trial(bad));
+});
+
+test('a later assignment cannot disguise a nested admission as the entire proof',()=>{
+  for(const suffix of ['by have h : True := by','by -- := by']){
+    const nested=text.replace(':= by',':= '+suffix);
+    assert.throws(()=>proofEdit(run(),'a',Buffer.from(nested),digest(nested)),/sorry/);
+  }
+});

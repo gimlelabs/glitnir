@@ -72,9 +72,17 @@ export class OdinSession {
     let submitted: string | undefined;
     const deadline = setTimeout(() => controller.abort(), 360000);
     try {
+      const projectMatches = async () => {
+        const run = this.run;
+        if (run?.project && !await notebookMatch(run,folder,file)) {
+          throw new Error('Lake project, manifest or source changed. Refresh the run before reviewing.');
+        }
+        if (controller.signal.aborted || this.run !== run || !vscode.workspace.isTrusted) throw new Error('Review unavailable.');
+      };
       if (input && ['review','apply','undo','retry'].includes(String(input.kind))) {
         if (!python || !context || !this.run || this.run.id !== input.id) throw new Error('Reopen the Odin run.');
-        return await this.proofs.handle(input,this.run,context,python,env ?? process.env,controller.signal);
+        if (input.kind === 'review' || input.kind === 'apply') await projectMatches();
+        return await this.proofs.handle(input,this.run,{...context,projectMatches},python,env ?? process.env,controller.signal);
       }
       this.proofs.clear();
       if (input?.kind === 'trial') {
@@ -82,9 +90,11 @@ export class OdinSession {
         if (!python || !run || run.id !== input.id || typeof input.sha !== 'string' || dirty()) {
           throw new Error('Save the notebook and refresh before trying this proof.');
         }
+        await projectMatches();
         const saved = await readSaved(file);
         const candidate = localCandidate(run,input.checkId,saved,input.sha);
         const current = async () => {
+          await projectMatches();
           const latest = await readSaved(file);
           return !controller.signal.aborted && vscode.workspace.isTrusted && !dirty() && saved.equals(latest);
         };
