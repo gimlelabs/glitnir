@@ -184,12 +184,13 @@ export function activate(context: vscode.ExtensionContext) {
     if (epoch !== environmentEpoch || shuttingDown) throw new Error('Glitnir settings changed. Open the preview again.');
     if (!vscode.workspace.isTrusted) throw new Error('Trust this workspace before starting Glitnir.');
     if (previews.has(key)) { previews.get(key)!.panel.reveal(); return; }
-    const startServer = (file: string) => new Backend({
-      python: environment.python, cwd, args: ['-I', '-B', '-u', '-m', 'glitnir.notebook', 'serve', file, '--port', '0'],
-      env: {...(environment.processEnv ?? process.env), ...computeEnv, PYTHONUNBUFFERED: '1',
+    const localEnv = {...(environment.processEnv ?? process.env),
         GLITNIR_ELABORATION_TIMEOUT_MS: String(config.get<number>('elaborationTimeoutMs', 600000)),
         // Left unset unless the user chose a value: the backend then sizes the default to the machine.
-        ...(memoryLimitChosen ? {GLITNIR_MEMORY_LIMIT_MB: String(config.get<number>('memoryLimitMb', 16384))} : {})},
+        ...(memoryLimitChosen ? {GLITNIR_MEMORY_LIMIT_MB: String(config.get<number>('memoryLimitMb', 16384))} : {})};
+    const startServer = (file: string) => new Backend({
+      python: environment.python, cwd, args: ['-I', '-B', '-u', '-m', 'glitnir.notebook', 'serve', file, '--port', '0'],
+      env: {...localEnv, ...computeEnv, PYTHONUNBUFFERED: '1'},
       // Project cancellation stops Lean first, then removes its large snapshot.
       shutdownTimeoutMs: 60000,
       log: text => output.append(`[${path.basename(file)}] ${text}`),
@@ -374,7 +375,7 @@ export function activate(context: vscode.ExtensionContext) {
       }
       if (message.type === 'odinRun' && Number.isSafeInteger(message.id)) {
         try {
-          const run = await odin.handle(message.body, cwd, key, dirty);
+          const run = await odin.handle(message.body, cwd, key, dirty, environment.python, localEnv);
           await replyToPreview(message.id, 200, run);
         } catch (error) {
           await replyToPreview(message.id, 400, {error:error instanceof Error ? error.message : 'Odin unavailable.'});

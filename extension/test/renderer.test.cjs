@@ -8591,7 +8591,7 @@ test('Odin shows separate worker attempts without changing Review and drops deta
       return action === 'disconnect' ? null : {
         id:'f1e2d3c4',origin:'https://api.gimlelabs.com',login:'reader',theorem:'foo',state:'completed',
         proposition:'<img src=x>',readAt:Date.now(),matches:false,
-        attempts:[{agent:'First',status:'checked',axioms:[],proofPreview:'by\n  exact h <;> done',block:'<script>bad()</script>'},
+        pool:'offline',attempts:[{agent:'First',status:'checked',axioms:[],proofPreview:'by\n  exact h <;> done',block:'<script>bad()</script>'},
           {agent:'Other',status:'queued'}],
       };
     };
@@ -8610,6 +8610,9 @@ test('Odin shows separate worker attempts without changing Review and drops deta
     assert.equal(panel.querySelector('details').open,false);
     assert.equal(panel.querySelector('details pre').textContent,'<script>bad()</script>');
     assert.match(panel.textContent,/Queued/);
+    assert.match(panel.textContent,/No verification worker/);
+    assert.match(panel.textContent,/Admitted/);
+    assert.match(panel.querySelector('[data-check="run"]').textContent,/f1e2d3c4/);
     assert.match(panel.textContent,/independent|Standalone/);
     assert.equal(panel.querySelector('img,script'),null);
     assert.equal(tab.querySelector('.risk').textContent,risk);
@@ -8619,6 +8622,31 @@ test('Odin shows separate worker attempts without changing Review and drops deta
     await settle();
     assert.deepEqual(calls,['open','refresh','disconnect']);
     assert.equal(panel.textContent,'');
+  } finally {w.close();}
+});
+
+test('completed Odin trials use the saved digest and keep run details collapsed',async()=>{
+  const current=projectNotebook(), w=await renderSnapshot(current), d=w.document;
+  try {
+    w.glitnirHost.reviewPoint=async()=>({current,pins:[],reviewed:[]});
+    const calls=[];
+    w.glitnirHost.odinRun=async action=>{
+      calls.push(action);
+      return action==='open' ? {id:'run1',state:'completed',theorem:'foo',readAt:Date.now(),
+        attempts:[{checkId:'abc',agent:'A',status:'checked',proofPreview:'by rfl'}]} : {message:'Passed locally'};
+    };
+    d.querySelector('[data-mode=review]').click();
+    const settle=()=>new Promise(resolve=>setTimeout(resolve,30));
+    await settle();
+    d.querySelector('[data-odin-open]').click();
+    await settle();
+    const panel=d.querySelector('.odin-run');
+    assert.doesNotMatch(panel.textContent,/Refresh to check progress/);
+    assert.equal(panel.querySelector('[data-check=run]').open,false);
+    panel.querySelector('[data-trial]').click();
+    await settle();
+    assert.match(panel.textContent,/Passed locally/);
+    assert.deepEqual({...calls[1]},{kind:'trial',id:'run1',checkId:'abc',sha:current.sha256});
   } finally {w.close();}
 });
 

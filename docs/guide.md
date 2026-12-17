@@ -219,7 +219,18 @@ to end the connection. You can disconnect from the Command Palette even with uns
 **Refresh** reads the latest results. Each attempt shows the proposed proof
 when Glitnir recognizes Odin’s wrapper. Expand **Verification block** to inspect
 the exact Lean block sent to the worker, including generated declarations.
-One attempt can pass while another is queued.
+**Run details** shows the server, run ID and last refresh. While an attempt is
+pending, **Refresh** also checks your verification workers. An Odin runner proposes
+proofs. A separate Glitnir worker must be connected to verify them.
+
+For a **Worker checked** standalone proof, choose **Try proof locally** and
+confirm. Glitnir checks the full goal with the saved lines before the matching
+theorem in the local Lean sandbox. The declaration must follow at least one
+line and match the arithmetic goal exactly. The trial skips later claims and
+leaves the notebook and check records untouched. If your theorem already binds
+\`n\`, omit the corresponding \`intro n\` when adapting the proof. Replace
+\`sorry\` and run **Check** to update the notebook’s **Admitted** status.
+
 For Lake runs, Glitnir compares the saved file, project-relative path and Lake
 manifest at refresh. Matching those inputs does not establish that the local
 environment or the theorem is unchanged. Standalone runs have no notebook binding.

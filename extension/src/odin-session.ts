@@ -4,6 +4,7 @@ import * as vscode from 'vscode';
 
 import {notebookMatch, odinGoal, odinRequest, odinRunners, odinTarget, production, readOdin, submitOdin} from './odin';
 import {connectOdin} from './odin-key';
+import {localCandidate, tryCandidate} from './odin-local';
 import {readSaved} from './project-claims';
 
 type Selection = {line:unknown; name:unknown; sha:unknown; seconds:unknown};
@@ -36,6 +37,7 @@ export class OdinSession {
   constructor(private readonly development: boolean, private readonly secrets: vscode.SecretStorage) {}
 
   private connection?: {target: ReturnType<typeof odinTarget>; key: string; owner: string};
+  private run?: Awaited<ReturnType<typeof readOdin>>;
   private pending?: AbortController;
   private readonly retries = new Map<string,string>();
   private disposed = false;
@@ -48,12 +50,13 @@ export class OdinSession {
   disconnect() {
     this.pending?.abort();
     this.connection = undefined;
+    this.run = undefined;
   }
 
-  async handle(action: unknown, folder: string, file: string, dirty:()=>boolean) {
+  async handle(action: unknown, folder: string, file: string, dirty:()=>boolean, python?:string, env?:NodeJS.ProcessEnv) {
     if (action === 'disconnect') { this.disconnect(); return null; }
     if (this.pending || this.disposed || !vscode.workspace.isTrusted) throw new Error('Odin is unavailable.');
-    const input = action && typeof action === 'object' ? action as Selection & {kind:unknown} : undefined;
+    const input = action && typeof action === 'object' ? action as Selection & {kind:unknown; id:unknown; checkId:unknown} : undefined;
     const goal = async () => {
       const saved = await readSaved(file);
       if (dirty()) throw new Error('Save your Lean edits before asking Odin.');
@@ -66,6 +69,26 @@ export class OdinSession {
     let submitted: string | undefined;
     const deadline = setTimeout(() => controller.abort(), 360000);
     try {
+      if (input?.kind === 'trial') {
+        const run = this.run;
+        if (!python || !run || run.id !== input.id || typeof input.sha !== 'string' || dirty()) {
+          throw new Error('Save the notebook and refresh before trying this proof.');
+        }
+        const saved = await readSaved(file);
+        const candidate = localCandidate(run,input.checkId,saved,input.sha);
+        const current = async () => {
+          const latest = await readSaved(file);
+          return !controller.signal.aborted && vscode.workspace.isTrusted && !dirty() && saved.equals(latest);
+        };
+        const choice = await vscode.window.showWarningMessage('Try ' + candidate.theorem + ' locally?', {
+          modal:true, detail:'Run the agent’s Lean code in the local sandbox using the saved lines before this theorem. No edits or uploads. Later claims will not be checked.',
+        },'Try proof');
+        if (choice !== 'Try proof') return null;
+        if (!await current()) throw new Error('Notebook changed. Refresh Review first.');
+        const message = await tryCandidate(python,file,input.sha,candidate,controller.signal,env);
+        if (!await current()) throw new Error('Notebook changed. Refresh Review first.');
+        return {message};
+      }
       let connection = this.connection;
       if (input?.kind === 'ask') {
         if (connection) throw new Error('Disconnect the current run first.');
@@ -125,11 +148,13 @@ export class OdinSession {
         if (connection.owner && connection.owner !== run.owner) throw new Error('Gimle account changed. Reconnect to Odin.');
         const matches = await notebookMatch(run, folder, file);
         if (controller.signal.aborted || !vscode.workspace.isTrusted) return null;
+        this.run = run;
         this.connection = {...connection, owner:run.owner};
         const {owner, ...view} = run;
         return {...view, matches};
       } finally { clearTimeout(timer); }
     } catch (error) {
+      if (input?.kind === 'trial') throw error;
       this.disconnect();
       if (submitted) throw new Error('Odin accepted run ' + submitted + '. Use Open Odin run to reconnect. Do not start another run.');
       throw error;
