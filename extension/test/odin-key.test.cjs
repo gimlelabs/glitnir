@@ -235,3 +235,31 @@ test('proof progress belongs only to its pending request',async()=>{
   receive({data:{type:'proofProgress',id,phase:'late'}});
   assert.deepEqual(phases,['Checking 263 claims']);
 });
+
+test('review cancellation token is single-use and cannot stop a later review',async()=>{
+  fake.CancellationTokenSource=class {cancel(){} dispose(){}};
+  Module._load=function(name,...args){return name==='vscode'?fake:original.call(this,name,...args);};
+  let session;
+  try {session=new (require('../../dist/odin-session').OdinSession)(false,{});}
+  finally {Module._load=original;}
+  session.run={id:'run'};
+  session.proofs.handle=async(_input,_run,context,_python,_env,signal)=>{
+    context.progress('checking');
+    await new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}));
+    throw Error('aborted');
+  };
+  const cancel=token=>session.handle({kind:'cancelReview',token});
+  let previous='wrong';
+  for(let i=0;i<2;i++){
+    let ready;
+    const token=new Promise(resolve=>{ready=resolve;});
+    const pending=session.handle({kind:'review',id:'run'},'','','','python',{},
+      {progress:(_phase,id)=>ready(id)});
+    const current=await token;
+    assert.equal(await cancel(previous),false);
+    assert.equal(await cancel(current),true);
+    assert.equal(await cancel(current),false);
+    assert.deepEqual(await pending,{cancelled:true});
+    previous=current;
+  }
+});

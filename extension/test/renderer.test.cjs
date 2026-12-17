@@ -22,6 +22,8 @@ test('review queue distinguishes unverified provenance from a missing comparison
     const badges = [...d.querySelectorAll('#doc .project-claim .claim-head')].map(header =>
       [...header.querySelectorAll('.pill')].map(pill => pill.textContent));
     assert.deepEqual(badges, [['Kernel checked', 'Inputs unverified'], ['Contains sorry', 'Inputs unverified']]);
+    const inputs = () => [...d.querySelectorAll('#insp .focus dt')].find(term => term.textContent === 'inputs')?.nextElementSibling.textContent;
+    assert.equal(inputs(), 'unverified');
     const lastCheck = d.querySelector('#subline [aria-label="Last check"]');
     const verification = d.querySelector('#subline [aria-label="Current inputs"]');
     assert.match(lastCheck?.textContent || '', /Last check.*1 kernel checked/);
@@ -32,6 +34,7 @@ test('review queue distinguishes unverified provenance from a missing comparison
     assert.match(d.getElementById('doc').textContent, /Inputs unverified/);
     for (const claim of snapshot.project_claims) delete claim.input_verification_message;
     await window.glitnirPoll();
+    assert.equal(inputs(), 'not compared');
     assert.deepEqual(reasons(), ['Not compared', 'Not compared · Contains sorry']);
     assert.deepEqual(window.glitnirWorkbench.UI.data.project_claims.map(claim => claim.status), ['checked', 'admitted']);
   } finally {window.close();}
@@ -8782,5 +8785,76 @@ test('Odin proof review shows the exact edit, blocks regressions and only sends 
     assert.deepEqual({...calls.at(-1)},{kind:'apply',id:'run1',token:'nonce'});
     w.dispatchEvent(new w.MessageEvent('message',{data:{type:'protectedTheorems',pins:[{name:'bar'}]}}));
     assert.equal(panel.querySelector('[data-proof=apply]'),null);
+  } finally {w.close();}
+});
+
+test('Lake proof controls require a matching source and show the verified helper',async()=>{
+  const current=projectNotebook(),w=await renderSnapshot(current),d=w.document;
+  try {
+    w.glitnirHost.reviewPoint=async()=>({current,pins:[],reviewed:[]});
+    w.glitnirHost.odinRun=async action=>action.kind==='review' ? {
+      declaration:'theorem foo (a b : Nat) :\n  a + b = b + a := by',line:4,replacement:'  exact helper a b',
+      original:'by\n  intro a\n  intro b\n  exact helper a b',binder:'a b',helpers:['helper'],count:2,
+      rows:[],issues:[],token:'nonce',protectedCount:0,
+    } : {id:'run',state:'completed',theorem:'foo',readAt:Date.now(),sourceSha:current.sha256,
+      project:{name:'demo',path:'Notebook.lean'},matches:action==='refresh',
+      attempts:[{checkId:'abc',agent:'A',status:'checked',proofPreview:'by\n  intro a b\n  exact helper a b'}]};
+    async function click(selector){
+      d.querySelector(selector).click();
+      await new Promise(resolve=>setTimeout(resolve,35));
+    }
+    await click('[data-mode=review]');
+    await click('[data-odin-open]');
+    const panel=d.querySelector('.odin-run');
+    assert.equal(panel.querySelector('[data-trial],[data-review-proof]'),null);
+    await click('[data-odin-refresh]');
+    assert.ok(panel.querySelector('[data-trial]'));
+    await click('[data-review-proof]');
+    assert.match(panel.textContent,/Uses local lemmas · helper/);
+    assert.match(panel.textContent,/already binds a and b/);
+  } finally {w.close();}
+});
+
+test('cancel only a pending review, retry and show the verified saved result',async()=>{
+  const current=projectNotebook(),w=await renderSnapshot(current),d=w.document;
+  try {
+    let late,finish,attempt=0;
+    w.glitnirHost.reviewPoint=async()=>({current,pins:[],reviewed:[]});
+    w.glitnirHost.odinRun=async (action,progress)=>{
+      if(action==='open') return {id:'run',state:'completed',theorem:'foo',readAt:Date.now(),
+        attempts:[{checkId:'abc',agent:'A',status:'checked',proofPreview:'by rfl'}]};
+      if(action.kind==='cancelReview'){
+        assert.equal(action.token,'cancel-this');
+        late();
+        return true;
+      }
+      if(action.kind==='apply') return {verified:true,applied:true,sha:current.sha256};
+      if(!attempt++){
+        late=()=>progress("Checking proposed proof","cancel-this");
+        progress('Checking saved notebook','cancel-this');
+        return new Promise(resolve=>{finish=resolve;});
+      }
+      return {line:10,declaration:'theorem foo : True := by',replacement:'  rfl',original:'by rfl',
+        token:'apply-this',issues:[],count:263,protectedCount:1,rows:[]};
+    };
+    async function click(selector){
+      d.querySelector(selector).click();
+      await new Promise(resolve=>setTimeout(resolve,45));
+    }
+    await click('[data-mode=review]');
+    await click('[data-odin-open]');
+    await click('[data-review-proof]');
+    await click('[data-proof=cancel]');
+    const panel=d.querySelector('.odin-run');
+    assert.equal(panel.querySelector("[data-proof=cancel]"),null);
+    finish({cancelled:true});
+    await new Promise(resolve=>setTimeout(resolve,45));
+    assert.match(panel.textContent,/Review cancelled/);
+    assert.equal(panel.querySelector('[data-proof=apply]'),null);
+    await click('[data-proof=review]');
+    assert.equal(panel.querySelector('[data-proof=cancel]'),null);
+    await click('[data-proof=apply]');
+    assert.match(d.querySelector('.odin-run').textContent,/263 claims checked.*1 admission removed.*1 protected theorem preserved/);
+    assert.ok(d.querySelector('[data-proof=undo]'));
   } finally {w.close();}
 });

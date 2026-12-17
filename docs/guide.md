@@ -184,11 +184,14 @@ active connections. Revoke the key in Gimle Setup to disable it everywhere.
 
 ### Ask Odin for a proof
 
-Select a theorem in **Review** and choose **Ask Odin…**. This first version
-supports one-line arithmetic statements with a simple name and at most one
-single-letter natural number argument, such as `theorem square (n : Nat) : n * n ≥ 0 := by`.
-For goals that need imports, local definitions or more binders, use **Leave feedback**
-to copy a handoff.
+Select a theorem in **Review** and choose **Ask Odin…**. Arithmetic statements
+can span several lines and use explicit natural number arguments such as
+`(a b : Nat)` or `(left : Nat) (right : Nat)`. Glitnir closes the goal over
+these arguments in order. Check that the preview matches your intention.
+
+Standalone requests omit local definitions and lemmas. If the proof needs
+them, choose **Open Odin run…** for an existing Lake run or use **Leave
+feedback** to copy a handoff.
 
 Check the standalone goal and choose 5–300 seconds per agent. Select
 **Choose agents…** and sign in if prompted. Glitnir finds your
@@ -223,7 +226,7 @@ the exact Lean block sent to the worker, including generated declarations.
 pending, **Refresh** also checks your verification workers. An Odin runner proposes
 proofs. A separate Glitnir worker must be connected to verify them.
 
-For a **Worker checked** standalone proof, choose **Try proof locally** and
+For a **Worker checked** standalone or matching Lake proof, choose **Try proof locally** and
 confirm. Glitnir checks the full goal with the saved lines before the matching
 theorem in the local Lean sandbox. The declaration must follow at least one
 line and match the arithmetic goal exactly. The trial skips later claims and
@@ -232,10 +235,19 @@ leaves the notebook and check records untouched.
 ### Review and apply an Odin proof
 
 Choose **Review proof** to compare the saved notebook with the proposed edit.
-This works in a locally checked Lake project for simple standalone arithmetic
-proofs. The matching theorem must end in `:= by` followed by a line containing
-only two spaces and `sorry`. If the theorem already binds `n`, Glitnir shows
-why it skips the matching `intro n`.
+The declaration must end in `:= by` followed by a line containing only
+two spaces and `sorry`. Glitnir preserves the statement and removes matching
+`intro` steps for arguments the theorem already binds. The preview lists
+local lemmas used by the proposed proof.
+
+For an existing Lake run, Glitnir requires the same saved source, relative
+file path, manifest and insertion point immediately before the theorem.
+The goal may refer to a definition from earlier in that file. Glitnir
+checks the proof locally with those earlier declarations in scope.
+
+During either local review check, **Cancel review** leaves the file unchanged.
+You can review the same attempt again. Cancelling a local review does not
+stop a remote Odin run.
 
 Inspect the diff and the dependent theorems. Glitnir checks both versions in
 the local sandbox, compares every canonical Lean statement and checks all
@@ -243,7 +255,8 @@ protected statements against their pins. Every proposed claim must pass
 kernel checking, including claims outside the affected chain.
 
 **Apply and check** asks for confirmation, revalidates the proposal, saves
-the edit and checks the saved file. Review marks stay unchanged. If checking
+the edit and checks the saved file. The confirmation counts the checked
+claims, the removed admission and protected theorems. Review marks stay unchanged. If checking
 fails after saving, inspect the file and choose **Retry check**. **Undo proof
 edit** asks before restoring the admission and rechecks the notebook. These
 actions require the same unchanged editor and review session.

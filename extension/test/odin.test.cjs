@@ -152,7 +152,7 @@ test('Ask Odin closes a simple Nat binder and refuses stale or ambiguous source'
   assert.throws(()=>goal('/-!\ntheorem square : 1 = 2 := by sorry\n-/\ntheorem square\n : True := by trivial',undefined,4),/handoff/);
   assert.throws(()=>goal(source,sha('old')),/changed/);
   for(const text of [source.replace('n * n','nn'),source.replace('n * n','n2'),source.replace('n * n','oddSum n'),source.replace('Nat','Real'),
-    source.replace('n * n','n\n * n'),source.replace('n * n','n -- hidden'),source.replace('n * n','2'.repeat(1501))]){
+    source.replace('n * n','n\n* n'),source.replace('n * n','n -- hidden'),source.replace('n * n','2'.repeat(1501))]){
     assert.throws(()=>goal(text),/handoff/);
   }
   assert.equal(goal('lemma square : 1 + 1 = 2 := by decide',undefined,1).proposition,'1 + 1 = 2');
