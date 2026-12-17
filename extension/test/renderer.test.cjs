@@ -8814,3 +8814,47 @@ test('Lake proof controls require a matching source and show the verified helper
     assert.match(panel.textContent,/already binds a and b/);
   } finally {w.close();}
 });
+
+test('cancel only a pending review, retry and show the verified saved result',async()=>{
+  const current=projectNotebook(),w=await renderSnapshot(current),d=w.document;
+  try {
+    let late,finish,attempt=0;
+    w.glitnirHost.reviewPoint=async()=>({current,pins:[],reviewed:[]});
+    w.glitnirHost.odinRun=async (action,progress)=>{
+      if(action==='open') return {id:'run',state:'completed',theorem:'foo',readAt:Date.now(),
+        attempts:[{checkId:'abc',agent:'A',status:'checked',proofPreview:'by rfl'}]};
+      if(action.kind==='cancelReview'){
+        assert.equal(action.token,'cancel-this');
+        late();
+        return true;
+      }
+      if(action.kind==='apply') return {verified:true,applied:true,sha:current.sha256};
+      if(!attempt++){
+        late=()=>progress("Checking proposed proof","cancel-this");
+        progress('Checking saved notebook','cancel-this');
+        return new Promise(resolve=>{finish=resolve;});
+      }
+      return {line:10,declaration:'theorem foo : True := by',replacement:'  rfl',original:'by rfl',
+        token:'apply-this',issues:[],count:263,protectedCount:1,rows:[]};
+    };
+    async function click(selector){
+      d.querySelector(selector).click();
+      await new Promise(resolve=>setTimeout(resolve,45));
+    }
+    await click('[data-mode=review]');
+    await click('[data-odin-open]');
+    await click('[data-review-proof]');
+    await click('[data-proof=cancel]');
+    const panel=d.querySelector('.odin-run');
+    assert.equal(panel.querySelector("[data-proof=cancel]"),null);
+    finish({cancelled:true});
+    await new Promise(resolve=>setTimeout(resolve,45));
+    assert.match(panel.textContent,/Review cancelled/);
+    assert.equal(panel.querySelector('[data-proof=apply]'),null);
+    await click('[data-proof=review]');
+    assert.equal(panel.querySelector('[data-proof=cancel]'),null);
+    await click('[data-proof=apply]');
+    assert.match(d.querySelector('.odin-run').textContent,/263 claims checked.*1 admission removed.*1 protected theorem preserved/);
+    assert.ok(d.querySelector('[data-proof=undo]'));
+  } finally {w.close();}
+});

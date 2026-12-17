@@ -245,13 +245,18 @@ file path, manifest and insertion point immediately before the theorem.
 The goal may refer to a definition from earlier in that file. Glitnir
 checks the proof locally with those earlier declarations in scope.
 
+During either local review check, **Cancel review** leaves the file unchanged.
+You can review the same attempt again. Cancelling a local review does not
+stop a remote Odin run.
+
 Inspect the diff and the dependent theorems. Glitnir checks both versions in
 the local sandbox, compares every canonical Lean statement and checks all
 protected statements against their pins. Every proposed claim must pass
 kernel checking, including claims outside the affected chain.
 
 **Apply and check** asks for confirmation, revalidates the proposal, saves
-the edit and checks the saved file. Review marks stay unchanged. If checking
+the edit and checks the saved file. The confirmation counts the checked
+claims, the removed admission and protected theorems. Review marks stay unchanged. If checking
 fails after saving, inspect the file and choose **Retry check**. **Undo proof
 edit** asks before restoring the admission and rechecks the notebook. These
 actions require the same unchanged editor and review session.

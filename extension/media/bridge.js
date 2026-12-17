@@ -31,7 +31,7 @@
   window.addEventListener('message', event => {
     const message = event.data;
     if (message.type === 'proofProgress' && typeof message.phase === 'string') {
-      pending.get(message.id)?.progress?.(message.phase);
+      pending.get(message.id)?.progress?.(message.phase,message.cancelToken);
     } else if (message.type === 'response') {
       const item = pending.get(message.id);
       if (item) { clearTimeout(item.timeout); pending.delete(message.id); item.resolve(message); }

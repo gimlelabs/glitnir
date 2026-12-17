@@ -121,7 +121,7 @@ export async function acceptDecision(api: EditorApi, document: vscode.TextDocume
 
 export interface ProofContext {
   api:typeof vscode; uri:vscode.Uri; backend:Pick<Backend,'request'>;
-  progress(phase:string):void;
+  progress(phase:string,cancelToken?:string):void;
   guard():void; guardPreview():void; pins():ProtectedTheorem[];
 }
 

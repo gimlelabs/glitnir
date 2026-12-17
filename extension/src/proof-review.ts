@@ -17,16 +17,25 @@ export function proofEdit(run:Parameters<typeof localProof>[0], checkId:unknown,
   const before = saved.toString().replaceAll('\r\n','\n');
   const lines = before.split('\n');
   if (!/^:= +by *$/.test(declaration.slice(declaration.indexOf(':='))) || lines[end+1] !== '  sorry') {
-    throw new Error('Review needs a theorem ending in “:= by” followed by a single indented sorry.');
+    throw new Error('Automatic review replaces only a single sorry indented two spaces after “:= by”. Compare this proof manually in Source.');
   }
   const [by,...steps] = original.split('\n');
   const introduced:string[] = [];
   while (steps[0]?.startsWith('  intro ')) introduced.push(...steps.shift()!.slice(8).split(' '));
   const binder = binders.join(' ');
-  if (by !== 'by' || introduced.join(' ') !== binder || !steps.length ||
-      steps.some(step => !/^  (?:rw|have|rcases|rfl|omega|decide|simp|exact|apply|norm_num)\b[ a-zA-Z0-9_.,()[\]:+*%^=<>≤≥≠∨∧|;-]*$/u.test(step) ||
-        /--|\b(?:sorry|admit|axiom|unsafe|run_tac|native_decide|by_elab)\b/.test(step))) {
-    throw new Error('This proof needs manual review. Only simple arithmetic tactics with matching binders can be applied.');
+  if (by !== 'by' || !steps.length) {
+    throw new Error('Automatic review needs a tactic proof starting with “by” on its own line. Try proof locally or adapt it in Source.');
+  }
+  if (introduced.join(' ') !== binder) {
+    throw new Error((binder ? 'Expected “intro ' + binder + '” in declaration order.' : 'The theorem has no matching arguments for intro.') +
+      ' Check the argument names and adapt the proof manually in Source.');
+  }
+  if (steps.some(step=>/\b(?:sorry|admit|axiom)\b/.test(step))) {
+    throw new Error('The proof contains an admission or axiom. Ask for a complete proof before applying it.');
+  }
+  if (steps.some(step => !/^  (?:rw|have|rcases|rfl|omega|decide|simp|exact|apply|norm_num)\b[ a-zA-Z0-9_.,()[\]:+*%^=<>≤≥≠∨∧|;-]*$/u.test(step) ||
+        /--|\b(?:unsafe|run_tac|native_decide|by_elab)\b/.test(step))) {
+    throw new Error('This tactic or indentation is outside the supported arithmetic subset. Choose Try proof locally and inspect the proof in Source.');
   }
   const replacement = steps.join('\n');
   lines[end+1] = replacement;
@@ -37,15 +46,30 @@ async function requestObservation(identityOnly:boolean,python:string,file:string
   saved:string, line=0, replacement='') {
   const sha = digest(saved);
   const output = await new Promise<string>((resolve,reject)=>{
+    signal.throwIfAborted();
+    let force:NodeJS.Timeout|undefined;
+    let writeFailed = false;
     const child = execFile(python,['-I','-B','-m','glitnir.service.proof_review',file],
-      {signal,timeout:300000,maxBuffer:16*1024*1024,
+      {maxBuffer:16*1024*1024,
         env:{...env,GLITNIR_EXECUTION_BACKEND:'local',GLITNIR_UNSANDBOXED:'0'}},(error,out)=>{
-        if (error?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
+        clearTimeout(deadline);
+        clearTimeout(force);
+        signal.removeEventListener('abort',cancel);
+        if (signal.aborted) reject(new Error('Local check stopped.'));
+        else if (error?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
           reject(new Error('The local proof report exceeds the 16 MiB review limit.'));
-        } else if (error) reject(new Error('Local review stopped. Check the matching Glitnir backend is installed.'));
+        } else if (error || writeFailed || force) reject(new Error('Local review stopped. Check the matching Glitnir backend is installed.'));
         else resolve(out);
       });
-    child.stdin?.on('error',reject);
+    // Wait for the checker to release the Lean slot and its snapshot before retry.
+    const cancel = ()=>{
+      if (force) return;
+      force = setTimeout(()=>child.kill('SIGKILL'),5000);
+      child.kill('SIGTERM');
+    };
+    const deadline = setTimeout(cancel,300000);
+    signal.addEventListener('abort',cancel,{once:true});
+    child.stdin?.on('error',()=>{writeFailed = true;});
     child.stdin?.end(JSON.stringify({sha,line,replacement,identityOnly}));
   });
   const result = JSON.parse(output);

@@ -433,14 +433,14 @@
     const {result,error,busy,outcome} = p;
     const stale = !busy && (dirty || (outcome?.sha ?? p.sha) !== model.after.sha || p.pins !== JSON.stringify(pins));
     const blocked = error || stale || result?.issues.length || !result?.token;
-    const title = busy || (error ? 'Review stopped' : stale ? 'Review out of date' : outcome ?
+    const title = busy || (p.cancelled ? 'Review cancelled' : error ? 'Review stopped' : stale ? 'Review out of date' : outcome ?
       (outcome.applied ? 'Proof saved' : 'Admission restored') + (outcome.verified ? ' · rechecked' : ' · check incomplete') :
       blocked ? 'Apply blocked' : '✓ Ready to apply');
     const control = (kind,label,secondary=false)=>'<button data-proof="'+kind+'"'+(secondary?' class="secondary"':' class="primary"')+'>'+label+'</button>';
-    const controls = busy ? '' : error || stale ? control('review','Review again') :
+    const controls = busy ? (p.cancelToken ? control('cancel','Cancel review',true) : '') : p.cancelled || error || stale ? control('review','Review again') :
       outcome ? (!outcome.verified ? control('retry','Retry check') : '') + (outcome.applied ? control('undo','Undo proof edit',true) : '') :
       blocked ? '' : control('apply','Apply and check');
-    const problems = busy ? [] : error ? [error] : outcome?.message ? [outcome.message] : stale ? ['Save your changes and review again.'] : result?.issues || [];
+    const problems = busy ? [] : p.cancelled ? ['No changes made.'] : error ? [error] : outcome?.message ? [outcome.message] : stale ? ['Save your changes and review again.'] : result?.issues || [];
     const diff = result ? '<section><strong>Proposed change · line ' + result.line + '</strong><pre class="proof-diff">' +
       esc(result.declaration) + '\n<span class="removed">−   sorry</span>' +
       result.replacement.split('\n').map(line=>'<span class="added">+ ' + esc(line) + '</span>').join('') + '</pre>' +
@@ -457,8 +457,11 @@
     panel.innerHTML = '<div class="odin-line"><strong>Proof review · ' + esc(odin.theorem) + '</strong>' +
       (busy ? '' : control('back','Back to Odin',true)) + '</div><div class="proof-columns">' + diff +
       '<section class="proof-verdict"><strong role="status" class="odin-label ' +
-      (busy ? '' : problems.length ? 'negative':'positive') + '">' + esc(title) + '</strong>' +
+      (busy || p.cancelled ? '' : problems.length ? 'negative':'positive') + '">' + esc(title) + '</strong>' +
       (busy ? '<span role="timer" aria-live="off" class="muted proof-elapsed">' + elapsed(p) + '</span>' : '') +
+      (!busy && !stale && !error && outcome?.applied && outcome.verified ?
+        '<p>' + result.count + (result.count === 1 ? ' claim' : ' claims') + ' checked · 1 admission removed · ' +
+        (result.protectedCount ? result.protectedCount + (result.protectedCount === 1 ? ' protected theorem' : ' protected theorems') + ' preserved' : 'No protected theorems') + '</p>' : '') +
       (!busy && result && !blocked && !outcome ? '<p>All ' + result.count + ' canonical statements match. All proposed claims passed kernel checks.</p><p>' +
         result.protectedCount + ' protected · project inputs unchanged</p><p class="muted">Saves this notebook and rechecks it. Review marks stay unchanged.</p>' : '') +
       '<div class="proof-issues">' + problems.map(reason=>'<p>'+esc(reason)+'</p>').join('') + '</div>' +
@@ -471,6 +474,23 @@
   }
 
   async function proofAction(kind,checkId) {
+    if (kind === 'cancel' && proposal?.cancelToken) {
+      const p = proposal;
+      const token = p.cancelToken;
+      p.cancelToken = undefined;
+      p.cancelling = true;
+      p.busy = 'Cancelling review…';
+      showOdin();
+      try {
+        if (!await host.odinRun({kind:'cancelReview',token})) throw new Error('Review ended.');
+      } catch {
+        if (p === proposal && p.busy) {
+          p.busy = 'Could not cancel. Waiting for the local check…';
+          showOdin();
+        }
+      }
+      return;
+    }
     if (readingOdin) return;
     if (kind === 'back') {
       proposal = undefined;
@@ -492,10 +512,14 @@
     },1000);
     try {
       const action = kind === 'review' ? {kind,id:odin.id,checkId,sha:p.sha} : {kind,id:odin.id,token:p.result.token};
-      const reply = await host.odinRun(action,phase=>{
-        if (id !== odinRequest || !p.busy) return;
+      const reply = await host.odinRun(action,(phase,cancelToken)=>{
+        if (id !== odinRequest || !p.busy || p.cancelling) return;
         p.started ??= Date.now();
         p.busy = phase;
+        if (kind === 'review' && cancelToken && p.cancelToken !== cancelToken) {
+          p.cancelToken = cancelToken;
+          showOdin();
+        }
         const clock = find('.proof-elapsed');
         if (clock) clock.textContent = elapsed(p);
         const status = find('.proof-verdict [role=status]');
@@ -504,6 +528,7 @@
       if (id !== odinRequest) return;
       if (kind === 'review') {
         if (!reply) proposal = undefined;
+        else if (reply.cancelled) p.cancelled = true;
         else p.result = reply;
       } else if (reply) {
         p.outcome = reply;
@@ -515,6 +540,7 @@
       clearInterval(timer);
       if (id === odinRequest) {
         readingOdin = false;
+        p.cancelToken = undefined;
         p.busy = '';
         showOdin();
         (find('[data-proof=apply]') || find('[data-proof=back]') || find('[data-review-proof]'))?.focus({preventScroll:true});

@@ -2,9 +2,12 @@
 
 import hashlib
 import json
+import signal
 import sys
 import threading
+import time
 from pathlib import Path
+from types import FrameType
 
 from glitnir.lean.environment import MAX_SOURCE_BYTES
 from glitnir.lean.project import describe_project, read_regular
@@ -23,9 +26,16 @@ def digest(text: str) -> str:
 
 
 def review(
-    source: Path, sha: str, line: int, replacement: str, *, identity_only: bool = False
+    source: Path,
+    sha: str,
+    line: int,
+    replacement: str,
+    *,
+    identity_only: bool = False,
+    cancel: threading.Event | None = None,
 ) -> dict[str, object]:
     """Replay the saved file or a single in-memory substitution without saving."""
+    cancel = cancel or threading.Event()
     saved = read_regular(source, MAX_SOURCE_BYTES)
     text = saved.decode().replace("\r\n", "\n")
     if digest(text) != sha:
@@ -48,7 +58,7 @@ def review(
             source,
             text,
             saved_sha256=sha,
-            cancel=threading.Event(),
+            cancel=cancel,
             progress=lambda _: None,
         ) as (_, environment, frozen):
             inputs_id = frozen.snapshot.environment_identity
@@ -74,7 +84,7 @@ def review(
         source,
         text,
         saved_sha256=sha,
-        cancel=threading.Event(),
+        cancel=cancel,
         progress=lambda _: None,
         job_kind="candidate",
         canonical=canonical,
@@ -112,6 +122,22 @@ def review(
 
 def main() -> None:
     """Read one bounded request from the trusted extension host."""
+    cancel = threading.Event()
+    stopping = False
+
+    def stop(_signum: int, _frame: FrameType | None) -> None:
+        """Avoid re-entering the event lock if interrupted during wait."""
+        nonlocal stopping
+        stopping = True
+
+    def relay_stop() -> None:
+        """Notify the snapshot and Lean workers outside the signal handler."""
+        while not stopping:
+            time.sleep(0.05)
+        cancel.set()
+
+    signal.signal(signal.SIGTERM, stop)
+    threading.Thread(target=relay_stop, daemon=True).start()
     try:
         request = json.loads(sys.stdin.buffer.read(256000))
         result = review(
@@ -119,6 +145,7 @@ def main() -> None:
             request["sha"],
             request["line"],
             request["replacement"],
+            cancel=cancel,
             identity_only=request.get("identityOnly") is True,
         )
     except (OSError, ValueError, RecursionError, SandboxUnavailable) as error:

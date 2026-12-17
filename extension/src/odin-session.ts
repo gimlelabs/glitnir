@@ -41,6 +41,7 @@ export class OdinSession {
   private connection?: {target: ReturnType<typeof odinTarget>; key: string; owner: string};
   private run?: Awaited<ReturnType<typeof readOdin>>;
   private pending?: AbortController;
+  private reviewToken?: string;
   private readonly retries = new Map<string,string>();
   private disposed = false;
 
@@ -58,8 +59,14 @@ export class OdinSession {
 
   async handle(action: unknown, folder: string, file: string, dirty:()=>boolean, python?:string, env?:NodeJS.ProcessEnv, context?:ProofContext) {
     if (action === 'disconnect') { this.disconnect(); return null; }
-    if (this.pending || this.disposed || !vscode.workspace.isTrusted) throw new Error('Odin is unavailable.');
     const input = action && typeof action === 'object' ? action as Selection & {kind:unknown; id:unknown; checkId:unknown; token:unknown} : undefined;
+    if (input?.kind === 'cancelReview') {
+      if (!this.reviewToken || input.token !== this.reviewToken || !this.pending) return false;
+      this.reviewToken = undefined;
+      this.pending.abort();
+      return true;
+    }
+    if (this.pending || this.disposed || !vscode.workspace.isTrusted) throw new Error('Odin is unavailable.');
     const goal = async () => {
       const saved = await readSaved(file);
       if (dirty()) throw new Error('Save your Lean edits before asking Odin.');
@@ -82,7 +89,20 @@ export class OdinSession {
       if (input && ['review','apply','undo','retry'].includes(String(input.kind))) {
         if (!python || !context || !this.run || this.run.id !== input.id) throw new Error('Reopen the Odin run.');
         if (input.kind === 'review' || input.kind === 'apply') await projectMatches();
-        return await this.proofs.handle(input,this.run,{...context,projectMatches},python,env ?? process.env,controller.signal);
+        const token = input.kind === 'review' ? randomUUID() : undefined;
+        const progress = (phase:string)=>{
+          if (controller.signal.aborted) return;
+          this.reviewToken = token;
+          context.progress(phase,token);
+        };
+        try {
+          return await this.proofs.handle(input,this.run,{...context,projectMatches,progress},python,env ?? process.env,controller.signal);
+        } catch (error) {
+          if (token && controller.signal.aborted && this.run && !this.reviewToken) return {cancelled:true};
+          throw error;
+        } finally {
+          this.reviewToken = undefined;
+        }
       }
       this.proofs.clear();
       if (input?.kind === 'trial') {

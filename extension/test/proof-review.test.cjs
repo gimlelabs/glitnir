@@ -175,3 +175,29 @@ test('a later assignment cannot disguise a nested admission as the entire proof'
     assert.throws(()=>proofEdit(run(),'a',Buffer.from(nested),digest(nested)),/sorry/);
   }
 });
+
+test('unsupported Odin proofs explain the specific problem and a next step',()=>{
+  const edit = proof=>proofEdit(run(proof),'a',Buffer.from(text),digest(text));
+  assert.throws(()=>edit('by\n  intro x\n  rfl'),/intro n.*manually/);
+  assert.throws(()=>edit('by\n  intro n\n  sorry'),/admission.*complete proof/);
+  assert.throws(()=>edit('by\n  intro n\n  calc'),/tactic.*Try proof locally/);
+});
+
+test('stalled checker escalates cancellation and waits for exit despite stdin error',async t=>{
+  const child=new (require('node:events').EventEmitter)(),kills=[];
+  child.stdin=new (require('node:stream').PassThrough)();
+  child.kill=signal=>kills.push(signal);
+  let done;
+  t.mock.method(require('node:child_process'),'execFile',(_cmd,_args,_opts,cb)=>{done=cb;return child;});
+  let escalate;
+  t.mock.method(global,'setTimeout',(fn,ms)=>{if(ms===5000) escalate=fn;return {};});
+  const controller=new AbortController();
+  const result=require('../../dist/proof-review').observe('python','file',{},controller.signal,text);
+  controller.abort();
+  child.stdin.emit('error',new Error('broken pipe'));
+  assert.deepEqual(kills,['SIGTERM']);
+  escalate();
+  assert.deepEqual(kills,['SIGTERM','SIGKILL']);
+  done(Error('exit'));
+  await assert.rejects(result,/Local check stopped/);
+});
