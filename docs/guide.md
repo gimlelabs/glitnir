@@ -166,7 +166,17 @@ Check the goal and choose **Inspect what will be shared** before confirming.
 
 Select **Choose agents…** and review the account, agents and time limit.
 Each attempt may cost money. Disconnecting leaves remote work running.
-To reopen a run, choose **Review → Open Odin run…** and paste its link or ID.
+
+### My runs
+
+Choose **Review → Open Odin** and sign in with Gimle. **My runs** lists your
+ten most recent Odin runs across devices. Select one to inspect the attempts.
+Use **Refresh** for new results or **Paste run link…** to open an older run.
+
+An Odin runner proposes a proof. A separate Glitnir worker verifies it.
+**Worker checked** is the result for that proposal. Use **Check** for your
+current notebook. Opening a run never submits your file or starts a new job.
+**Disconnect** clears the run from Review and leaves remote work running.
 
 ### Review and apply an Odin proof
 

@@ -610,6 +610,38 @@
   }
 
   const expandedChecks = new Set();
+  const pool = {
+    ready:'Verification worker connected.',
+    busy:'Verification worker connected but busy.',
+    offline:'No verification worker connected. Start a Glitnir worker to check proposed proofs.',
+    unknown:'Verification worker status unavailable.',
+  };
+
+  let directoryProgress = '';
+  function showRuns(panel) {
+    const labels = {...odinLabels,running:'Proving',checking:'Verification pending',verified:'Worker checked',no_verified_proof:'No verified proof'};
+    panel.innerHTML = '<div class="odin-line"><strong>My runs · ' + esc(odin.login) + '</strong>' +
+      '<button class="secondary" data-odin-refresh>Refresh</button><button class="secondary" data-odin-close>Disconnect</button></div>' +
+      '<p class="muted">' + (pool[odin.pool] || pool.unknown) + '</p>' +
+      (directoryProgress ? '<p role="status">' + esc(directoryProgress) + '</p>' : '') +
+      (odin.unsupported ? '<p>My runs is not available in this version of the server. Open Odin on the web or paste a run link.</p>' :
+      odin.runs.length ? '<p>These are results from Odin. Use Check to verify this notebook locally.</p><div class="odin-recent">' + odin.runs.map(run =>
+        '<button class="secondary" data-central="' + esc(run.id) + '"><span><code>' + esc(run.theorem) +
+        '</code><small>' + (run.at === null ? '' : esc(new Date(run.at).toLocaleString()) + ' · ') +
+        esc(run.id.slice(0,8)) + '</small></span><span class="odin-label' + (run.status === 'verified' ? ' positive' : '') +
+        '">' + esc(labels[run.status]) + '</span></button>').join('') + '</div>' :
+        '<p>No recent runs. Disconnect, select a theorem in Review and choose Ask Odin to start a proof.</p>') +
+      '<div class="odin-line"><a href="https://app.gimlelabs.com/account/odin">Odin on the web ↗</a>' +
+      '<button class="secondary" data-paste>Paste run link…</button></div>';
+    panel.querySelectorAll('button:not([data-odin-close])').forEach(button=>{ button.disabled = readingOdin; });
+    panel.querySelectorAll('[data-central]').forEach(button=>{
+      button.onclick = ()=>readOdin({kind:'central',id:button.dataset.central});
+    });
+    find('[data-paste]').onclick = ()=>readOdin('paste');
+    find('[data-odin-refresh]').onclick = ()=>readOdin('runs');
+    find('[data-odin-close]').onclick = ()=>readOdin('disconnect');
+  }
+
   function showOdin() {
     const panel = find('.odin-run'), open = find('[data-odin-open]');
     if (!panel || !open) return;
@@ -646,9 +678,21 @@
     open.onclick = () => readOdin('open');
     panel.hidden = !odin && !odinError && !readingOdin;
     if (!odin) {
-      panel.textContent = readingOdin ? 'Waiting for Odin…' : odinError;
+      panel.textContent = readingOdin ? 'Connecting to Odin…' : odinError;
+      if (odinError && !readingOdin) {
+        const paste = document.createElement('button');
+        paste.className = 'secondary';
+        paste.textContent = 'Paste run link…';
+        paste.onclick = ()=>readOdin('paste');
+        const retry = document.createElement('button');
+        retry.className = 'secondary';
+        retry.textContent = 'Reload my runs';
+        retry.onclick = ()=>readOdin('open');
+        panel.append(' ',retry,' ',paste);
+      }
       return;
     }
+    if (odin.runs) return showRuns(panel);
     if (proposal) return showProposal(panel);
     const {id,login,origin,readAt,attempts,project,sourceSha,matches,theorem,proposition,state} = odin;
     const matched = project && matches && sourceSha === model.after.sha && !dirty;
@@ -661,13 +705,8 @@
       ? (attempts.length - pending) + ' of ' + attempts.length + ' attempts finished'
       : odinLabels[state] || state.replaceAll('_',' ');
     const active = pending || ['queued','running'].includes(state);
-    const pool = {
-      ready:'Verification worker connected.',
-      busy:'Verification worker connected but busy.',
-      offline:'No verification worker connected. Start a Glitnir worker to check proposed proofs.',
-      unknown:'Verification worker status unavailable.',
-    };
     panel.innerHTML = '<div class="odin-line"><strong>Odin · ' + esc(theorem) + '</strong>' +
+      (odin.fromDirectory ? '<button class="secondary" data-odin-back>My runs</button>' : '') +
       '<span class="muted">' + esc(progress) + '</span><button class="secondary" data-odin-refresh>' +
       (readingOdin ? 'Refreshing…' : 'Refresh') + '</button><button class="secondary" data-odin-close>Disconnect</button></div>' +
       (odin.storageError ? '<p role="alert">Could not save this link. Copy the run ID from Run details.</p>' : '') +
@@ -697,6 +736,11 @@
         else expandedChecks.delete(item.dataset.check);
       };
     });
+    const back = find('[data-odin-back]');
+    if (back) {
+      back.disabled = readingOdin;
+      back.onclick = ()=>readOdin('runs');
+    }
     const refresh = find('[data-odin-refresh]');
     refresh.disabled = readingOdin;
     refresh.onclick = () => readOdin('refresh');
@@ -707,6 +751,7 @@
   async function readOdin(action) {
     if (action?.kind === 'ask' && (readingOdin || odin)) return;
     const id = ++odinRequest;
+    directoryProgress = action === 'runs' ? 'Refreshing runs…' : action?.kind === 'central' ? 'Opening run…' : '';
     const local = action?.kind === 'trial';
     if (!local && action !== 'refresh') recent = undefined;
     trial = local ? {...action,message:'Waiting for the local check…'} : undefined;
@@ -726,7 +771,7 @@
       if (id !== odinRequest) return;
       if (local) trial = result && {...action,passed:result.passed === true,message:result.message};
       else {
-        odin = result;
+        if (result || action !== 'paste') odin = result;
         if (odin?.matches && odin.sourceSha === model.after.sha && model.after.claims.has(odin.theorem)) {
           find('input').value = '';
           showDetail(odin.theorem);
@@ -741,6 +786,7 @@
     } finally {
       if (id === odinRequest) {
         readingOdin = false;
+        directoryProgress = '';
         showOdin();
         if (['ask','resume'].includes(action?.kind) && (odin || odinError)) find('.odin-run')?.scrollIntoView?.({block:'center'});
         if (!tab.hidden && document.activeElement === document.body) {
@@ -778,7 +824,7 @@
             title + '" data-forget="' + esc(row.id) + '">Forget</button></div>';
         }).join('') + '<small>' + (recent.length ? 'Forget removes the local link only.' : 'No links for this account.') +
           '</small> <button class="secondary" data-hide-runs>Disconnect</button>' :
-          '<p><button class="secondary" data-history>Show my runs</button></p>') + '</section>' : '') + '</div>';
+          '<p><button class="secondary" data-history>Show saved links</button></p>') + '</section>' : '') + '</div>';
     const refresh = queue.querySelector('[data-plan-refresh]');
     if (refresh) refresh.onclick = async ()=>{
       refresh.disabled = true;
@@ -926,7 +972,7 @@
     const showRisk = showWarnings || notes.length;
     tab.innerHTML = '<div class="review-tools"><span class="muted">' + guards.size + ' protected' +
       (data.previous ? ' · Baseline ' + esc(data.previous.source.sha256.slice(0,8)) : '') +
-      '</span><button class="secondary" data-odin-open>Open Odin run…</button>' +
+      '</span><button class="secondary" data-odin-open>Open Odin</button>' +
       '<details class="review-options"><summary>Review options</summary><div><button class="secondary" data-save>' +
       (data.previous ? 'Replace baseline' : 'Set baseline') + '</button></div></details></div>' +
       '<div class="risk' + (regression ? ' regression' : '') + '" role="status"' + (showRisk ? '' : ' hidden') + '>' +

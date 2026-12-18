@@ -141,6 +141,10 @@ body[data-view="review"] :is(.review-nav,.live-bar,.live-follow-control,.noteboo
 
 #review-tab .odin-run, #review-tab .odin-draft { overflow-wrap:anywhere; margin-top:14px; padding:14px 18px; border:1px solid var(--border); border-radius:8px; background:var(--paper) }
 .odin-run .odin-line { display:flex; flex-wrap:wrap; align-items:center; gap:10px }
+.odin-recent { display:grid; gap:5px; max-height:36vh; overflow:auto; padding:4px; margin:8px -4px 12px }
+.odin-recent button.secondary { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px; height:auto; text-align:left; padding:8px 12px; white-space:normal }
+.odin-recent code { background:transparent; color:inherit; padding:0; overflow-wrap:anywhere }
+.odin-recent small { display:block; font-weight:400; color:var(--muted) }
 .odin-run .odin-line strong { margin-right:auto }
 .odin-run p, .odin-draft p { margin:6px 0; font-size:13px }
 .odin-run p:last-child { margin-bottom:0 }

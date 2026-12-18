@@ -9137,3 +9137,34 @@ test('proof diagnostics distinguish the error location from the unchecked declar
     assert.doesNotMatch(doc.getElementById('banner-text').textContent, /could not run|stopped before/);
   } finally { stopped.close(); }
 });
+
+test('Open Odin lists account runs, verification and an optional link without changing the saved verdict', async () => {
+  const current = projectNotebook(), w = await renderSnapshot(current), d = w.document;
+  try {
+    w.glitnirHost.reviewPoint = async () => ({current, pins:[], reviewed:[]});
+    const calls = [];
+    w.glitnirHost.odinRun = async action => {
+      calls.push(action);
+      if (action === 'disconnect') return null;
+      if (action?.kind === 'central') return {id:action.id, fromDirectory:true, theorem:'sum', state:'queued', attempts:[], readAt:Date.now()};
+      return {login:'reader', pool:'offline', runs:action === 'runs' ? [] :
+        [{id:'12345678',at:123000,theorem:'sum',status:'verified'},{id:'abcdef12',at:null,theorem:'other',status:'checking'}]};
+    };
+    const click=async selector=>{d.querySelector(selector).click();await new Promise(r=>setTimeout(r,30));};
+    await click('[data-mode=review]');
+    await click('[data-odin-open]');
+    const panel=d.querySelector('.odin-run');
+    assert.match(panel.textContent,/My runs/);
+    assert.match(panel.textContent,/reader/);
+    assert.match(panel.textContent,/Worker checked/);
+    assert.match(panel.textContent,/Verification pending/);
+    assert.match(panel.textContent,/No verification worker/);
+    assert.match(panel.textContent,/Paste run link/);
+    await click('[data-central]');
+    assert.deepEqual(JSON.parse(JSON.stringify(calls[1])),{kind:'central',id:'12345678'});
+    await click('[data-odin-back]');
+    assert.match(panel.textContent,/No recent runs/);
+    await click('[data-odin-close]');
+    assert.equal(panel.textContent,'');
+  } finally {w.close();}
+});
