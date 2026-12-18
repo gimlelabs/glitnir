@@ -313,7 +313,9 @@ def test_project_check_is_explicit_historical_and_cancelled(tmp_path, monkeypatc
         through_line,
         acquired,
         observed_inputs,
+        include_error_detail,
     ):
+        assert include_error_detail is True
         calls.append(source)
         assert through_line is None, "a check of the whole file by default"
         progress("Checking saved file")
@@ -376,7 +378,9 @@ def test_a_check_saves_the_environment_it_compiled_in(
         through_line,
         acquired,
         observed_inputs,
+        include_error_detail,
     ):
+        assert include_error_detail is True
         environment["sha256"] = second  # changed while the check waited
         acquired()
         result = fake_result(expected_sha256)
@@ -431,6 +435,7 @@ def test_stop_cancels_a_check_waiting_for_the_slot(
         held.__exit__(None, None, None)
     check = service.snapshot()["preview"]["check"]
     assert check["status"] == "unavailable"
+    assert check["cancelled"] is True
     assert check["message"].endswith("cancelled.")
     assert not service._cancel.is_set(), "the preview stays open"
     service.check(sha)  # the gate is open again
@@ -865,7 +870,7 @@ def test_changed_file_after_check_saves_nothing(tmp_path, monkeypatch):
     assert not (tmp_path / "A.glitnir.json").exists()
 
 
-def _saved_then(tmp_path, monkeypatch, later):
+def _saved_then(tmp_path, monkeypatch, later, *, stop=False):
     """Save a checked claim, then run a second check returning ``later``."""
     import hashlib
 
@@ -881,7 +886,13 @@ def _saved_then(tmp_path, monkeypatch, later):
     try:
         check_and_wait(service, sha)
         [saved] = service.snapshot()["project_claims"]
-        monkeypatch.setattr(source_preview, "check_project", lambda *a, **k: later)
+
+        def recheck(*args, cancel, **kwargs):
+            if stop:
+                cancel.set()
+            return later
+
+        monkeypatch.setattr(source_preview, "check_project", recheck)
         check_and_wait(service, sha)
         [claim] = service.snapshot()["project_claims"]
     finally:
@@ -910,6 +921,20 @@ def test_cancelled_recheck_keeps_saved_claims_current(
         "theorems": [],
     }
     _, claim = _saved_then(tmp_path, monkeypatch, later)
+    assert claim["current"] is True
+
+
+def test_cancel_during_input_preparation_preserves_the_saved_result(
+    tmp_path, monkeypatch, patch_fingerprint
+):
+    """Stop before Lean runs does not invalidate a previously checked claim."""
+    patch_fingerprint(lambda *a: {"sha256": FP})
+    later = {
+        "status": "unavailable",
+        "message": "Project check cancelled while preparing inputs.",
+        "theorems": [],
+    }
+    _, claim = _saved_then(tmp_path, monkeypatch, later, stop=True)
     assert claim["current"] is True
 
 

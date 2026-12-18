@@ -45,3 +45,20 @@ test('rejects existing files reached through an escaping directory link', async 
   await saveStarter(folder,'b');
   assert.equal(await insideFolder(root, path.join(root,'escape','OddSum.lean')), false);
 });
+
+test('leaving the starter keeps the VS Code colour scheme', async () => {
+  const {JSDOM} = require('jsdom');
+  const {window} = new JSDOM('<meta name="starter-source" content="abc"><body class="vscode-dark" data-view="doc"><div class="bar-right"></div><button id="check-project"></button><div id="doc" data-source-hash="abc"></div>', {runScripts: 'outside-only'});
+  try {
+    const doc = window.document;
+    window.eval(await fs.readFile(require.resolve('../media/starter'), 'utf8'));
+    doc.dispatchEvent(new window.CustomEvent('glitnir-snapshot', {detail: {sha256: 'abc', preview: {mode: 'project'}}}));
+    await Promise.resolve();
+    assert.ok(doc.body.classList.contains('starter'));
+    doc.querySelector('.starter-full').click();
+    assert.equal(doc.documentElement.dataset.theme, 'dark');
+    doc.body.className = 'vscode-light';
+    await Promise.resolve();
+    assert.equal(doc.documentElement.dataset.theme, 'light');
+  } finally { window.close(); }
+});

@@ -9106,3 +9106,34 @@ test('export groups missing freshness and flags checked assumptions before expan
     assert.match(page.querySelector('.export-review summary').textContent,/1 checked claim needs review/);
   } finally {w.close();}
 });
+
+test('proof diagnostics distinguish the error location from the unchecked declaration', async () => {
+  const sha = 'a'.repeat(64);
+  const withheld = {from_line: 11, message: 'line 12: type mismatch'};
+  const check = {status: 'checked_snapshot', source_sha256: sha, withheld, theorems: [],
+    first_lean_error: {line: 14, column: 8, message: 'type mismatch'}};
+  const snapshot = {file: 'A.lean', sha256: sha, checking: [], check_errors: {}, claims: [], links: [], cells: [],
+    project_claims: [], project_withheld: withheld, preview: {mode: 'project', project: {kind: 'loose'}, check}};
+  const window = await renderSnapshot(snapshot);
+  try {
+    const doc = window.document;
+    assert.match(doc.getElementById('project-check').textContent, /line 14, column 8: type mismatch/);
+    assert.match(doc.getElementById('project-check').textContent, /line 11 onward/);
+    const banner = doc.querySelector('#doc > .banner');
+    assert.ok(banner.hidden);
+    doc.querySelector('[data-act="check-dismiss"]').click();
+    assert.ok(!banner.hidden);
+  } finally { window.close(); }
+  snapshot.project_withheld = {...withheld, stale: true};
+  snapshot.preview.check = {status: 'unavailable', source_sha256: sha, cancelled: true, message: 'Project check cancelled while preparing inputs.'};
+  const stopped = await renderSnapshot(snapshot);
+  try {
+    const doc = stopped.document;
+    assert.equal(doc.getElementById('project-check').textContent, 'Check cancelled');
+    const previous = doc.querySelector('#doc > details');
+    assert.equal(previous.querySelector('summary').textContent, 'Previous check');
+    assert.equal(previous.open, false);
+    assert.match(previous.textContent, /type mismatch/);
+    assert.doesNotMatch(doc.getElementById('banner-text').textContent, /could not run|stopped before/);
+  } finally { stopped.close(); }
+});

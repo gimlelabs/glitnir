@@ -392,16 +392,21 @@
   };
   // An example is checked under a name of the checker's, never shown.
   const projectClaimLabel = claim => claim.example === true ? `example (line ${claim.start_line})` : claim.name;
-  function withheldText(withheld, lead) {
+  function withheldText(withheld, lead, error) {
+    if (Number.isSafeInteger(error?.line) && error.line >= withheld.from_line &&
+        Number.isSafeInteger(error.column) && error.column >= 0 && typeof error.message === 'string' && error.message.trim()) {
+      return `Lean error at line ${error.line}, column ${error.column}: ${esc(error.message.trim().split('\n')[0])}. Claims from line ${esc(withheld.from_line)} onward were not checked.`;
+    }
     return `${lead} at line ${esc(withheld.from_line)}: ${esc(withheld.message)}. Claims from there on were not checked.`;
   }
-  function withheldBannerHTML(data) {
+  function withheldBannerHTML(data, {foldPrevious = false} = {}) {
     const withheld = data.project_withheld;
     if (!withheld) return '';
     if (requestedCut(withheld)) return `<p class="banner quiet project-covered" role="status">${coveredText(withheld, withheld.stale)}</p>`;
     const lead = withheld.stale ? 'In the last check, checking stopped' : 'Checking stopped';
     const asked = Number.isSafeInteger(withheld.through_line) ? ` It was asked to check lines 1–${esc(withheld.through_line)}.` : '';
-    return `<p class="banner" role="status">${withheldText(withheld, lead)}${asked}</p>`;
+    const warning = `<p class="banner withheld-error" role="status">${withheldText(withheld, lead)}${asked}</p>`;
+    return foldPrevious && withheld.stale ? `<details><summary>Previous check</summary>${warning}</details>` : warning;
   }
   // The declaration a claim cell holds, when the line reader can find it
   // safely: its docstring becomes the card's prose and its statement a field.
@@ -537,11 +542,12 @@
       return `<section class="check-progress" aria-label="Check progress"><div class="check-progress-copy"><span class="check-progress-indicator" aria-hidden="true"></span><div><div role="status"><strong class="check-progress-title">${esc(label)}</strong><div class="check-progress-stage">${esc(stage)}…</div></div><div class="check-progress-meta small muted">${esc(details)}</div></div></div><button type="button" class="secondary" data-act="check-cancel" aria-label="${stopLabel}">${icon('x')}${stopLabel === 'Stop check' ? 'Stop' : stopLabel}</button></section>`;
     }
     if (!UI.checkRequested) UI.checkTiming = null;
+    if (result.cancelled) return '<p role="status">Check cancelled</p>';
     if (result.status !== 'checked_snapshot') return `<h3>Check unavailable${through ? ` · lines 1–${esc(through)}` : ''}</h3><pre>${esc(result.message)}</pre>`;
     const labels = {checked: 'Kernel checked', admitted: 'Contains sorry', assumptions: 'Additional assumptions'};
     const stopped = !result.withheld ? '' : requestedCut(result.withheld)
       ? `<p role="status">Checked lines 1–${esc(result.withheld.through_line)} on request; nothing after line ${esc(result.withheld.through_line)} was checked.</p>`
-      : `<p role="status">${withheldText(result.withheld, 'Checking stopped')}</p>`;
+      : `<p role="status">${withheldText(result.withheld, 'Checking stopped', result.source_sha256 === sourceSha ? result.first_lean_error : null)}</p>`;
     const changed = result.source_sha256 !== sourceSha ? '<p class="small muted">The saved source has changed since this check.</p>' : '';
     const statements = (result.theorems || []).map(t => `<article><h4>${esc(projectClaimLabel(t))} · ${esc(labels[t.status] || t.status)}</h4>${statementFormsHTML({printed: t.statement, kernel: t.type, key: `panel:${t.name}`}, 'panel')}<p>Assumptions: ${t.axioms.length ? t.axioms.map(a => esc(a.name)).join(', ') : 'none'}</p></article>`).join('');
     const close = dismissible ? `<button type="button" class="result-dismiss" data-act="check-dismiss" aria-label="Dismiss check result" title="Dismiss">${icon('x')}</button>` : '';

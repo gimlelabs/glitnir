@@ -718,7 +718,7 @@
 
   function renderDoc() {
     const scopes = namespaceScopes(UI.data.cells);
-    $('doc').innerHTML = withheldBannerHTML(UI.data) + UI.data.cells.map(cell => {
+    $('doc').innerHTML = withheldBannerHTML(UI.data, {foldPrevious: UI.data.preview?.check?.cancelled}) + UI.data.cells.map(cell => {
       const body = cellView(cell, false, scopes);
       return body ? `<div class="cellwrap" data-index="${cell.index}">${toolsHTML(cell)}${body}</div>` : '';
     }).join('');
