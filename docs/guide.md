@@ -156,8 +156,15 @@ choose **Protect theorem** separately. Open **Proof queue** to resume a run.
 
 ### Ask Odin for a proof
 
-Choose **Ask Odin…** on a theorem in **Review**. Use **Sign in with Gimle**
-with the [Gimle CLI](https://app.gimlelabs.com/account/setup). A saved manual key takes precedence. Run **Glitnir: Forget Gimle API Key** to switch to your CLI account.
+Choose **Sign in with Gimle** beside **Lean jobs**. Use your existing
+[Gimle CLI](https://app.gimlelabs.com/account/setup) login or a client API key.
+A saved key takes precedence. Run **Glitnir: Forget Gimle API Key** to switch to the CLI.
+
+Your account menu links to Odin Prover and Glitnir Verify. **Disconnect window**
+clears the connection from all notebooks in this window. Your saved login stays
+available. Local proof checks and Review work without signing in.
+
+To request a proof, select a theorem in **Review** and choose **Ask Odin…**.
 
 Check the goal and choose **Inspect what will be shared** before confirming.
 
@@ -169,7 +176,7 @@ Each attempt may cost money. Disconnecting leaves remote work running.
 
 ### My runs
 
-Choose **Review → Open Odin** and sign in with Gimle. **My runs** lists your
+Once signed in, choose **Review → Open Odin**. **My runs** lists your
 ten most recent Odin runs across devices. Select one to inspect the attempts.
 Use **Refresh** for new results or **Paste run link…** to open an older run.
 

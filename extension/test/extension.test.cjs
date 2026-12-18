@@ -177,6 +177,9 @@ test('preview tabs deduplicate, restrict dirty-file checks and reject injected r
   assert.equal(servers[0].options.env.GLITNIR_MEMORY_LIMIT_MB, '12288', 'the memory setting reaches the backend');
   assert.equal(servers[0].options.env.GLITNIR_ELABORATION_TIMEOUT_MS, '600000');
   const panel = panels[0];
+  await panel.receive({type:'odinRun',id:490,body:'open'});
+  assert.equal(panel.messages.at(-1).status,400);
+  assert.match(panel.messages.at(-1).json.error,/Sign in with Gimle/);
   await commands.get('glitnir.disconnectOdin')();
   assert.deepEqual(forgotten,[]);
   await commands.get('glitnir.forgetGimleKey')();

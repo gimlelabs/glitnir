@@ -45,7 +45,11 @@ test('verified production key is reused only after opt-in and can be forgotten',
   assert.equal((await connect()).account.login,'reader');
   assert.equal(calls.length,1);
   await client.forgetOdinKey(secrets);
-  fake.window.showQuickPick=async options=>options[0]==="Sign in with Gimle"?options[1]:options[0];
+  fake.window.showQuickPick=async options=>{
+    if (options[0] === 'Sign in with Gimle') return options[1];
+    assert.match(options[0],/this window until disconnected/);
+    return options[0];
+  };
   await connect();
   assert.equal(calls.length,2);
   assert.equal(values.size,0);
@@ -151,10 +155,16 @@ test('Open run remembers a verified key for Ask Odin without exposing it in the 
     assert.equal(url,production+'/v1/odin/runs/'+id);
     return Response.json({id,theorem:'demo',proposition:'1 = 1',state:'queued',attempts:[]});
   });
-  const session=new OdinSession(false,secrets);
+  const accountWindow = {};
+  const initial = new OdinSession(false,secrets,undefined,accountWindow);
+  assert.deepEqual(await initial.handle('signIn',dir,file,()=>false),{login:'reader'});
+  initial.dispose();
+  const session=new OdinSession(false,secrets,undefined,accountWindow);
+  const lookups = t.mock.method(secrets,'get');
   const directory=await session.handle('open',dir,file,()=>false);
   assert.deepEqual(directory,{login:'reader',pool:'ready',runs:[{id,theorem:'demo',status:'checking',at:123000}]});
   assert.deepEqual(await session.handle('runs',dir,file,()=>false),directory);
+  assert.equal(lookups.mock.callCount(),0,'a second notebook reuses this window’s sign-in');
   const view=await session.handle({kind:'central',id},dir,file,()=>false);
   assert.equal(view.id,id);
   assert.ok(!JSON.stringify(view).includes(valid));

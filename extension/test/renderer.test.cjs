@@ -8596,10 +8596,15 @@ test('Review keeps expanded Lean results on the selected claim through evidence 
   } finally { w.close(); }
 });
 
+function connectGimle(w) {
+  w.dispatchEvent(new w.MessageEvent('message',{data:{type:'gimleConnected',login:'reader'}}));
+}
+
 test('Odin shows separate worker attempts without changing Review and drops details on disconnect', async () => {
   const current = projectNotebook();
   const w = await renderSnapshot(current), d = w.document;
   try {
+    connectGimle(w);
     w.glitnirHost.reviewPoint = async () => ({current, pins:[], reviewed:[]});
     const calls = [];
     w.glitnirHost.odinRun = async action => {
@@ -8644,6 +8649,7 @@ test('Odin shows separate worker attempts without changing Review and drops deta
 test('completed Odin trials use the saved digest and keep run details collapsed',async()=>{
   const current=projectNotebook(), w=await renderSnapshot(current), d=w.document;
   try {
+    connectGimle(w);
     w.glitnirHost.reviewPoint=async()=>({current,pins:[],reviewed:[]});
     const calls=[];
     w.glitnirHost.odinRun=async action=>{
@@ -8677,6 +8683,7 @@ test('completed Odin trials use the saved digest and keep run details collapsed'
 test('Odin keeps the expanded check when another agent finishes and handles disconnect during refresh', async () => {
   const current=projectNotebook(), w=await renderSnapshot(current), d=w.document;
   try {
+    connectGimle(w);
     w.glitnirHost.reviewPoint=async()=>({current,pins:[],reviewed:[]});
     const result={id:'12345678',origin:'https://api.gimlelabs.com',login:'reader',theorem:'foo',
       proposition:'True',state:'completed',readAt:Date.now(),attempts:[
@@ -8712,6 +8719,7 @@ test('Odin keeps the expanded check when another agent finishes and handles disc
 test('Ask Odin previews locally and requests agent selection without typed names', async () => {
   const current=projectNotebook(), w=await renderSnapshot(current), d=w.document;
   try {
+    connectGimle(w);
     w.glitnirHost.reviewPoint=async()=>({current,pins:[],reviewed:[]});
     const calls=[];
     w.glitnirHost.odinRun=async action=>{
@@ -8751,6 +8759,7 @@ test('Ask Odin previews locally and requests agent selection without typed names
 test('Odin proof review shows the exact edit, blocks regressions and only sends a host token to apply',async()=>{
   const current=projectNotebook(),w=await renderSnapshot(current),d=w.document;
   try {
+    connectGimle(w);
     w.glitnirHost.reviewPoint=async()=>({current,pins:[],reviewed:[]});
     const calls=[];
     let blocked=true,finish;
@@ -8800,6 +8809,7 @@ test('Odin proof review shows the exact edit, blocks regressions and only sends 
 test('Lake proof controls require a matching source and show the verified helper',async()=>{
   const current=projectNotebook(),w=await renderSnapshot(current),d=w.document;
   try {
+    connectGimle(w);
     w.glitnirHost.reviewPoint=async()=>({current,pins:[],reviewed:[]});
     w.glitnirHost.odinRun=async action=>action.kind==='review' ? {
       declaration:'theorem foo (a b : Nat) :\n  a + b = b + a := by',line:4,replacement:'  exact helper a b',
@@ -8827,6 +8837,7 @@ test('Lake proof controls require a matching source and show the verified helper
 test('cancel only a pending review, retry and show the verified saved result',async()=>{
   const current=projectNotebook(),w=await renderSnapshot(current),d=w.document;
   try {
+    connectGimle(w);
     let late,finish,attempt=0;
     w.glitnirHost.reviewPoint=async()=>({current,pins:[],reviewed:[]});
     w.glitnirHost.odinRun=async (action,progress)=>{
@@ -8871,6 +8882,7 @@ test('cancel only a pending review, retry and show the verified saved result',as
 test('Ask Odin Lake requires explicit file sharing and keeps source out of the action',async()=>{
   const current=projectNotebook(),w=await renderSnapshot(current),d=w.document,calls=[];
   try {
+    connectGimle(w);
     w.glitnirHost.reviewPoint=async()=>({current,pins:[],reviewed:[]});
     w.glitnirHost.odinRun=async a=>{
       calls.push(a);
@@ -8892,6 +8904,7 @@ test('Ask Odin Lake requires explicit file sharing and keeps source out of the a
 test('Proof queue keeps local gaps separate from saved run links and resumes only on click',async()=>{
   const current=projectNotebook(),w=await renderSnapshot(current),d=w.document;
   try {
+    connectGimle(w);
     const calls=[];
     w.glitnirHost.reviewPoint=async()=>({current,pins:[],hasRuns:true});
     w.glitnirHost.odinRun=async action=>{
@@ -8914,6 +8927,7 @@ test('Proof queue keeps local gaps separate from saved run links and resumes onl
     assert.ok(d.querySelector('.proof-queue').open);
     w.dispatchEvent(new w.MessageEvent('message',{data:{type:'odinDisconnected'}}));
     assert.equal(d.querySelector('[data-resume]'),null);
+    connectGimle(w);
     await click('[data-history]');
     assert.equal(calls.shift().kind,'history');
     await click('[data-resume]');
@@ -8926,6 +8940,7 @@ test('Proof queue keeps local gaps separate from saved run links and resumes onl
 test('queue only prepares independent assignments and sends the saved plan for revalidation',async()=>{
   const current=projectNotebook(),w=await renderSnapshot(current),d=w.document;
   try {
+    connectGimle(w);
     let ready=false;
     const calls=[];
     w.glitnirHost.reviewPoint=async()=>({current,pins:[],planToken:'evidence',plan:[
@@ -9141,6 +9156,7 @@ test('proof diagnostics distinguish the error location from the unchecked declar
 test('Open Odin lists account runs, verification and an optional link without changing the saved verdict', async () => {
   const current = projectNotebook(), w = await renderSnapshot(current), d = w.document;
   try {
+    connectGimle(w);
     w.glitnirHost.reviewPoint = async () => ({current, pins:[], reviewed:[]});
     const calls = [];
     w.glitnirHost.odinRun = async action => {
@@ -9166,5 +9182,41 @@ test('Open Odin lists account runs, verification and an optional link without ch
     assert.match(panel.textContent,/No recent runs/);
     await click('[data-odin-close]');
     assert.equal(panel.textContent,'');
+  } finally {w.close();}
+});
+
+test('signed out Review keeps local tools and hides account actions until Gimle sign-in', async () => {
+  const current=projectNotebook(), w=await renderSnapshot(current), d=w.document;
+  try {
+    w.glitnirHost.reviewPoint=async()=>({current,pins:[],hasRuns:true,planToken:'plan',plan:[
+      {name:'Demo.floor',ready:true,waiting:[],unblocks:0}]});
+    const calls=[];
+    w.glitnirHost.odinRun=async action=>{calls.push(action);return {login:'reader'};};
+    const click=async selector=>{d.querySelector(selector).click();await new Promise(r=>setTimeout(r,40));};
+    await click('[data-mode=review]');
+    const hidden=()=>{
+      assert.ok(d.querySelector('[data-save]'));
+      assert.equal(d.querySelector('[data-ask],[data-history],[data-assign]'),null);
+      assert.ok(d.querySelector('[data-odin-open]').hidden);
+      assert.equal(d.querySelector('[data-gimle]').textContent,'Sign in with Gimle');
+    };
+    hidden();
+    assert.deepEqual(calls,[]);
+    await click('[data-gimle]');
+    assert.deepEqual(calls,['signIn']);
+    assert.ok(!d.querySelector('[data-odin-open]').hidden);
+    assert.ok(d.querySelector('[data-ask]'));
+    assert.ok(d.querySelector('[data-assign]'));
+    await click('[data-gimle]');
+    assert.ok(d.querySelector('a[href="https://app.gimlelabs.com/account/glitnir"]'));
+    await click('[data-gimle-disconnect]');
+    assert.deepEqual(calls,['signIn','signOut']);
+    w.dispatchEvent(new w.MessageEvent('message',{data:{type:'odinDisconnected'}}));
+    hidden();
+    assert.ok(d.querySelector('.gimle-account [role=alert]').hidden);
+    connectGimle(w);
+    w.dispatchEvent(new w.MessageEvent('message',{data:{type:'odinDisconnected',expired:true}}));
+    hidden();
+    assert.match(d.querySelector('.gimle-account [role=alert]').textContent,/Sign in again/);
   } finally {w.close();}
 });

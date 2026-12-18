@@ -22,6 +22,73 @@
   const workbench = () => window.glitnirWorkbench;
   const esc = text => workbench().esc(String(text));
 
+  const account = document.createElement('div');
+  account.className = 'gimle-account';
+  account.innerHTML = '<button class="secondary" data-gimle>Sign in with Gimle</button>' +
+    '<div class="gimle-options" hidden>' +
+    '<a href="https://app.gimlelabs.com/account/odin">Odin Prover ↗</a>' +
+    '<a href="https://app.gimlelabs.com/account/glitnir">Glitnir Verify ↗</a>' +
+    '<button class="secondary" data-gimle-disconnect>Disconnect window</button></div>' +
+    '<span role="alert" hidden></span>';
+  document.querySelector('.header-status-row').append(account);
+  const connect = account.querySelector('[data-gimle]');
+  const options = account.querySelector('.gimle-options');
+  const accountError = account.querySelector('[role=alert]');
+  let login = '', accountRequest = 0;
+  function closeOptions() {
+    options.hidden = accountError.hidden = true;
+    if (login) connect.setAttribute('aria-expanded','false');
+    else connect.removeAttribute('aria-expanded');
+  }
+  function setLogin(name) {
+    login = name;
+    connect.textContent = login ? login + ' ⌄' : 'Sign in with Gimle';
+    connect.disabled = false;
+    closeOptions();
+    if (login) {
+      options.querySelector('[data-gimle-disconnect]').title = 'Leave the Gimle CLI and saved credentials unchanged';
+    }
+    if (model && find('[data-odin-open]')) {
+      showOdin();
+      if (selected) showDetail(selected);
+    }
+  }
+  connect.onclick = async () => {
+    if (login) {
+      options.hidden = !options.hidden;
+      connect.setAttribute('aria-expanded',String(!options.hidden));
+      return;
+    }
+    const token = ++accountRequest;
+    closeOptions();
+    connect.disabled = true;
+    connect.textContent = 'Signing in…';
+    try {
+      const result = await host.odinRun('signIn');
+      if (token === accountRequest && !login) setLogin(result?.login || '');
+    } catch (error) {
+      if (token !== accountRequest) return;
+      setLogin('');
+      accountError.textContent = error.message;
+      accountError.hidden = false;
+    }
+  };
+  account.querySelector('[data-gimle-disconnect]').onclick = async () => {
+    closeOptions();
+    connect.focus();
+    try { await host.odinRun('signOut'); }
+    catch (error) { accountError.textContent = error.message; accountError.hidden = false; }
+  };
+  document.addEventListener('click', event => {
+    if (!account.contains(event.target) || event.target.closest('a')) closeOptions();
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && (!options.hidden || !accountError.hidden)) {
+      closeOptions();
+      connect.focus();
+    }
+  });
+
   function notebook(source) {
     const {reviewSnapshot, commands, cellEntries, namespaceScopes} = workbench();
     const snapshot = reviewSnapshot(source);
@@ -287,7 +354,7 @@
         '<button class="secondary" data-set-goal>' + (research?.name === name ? 'Update goal' : research ? 'Switch goal' : 'Set as goal') + '</button>' : '') +
       (protect ? '<button class="secondary" data-pin>' + (pin ? 'Unprotect' : 'Protect theorem') + '</button>' : '') +
       (next?.start || old?.start ? '<button class="secondary" data-feedback aria-expanded="false">Leave feedback</button>' : '') +
-      (next?.start && !next.axiom ? '<button class="secondary" data-ask aria-expanded="false">Ask Odin…</button>' : '') +
+      (login && next?.start && !next.axiom ? '<button class="secondary" data-ask aria-expanded="false">Ask Odin…</button>' : '') +
       '</div><div class="odin-draft" role="region" aria-label="Ask Odin" hidden></div><div class="feedback-panel" hidden>' +
       '<label>Request for your agent<textarea data-note rows="2" maxlength="4000"></textarea></label>' +
       '<label>Handoff preview<textarea data-handoff rows="8" readonly></textarea></label>' +
@@ -673,7 +740,7 @@
         find('.odin-draft').hidden = true;
       }
     }
-    open.hidden = Boolean(odin);
+    open.hidden = !login || Boolean(odin);
     open.disabled = readingOdin;
     open.onclick = () => readOdin('open');
     panel.hidden = !odin && !odinError && !readingOdin;
@@ -694,7 +761,7 @@
     }
     if (odin.runs) return showRuns(panel);
     if (proposal) return showProposal(panel);
-    const {id,login,origin,readAt,attempts,project,sourceSha,matches,theorem,proposition,state} = odin;
+    const {id,login:runLogin,origin,readAt,attempts,project,sourceSha,matches,theorem,proposition,state} = odin;
     const matched = project && matches && sourceSha === model.after.sha && !dirty;
     const context = !project ? 'Standalone run · independent of this notebook' :
       !sourceSha ? 'Waiting for source evidence' : matched ?
@@ -720,7 +787,7 @@
         '<p>Worker checked means the proof passed separately. An Admitted claim stays open until you apply and check the proof.</p>' : '') +
       (active ? '<p class="muted">' + (pool[odin.pool] || pool.unknown) + ' Refresh to check progress.</p>' : '') +
       '<details data-check="run"><summary>Run details</summary>' +
-      '<p class="muted">' + esc(login) + ' · ' + esc(origin) + ' · Run ' + esc(id) + ' · ' +
+      '<p class="muted">' + esc(runLogin) + ' · ' + esc(origin) + ' · Run ' + esc(id) + ' · ' +
       esc(new Date(readAt).toLocaleTimeString()) + '</p></details>';
     panel.querySelectorAll('[data-review-proof]').forEach(button=>{
       button.onclick = ()=>proofAction('review',button.dataset.reviewProof);
@@ -801,7 +868,7 @@
   function renderProofQueue() {
     const queue = find('.proof-queue');
     const admitted = [...model.after.claims].filter(([,claim])=>claim.status === 'admitted' && !historical(claim));
-    queue.hidden = !admitted.length && !hasRuns;
+    queue.hidden = !admitted.length && !(login && hasRuns);
     queue.innerHTML = '<summary>Proof queue · ' + admitted.length + ' admitted</summary>' +
       '<div class="queue-body">' +
       (admitted.length ? '<section><strong>Admitted at last check</strong> <button class="secondary" data-plan-refresh>Refresh plan</button>' +
@@ -812,10 +879,10 @@
             !row.ready ? 'Check dependencies first' : row.unblocks ? 'Ready · used by ' + row.unblocks + (row.unblocks===1?' claim':' claims') : 'Ready';
           return '<div class="odin-line">' + link(name) + (model.guards.has(name)?' · Protected':'') +
             '<span class="muted">' + esc(hint) + '</span>' +
-            (row?.ready && planToken ? '<button class="secondary" data-assign="' + esc(name) +
+            (login && row?.ready && planToken ? '<button class="secondary" data-assign="' + esc(name) +
               '" aria-label="Assign agents to ' + esc(name) + '">Assign…</button>' : '') + '</div>';
         }).join('') + '</section>' : '') +
-      (hasRuns ? '<section><strong>Recent runs on this device</strong>' +
+      (login && hasRuns ? '<section><strong>Recent runs on this device</strong>' +
         (recent ? recent.map(row=>{
           const title = esc(row.theorem + ' · ' + row.id.slice(0,8));
           return '<div class="odin-line"><code>' + title + '</code><span class="muted">' +
@@ -1118,7 +1185,13 @@
   }
 
   window.addEventListener('message', ({data}) => {
+    if (data?.type === 'gimleConnected' && data.login) {
+      ++accountRequest;
+      setLogin(data.login);
+      return;
+    }
     if (data?.type === 'odinDisconnected') {
+      ++accountRequest;
       ++odinRequest;
       recent = undefined;
       proposal = undefined;
@@ -1127,7 +1200,11 @@
       readingOdin = false;
       odinError = '';
       expandedChecks.clear();
-      showOdin();
+      setLogin('');
+      if (data.expired) {
+        accountError.textContent = 'Gimle sign-in expired. Sign in again.';
+        accountError.hidden = false;
+      }
       return;
     }
     if (data?.type === 'reviewSessionChanged') {

@@ -42,13 +42,18 @@ async function chooseAgents(runners:Awaited<ReturnType<typeof odinRunners>>, log
 }
 
 /** One explicit connection per notebook preview. Credentials never cross the webview bridge. */
+type SignedIn = NonNullable<Awaited<ReturnType<typeof connectOdin>>> & {origin:string};
+
+/** Window-local only. Credentials and account IDs must never reach the webview. */
+export type GimleWindow = {current?:SignedIn; signingIn?:boolean};
+
 export class OdinSession {
-  constructor(private readonly development: boolean, private readonly secrets: vscode.SecretStorage, private readonly history?:RunHistory) {}
+  constructor(private readonly development: boolean, private readonly secrets: vscode.SecretStorage, private readonly history?:RunHistory, private readonly gimle:GimleWindow = {}) {}
 
   private readonly proofs = new ProofAcceptance();
   private connection?: {target: ReturnType<typeof odinTarget>; key: string; owner: string};
   private run?: Awaited<ReturnType<typeof readOdin>>;
-  private browsing?:NonNullable<Awaited<ReturnType<typeof connectOdin>>> & {origin:string};
+  private browsing?:SignedIn;
   private listed = new Set<string>();
   private pending?: AbortController;
   private reviewToken?: string;
@@ -173,6 +178,7 @@ export class OdinSession {
         return this.history.forget(input.id,this.browsing.origin,this.browsing.account.owner);
       }
       const signIn = async () => {
+        if (this.gimle.current) return this.gimle.current;
         let origin = production;
         if (this.development) {
           const port = await vscode.window.showInputBox({title:'Local Odin test server port', ignoreFocusOut:true,
@@ -184,6 +190,16 @@ export class OdinSession {
         if (!login || controller.signal.aborted) return null;
         return {...login,origin};
       };
+      if (action === 'signIn') {
+        if (this.gimle.signingIn) throw new Error('Finish signing in from the other notebook first.');
+        this.gimle.signingIn = true;
+        try {
+          const session = await signIn();
+          if (!session || controller.signal.aborted || !vscode.workspace.isTrusted) return null;
+          this.gimle.current = session;
+          return {login:session.account.login};
+        } finally { this.gimle.signingIn = false; }
+      }
       if (action === 'open' || action === 'runs') {
         const session = action === 'open' ? await signIn() : this.browsing;
         if (!session) return null;
@@ -209,7 +225,7 @@ export class OdinSession {
         if (lake && input.lakeToken !== lakeToken(lake)) throw changed;
         const preview = input.kind === "ask" ? lake ?? await goal() : undefined;
         const login = await signIn();
-        if (!login) return null;
+        if (!login || controller.signal.aborted || !vscode.workspace.isTrusted) return null;
         const {origin,key,account} = login;
         if (!preview) {
           this.listed.clear();
@@ -294,8 +310,9 @@ export class OdinSession {
         }, cancellation.token);
         if (!input || controller.signal.aborted) return null;
         const target = odinTarget(input.trim(), this.development);
-        const login = this.browsing?.origin === target.origin ? this.browsing :
-          await connectOdin(target.origin,this.secrets,controller.signal,cancellation.token);
+        if (this.gimle.current && target.origin !== this.gimle.current.origin) throw new Error('Choose a run on the connected server.');
+        const login = this.gimle.current ?? (this.browsing?.origin === target.origin ? this.browsing :
+          await connectOdin(target.origin,this.secrets,controller.signal,cancellation.token));
         if (!login || controller.signal.aborted) return null;
         connection = {target,key:login.key,owner:login.account.owner};
       } else if (action !== 'refresh' || !connection) {
