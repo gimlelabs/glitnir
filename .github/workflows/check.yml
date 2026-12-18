@@ -170,6 +170,13 @@ jobs:
       - run: npm test
       - name: Check minimal runtime HTTP bridge
         run: GLITNIR_BUILD_PYTHON="$PWD/.venv-core/bin/python" node --test extension/test/installed-backend.test.cjs
+      - name: Generate the Marketplace changelog from published versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eo pipefail
+          gh api --paginate --slurp 'repos/gimlelabs/glitnir/releases?per_page=100' |
+            node extension/scripts/changelog.cjs
       - name: Package the version-tagged extension
         run: GLITNIR_BACKEND_RELEASE_TAG="v$(node -p 'require("./package.json").version')" npm run package
       - name: Verify fresh setup with the packaged extension
@@ -182,6 +189,8 @@ jobs:
           wheel="backend/dist/glitnir-${version}-py3-none-any.whl"
           test -f "$wheel"
           unzip -q "glitnir-$version.vsix" -d "$RUNNER_TEMP/checked-vsix"
+          grep -Fxq "## $version" "$RUNNER_TEMP/checked-vsix/extension/changelog.md"
+          grep -q 'Microsoft.VisualStudio.Services.Content.Changelog' "$RUNNER_TEMP/checked-vsix/extension.vsixmanifest"
           python=$(node extension/scripts/check-thin-install.cjs "$RUNNER_TEMP/checked-vsix/extension" "$wheel" "$RUNNER_TEMP/checked-backends")
           echo "GLITNIR_TEST_PYTHON=$python" >> "$GITHUB_ENV"
           echo "GLITNIR_TEST_VSIX=$PWD/glitnir-$version.vsix" >> "$GITHUB_ENV"
