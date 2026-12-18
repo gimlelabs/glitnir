@@ -64,6 +64,13 @@ jobs:
           npm ci
           sudo apt-get update -qq
           sudo apt-get install --yes xvfb
+      - name: Generate the Marketplace changelog from published versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eo pipefail
+          gh api --paginate --slurp 'repos/gimlelabs/glitnir/releases?per_page=100' |
+            node extension/scripts/changelog.cjs
       - name: Build the versioned universal thin extension
         env:
           GLITNIR_PACKAGE_VERSION: ${{ needs.tag.outputs.version }}
@@ -81,6 +88,8 @@ jobs:
           wheel="backend/dist/glitnir-${CANDIDATE_VERSION}-py3-none-any.whl"
           test -f "$wheel"
           unzip -q "glitnir-$CANDIDATE_VERSION.vsix" -d "$RUNNER_TEMP/candidate-vsix"
+          grep -Fxq "## $CANDIDATE_VERSION" "$RUNNER_TEMP/candidate-vsix/extension/changelog.md"
+          grep -q 'Microsoft.VisualStudio.Services.Content.Changelog' "$RUNNER_TEMP/candidate-vsix/extension.vsixmanifest"
           python=$(node extension/scripts/check-thin-install.cjs "$RUNNER_TEMP/candidate-vsix/extension" "$wheel" "$RUNNER_TEMP/candidate-backends")
           echo "GLITNIR_TEST_PYTHON=$python" >> "$GITHUB_ENV"
       - name: Test the actual installed VSIX with the separate core backend

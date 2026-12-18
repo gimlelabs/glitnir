@@ -348,3 +348,10 @@ It receives a separately scoped credential and performs read-only preflight only
 it must never admit work. The panel exposes fixed policy and readiness blockers,
 not API JSON. Executable launch and recovery require a separate reviewed
 capability rather than changing submission semantics.
+
+### Marketplace changelog
+
+Start each version note with a short feature heading and a paragraph for readers.
+CI generates CHANGELOG.md from these notes for the candidate and previous public
+stable releases before packaging. The website reads the same notes at published
+tags. For a local packaging check, run the generation step in check.yml first.

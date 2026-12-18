@@ -13,6 +13,7 @@ const links = new Map([
   ['gallery', 'https://notebooks.gimlelabs.com/'],
   ['agents', guide + '#coding-agents'],
   ['manual', guide],
+  ['updates', 'https://glitnir.gimlelabs.com/ide/releases/'],
 ]);
 
 /** Only an explicit folder selection may continue across a window reload. */
@@ -128,6 +129,7 @@ export function registerWelcome(context: vscode.ExtensionContext, media: vscode.
           <button id="gallery"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg>Explore example notebooks</button>
           <button id="agents"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></svg>Coding agent setup guide</button>
           <button id="manual"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14"/></svg>User guide</button>
+          <button id="updates"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v5l3 2"/></svg>What’s new</button>
         </div>
       </nav></main>
       <img class="land" src="${asset('workspace-meadow.webp')}" alt="">
