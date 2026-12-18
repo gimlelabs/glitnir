@@ -58,8 +58,9 @@ export async function planSnapshot(backend:Pick<Backend,'request'>,signal?:Abort
     signal?.throwIfAborted();
     const response = await backend.request('/api/notebook');
     const data = response.json;
-    if (response.status !== 200 || data?.preview?.freshness?.status !== 'checking' ||
-        !data.project_claims?.some((row:{status:string})=>row.status === 'admitted') || Date.now() >= end) return response;
+    if (response.status !== 200 || data?.preview?.freshness?.status !== 'checking' || Date.now() >= end) return response;
+    // Review binds its baseline and protection tokens to every claim, even with no admissions.
+    if (signal && !data.project_claims?.some((row:{status:string})=>row.status === 'admitted')) return response;
     await new Promise(resolve=>setTimeout(resolve,300));
   }
 }

@@ -106,6 +106,8 @@ body.glitnir-linked-view #review-changes { display:none }
 
 /* Saved notebook review */
 body[data-view="review"] :is(.review-nav,.live-bar,.live-follow-control,.notebook-preferences) { display:none }
+#review-progress:empty, #review-progress:has(+ #review-tab[hidden]) { display:none }
+#review-progress { color:var(--muted); font-size:13px; margin-block:8px }
 #review-tab { max-width:1420px; margin:auto; overflow-wrap:anywhere; font-size:14px }
 #review-tab .review-tools, #review-tab .proof-path { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-block:12px }
 #review-tab .review-tools > :first-child { margin-right:auto }

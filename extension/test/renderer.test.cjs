@@ -9305,3 +9305,17 @@ test('Review reports one stale claim and announces a checked proof for a matchin
     assert.match(d.querySelector('[data-odin-notice]').textContent,/Demo.floor.*ready for review/);
   } finally {w.close();}
 });
+
+test('slow Review reads show progress until the comparison arrives',async()=>{
+  const current=projectNotebook(),w=await renderSnapshot(current),d=w.document;
+  try {
+    let finish;
+    w.glitnirHost.reviewPoint=()=>new Promise(resolve=>{finish=resolve;});
+    d.querySelector('[data-mode=review]').click();
+    await new Promise(resolve=>setTimeout(resolve,650));
+    assert.match(d.querySelector('#review-progress').textContent,/Comparing/);
+    finish({current,pins:[],reviewed:[]});
+    await new Promise(resolve=>setTimeout(resolve,50));
+    assert.equal(d.querySelector('#review-progress').textContent,'');
+  } finally {w.close();}
+});

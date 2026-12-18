@@ -12,6 +12,10 @@
   tab.id = 'review-tab';
   tab.hidden = true;
   document.getElementById('graph-view').after(tab);
+  const progress = document.createElement('div');
+  progress.id = 'review-progress';
+  progress.setAttribute('role','status');
+  tab.before(progress);
   const announcement = document.createElement('span');
   announcement.className = 'goal-announcement';
   announcement.setAttribute('role','status');
@@ -1199,6 +1203,9 @@
     const keepResults = action === 'read' && results?.open;
     const focusResults = keepResults && document.activeElement === results.querySelector('summary');
     tab.inert = true;
+    const pending = setTimeout(()=>{
+      if (id === request) progress.textContent = 'Comparing saved Lean results with current inputs…';
+    },500);
     try {
       if (action !== 'read') {
         const result = await host.reviewPoint(action, writingGoal ? goalToken : identity, name);
@@ -1259,6 +1266,8 @@
       retry.onclick = () => load();
       tab.append(retry);
     } finally {
+      clearTimeout(pending);
+      if (id === request) progress.textContent = '';
       if (action === 'goal' || action === 'clearGoal') {
         writingGoal = false;
         if (refreshAfterGoal && !dirty && !tab.hidden) {
