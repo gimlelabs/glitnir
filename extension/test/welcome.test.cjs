@@ -101,17 +101,17 @@ test('opening an outside file requires confirmation and resumes only in its trus
   assert.equal(state.get('starter.pendingFolder'), undefined);
 });
 
-test('welcome opens the local guide and only the three known external destinations', async t => {
+test('welcome opens the local guide and only the four known external destinations', async t => {
   const {calls,webview} = await welcome(t);
   const doc = new JSDOM(webview.html).window.document;
-  for (const id of ['guide','gallery','agents','manual']) {
+  for (const id of ['guide','gallery','agents','manual','updates']) {
     assert.ok(doc.getElementById(id));
     await calls.action(id);
   }
   assert.equal(calls.commands[0][0],'markdown.showPreview');
   assert.match(await fs.readFile(calls.commands[0][1].fsPath,'utf8'),/Try Glitnir/);
   await calls.action('https://example.com');
-  assert.deepEqual(calls.links, ['https://notebooks.gimlelabs.com/', 'https://github.com/gimlelabs/glitnir/blob/main/docs/guide.md#coding-agents', 'https://github.com/gimlelabs/glitnir/blob/main/docs/guide.md']);
+  assert.deepEqual(calls.links, ['https://notebooks.gimlelabs.com/', 'https://github.com/gimlelabs/glitnir/blob/main/docs/guide.md#coding-agents', 'https://github.com/gimlelabs/glitnir/blob/main/docs/guide.md', 'https://glitnir.gimlelabs.com/ide/releases/']);
 });
 
 test('create does not write on folder cancellation or through an escaping directory link', async t => {
