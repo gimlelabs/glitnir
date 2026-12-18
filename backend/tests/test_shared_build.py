@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from glitnir.lean import shared_build
+from glitnir.lean.project_inspection import TOOLCHAIN
 
 
 def test_parallel_builds_share_then_only_rebuild_affected_modules(
@@ -20,6 +21,9 @@ def test_parallel_builds_share_then_only_rebuild_affected_modules(
     (project / "A.lean").write_text("a")
     (project / "B.lean").write_text("b")
     (project / "Main.lean").write_text("A B")
+    (project / "lakefile.toml").write_text("name = 'project'")
+    (project / "lake-manifest.json").write_text('{"packages":[]}')
+    (project / "lean-toolchain").write_text(TOOLCHAIN)
     peer = shutil.copytree(project, tmp_path / "second")
     barrier = threading.Barrier(2)
     calls = []
@@ -52,7 +56,7 @@ def test_parallel_builds_share_then_only_rebuild_affected_modules(
     shared_build.build(peer, None, 2)
     assert not calls
     (peer / "lake-manifest.json").write_text('{"packages":[]}')
-    (peer / "lakefile.toml").write_text("name = 'project'")
+    (peer / "lakefile.toml").write_text("name = 'renamed'")
     shared_build.build(peer, key, 1)
     assert len(calls) == 3
     (peer / "A.lean").write_text("A")
@@ -114,3 +118,39 @@ def test_live_restore_build_and_signed_imports(
     assert result["replay"] == "imports cached"
     assert result["theorems"][-1]["name"] == "nextValue"
     assert "replay_imports" not in result["stage_ms"]
+    (peer / "Value.lean").write_text("def value := 4\n")
+    with pytest.raises(ValueError, match="Total.lean"):
+        shared_build.build(peer, issuer, 2)
+    (peer / "Total.lean").write_text(
+        "#lang lean4\nimport Value\ntheorem stale : value = 5 := rfl\n"
+    )
+    with pytest.raises(ValueError, match="import-only"):
+        shared_build.build(peer, issuer, 2)
+
+
+@pytest.mark.parametrize("prefix", ["#lang lean4\n", "#lang lean4\r\n"])
+def test_language_header_cannot_hide_dependencies(tmp_path, prefix):
+    """Lean src-deps ignores imports after a language header."""
+    (tmp_path / "B.lean").write_text(prefix + "import A\ntheorem b : a = 3 := rfl\n")
+    with pytest.raises(ValueError, match="import-only"):
+        shared_build._inputs(tmp_path)
+
+
+@pytest.mark.parametrize("pin", [None, "leanprover/lean4:v4.35.0"])
+def test_preparation_refuses_wrong_toolchain(tmp_path, shared_store, pin):
+    """Reject incompatible enrollment before compiling or installing outputs."""
+    (tmp_path / "A.lean").write_text("def a := 3\n")
+    (tmp_path / "lakefile.toml").write_text("name = 'project'")
+    (tmp_path / "lake-manifest.json").write_text('{"packages":[]}')
+    if pin:
+        (tmp_path / "lean-toolchain").write_text(pin)
+    with pytest.raises(ValueError, match="Lean"):
+        shared_build.build(tmp_path, None, 1)
+    assert not (tmp_path / ".lake/build").exists()
+
+
+def test_plain_tree_refused_for_worker_preparation(tmp_path, shared_store):
+    """Successful preparation must produce an enrollable Lake project."""
+    (tmp_path / "A.lean").write_text("def a := 3\n")
+    with pytest.raises(ValueError, match="Lake"):
+        shared_build.build(tmp_path, None, 1)

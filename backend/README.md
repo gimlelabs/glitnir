@@ -114,8 +114,10 @@ and output digests of all direct dependencies, recursively. Workers cooperate
 through per-key locks. Lake traces travel with the outputs.
 
 Use deterministic import-only Lean sources with default compiler options.
-Plain trees and self-contained lakefile.toml libraries with a prepared empty
-dependency manifest are supported. Prepare the latter with lake update.
+Self-contained lakefile.toml libraries with the supported lean-toolchain and
+a prepared empty dependency manifest are supported. Prepare with lake update.
+Language headers such as #lang lean4 are refused because Lean dependency
+discovery can miss imports below them. Cache identity v3 excludes prior builds.
 Use normal Lake preparation for other projects. This command runs Lean and
 Lake as the builder user. Project review is essential. File reads, environment
 inputs, generated modules, custom plugins, executable Lake configurations,

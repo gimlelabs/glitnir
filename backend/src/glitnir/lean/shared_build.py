@@ -2,7 +2,7 @@
 
 Run on each enrolled machine with a separate dedicated checkout and the same
 operator-managed POSIX share. This is an offline build command, never run it
-on submitted source. Use plain trees or self-contained Lake TOML libraries.
+on submitted source. Use prepared self-contained Lake TOML libraries.
 """
 
 import argparse
@@ -18,7 +18,8 @@ from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from graphlib import TopologicalSorter
 from pathlib import Path
 
-from glitnir.lean.project_inspection import TOOLCHAIN, _toolchain
+from glitnir.lean.project import describe_project
+from glitnir.lean.project_inspection import TOOLCHAIN, _toolchain, lean_support
 from glitnir.lean.replay_cache import MODULE_SUFFIXES
 from glitnir.lean.shared_cache import SharedCache
 
@@ -232,6 +233,7 @@ def _inputs(root: Path) -> dict[Path, bytes]:
                 if path.suffix == ".lean" and any(
                     word in content
                     for word in (
+                        b"#lang",
                         b"include_str",
                         b"include_bin",
                         b"run_cmd",
@@ -258,6 +260,12 @@ def build(root: Path, issuer: Path | None, jobs: int) -> dict[str, str]:
         target.exists() and not (target / marker).is_file()
     ):
         raise ValueError("Use a dedicated clean checkout")
+    project = describe_project(root / "Source.lean")
+    if project["kind"] != "lake" or Path(project["root"]) != root:
+        raise ValueError("Prepare a self-contained Lake project before enrollment")
+    support = lean_support(project)
+    if not support["supported"]:
+        raise ValueError(support["message"])
     tool = _toolchain()
     inputs = _inputs(root)
     if Path("lakefile.lean") in inputs:
@@ -283,7 +291,7 @@ def build(root: Path, issuer: Path | None, jobs: int) -> dict[str, str]:
     }
     context = _hash(
         json.dumps(
-            ["lean-default-v2", TOOLCHAIN, _compiler(tool), config], sort_keys=True
+            ["lean-default-v3", TOOLCHAIN, _compiler(tool), config], sort_keys=True
         ).encode()
     )
     target.parent.mkdir(parents=True, exist_ok=True)
