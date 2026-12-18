@@ -23,6 +23,15 @@ or **Open a notebook** to use an existing Lean file.
 - **Review** highlights changes and flags proofs that depend on `sorry`. Protect a theorem before an edit or [review a proof proposed by Odin](https://github.com/gimlelabs/glitnir/blob/main/docs/guide.md#review-and-apply-an-odin-proof).
 - **More → Export HTML** saves an offline copy you can share.
 
+## Work with Odin
+
+Glitnir recognises your existing Gimle login. Otherwise choose **Sign in with Gimle**
+beside **Lean jobs**. Open **Review → Open Odin** to see your recent runs across devices.
+Your account menu shows whether a verification worker is connected.
+
+Active runs refresh while you read Review. When a proof is ready, inspect it and
+check it locally before applying it. [Set up a worker](https://app.gimlelabs.com/account/setup/verify).
+
 [Example notebooks](https://notebooks.gimlelabs.com/) ·
 [User guide](https://github.com/gimlelabs/glitnir/blob/main/docs/guide.md) ·
 [Coding agent setup](https://github.com/gimlelabs/glitnir/blob/main/docs/guide.md#coding-agents) ·

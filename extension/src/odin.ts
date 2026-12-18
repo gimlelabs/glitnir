@@ -19,6 +19,7 @@ export function odinTarget(input: string, development = false) {
 }
 
 class OdinError extends Error {}
+export class OdinUnavailable extends OdinError {}
 export class OdinKeyRejected extends OdinError {}
 function requireField(value: unknown): asserts value {
   if (!value) throw new OdinError('Odin returned inconsistent run or check data. Refresh to try again.');
@@ -95,10 +96,11 @@ function odinReader(origin:string, key:string, signal:AbortSignal, fetcher:typeo
       if (route === '/v1/odin/runners' && response.status === 404) {
         throw new OdinError('Runner discovery is unavailable on this version of the Gimle API.');
       }
+      if (response.status >= 500) throw new OdinUnavailable('Odin is temporarily unavailable.');
       return await boundedJson(response, route === '/v1/glitnir/workers');
     } catch (error) {
       if (error instanceof OdinError) throw error;
-      throw new OdinError('Could not read Odin. Check your connection and try again.');
+      throw new OdinUnavailable('Could not read Odin. Check your connection and try again.');
     }
   };
 }

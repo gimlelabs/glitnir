@@ -9210,7 +9210,7 @@ test('signed out Review keeps local tools and hides account actions until Gimle 
     await click('[data-gimle]');
     assert.ok(d.querySelector('a[href="https://app.gimlelabs.com/account/glitnir"]'));
     await click('[data-gimle-disconnect]');
-    assert.deepEqual(calls,['signIn','signOut']);
+    assert.deepEqual(calls,['signIn','workers','signOut']);
     w.dispatchEvent(new w.MessageEvent('message',{data:{type:'odinDisconnected'}}));
     hidden();
     assert.ok(d.querySelector('.gimle-account [role=alert]').hidden);
@@ -9218,5 +9218,90 @@ test('signed out Review keeps local tools and hides account actions until Gimle 
     w.dispatchEvent(new w.MessageEvent('message',{data:{type:'odinDisconnected',expired:true}}));
     hidden();
     assert.match(d.querySelector('.gimle-account [role=alert]').textContent,/Sign in again/);
+  } finally {w.close();}
+});
+
+test('Gimle menu checks worker availability and links to setup only when offline',async()=>{
+  const w=await renderSnapshot(projectNotebook()), d=w.document;
+  try {
+    let state='offline';
+    connectGimle(w);
+    w.glitnirHost.odinRun=async action=>{assert.equal(action,'workers');return state;};
+    const menu=d.querySelector('[data-gimle]');
+    menu.click();
+    await new Promise(resolve=>setTimeout(resolve,20));
+    const setup=d.querySelector('.gimle-options a[href*="/account/setup/verify"]');
+    assert.equal(setup.hidden,false);
+    menu.click();
+    state='ready';
+    menu.click();
+    await new Promise(resolve=>setTimeout(resolve,20));
+    assert.equal(setup.hidden,true);
+    assert.match(d.querySelector('.gimle-options').textContent,/Verification worker connected/);
+  } finally {w.close();}
+});
+
+test('open runs refresh to a worker-checked notification and stop polling after completion',async()=>{
+  const current=projectNotebook(),w=await renderSnapshot(current),d=w.document;
+  try {
+    connectGimle(w);
+    w.glitnirHost.reviewPoint=async()=>({current,pins:[],reviewed:[]});
+    const calls=[],timers=new Map();
+    const timeout=w.setTimeout.bind(w);
+    w.setTimeout=(fn,ms,...args)=>{
+      if(ms!==15000) return timeout(fn,ms,...args);
+      timers.set(-1,fn); return -1;
+    };
+    const clear=w.clearTimeout.bind(w);
+    w.clearTimeout=id=>{timers.delete(id);clear(id);};
+    w.glitnirHost.odinRun=async action=>{
+      calls.push(action);
+      if(action==='open') return {login:'reader',runs:[{id:'one',theorem:'foo',at:null,status:'checking',linked:true}]};
+      return {id:'one',theorem:'foo',readAt:1,state:'completed',attempts:[{agent:'Local',status:action==='refresh'?'checked':'queued'}]};
+    };
+    const click=async selector=>{d.querySelector(selector).click();await new Promise(r=>setTimeout(r,40));};
+    await click('[data-mode=review]');
+    await click('[data-odin-open]');
+    assert.match(d.querySelector('[data-central]').textContent,/Opened here/);
+    let resolve;
+    const run=w.glitnirHost.odinRun;
+    w.glitnirHost.odinRun=()=>new Promise(r=>{resolve=r;});
+    const pending=timers.get(-1)();
+    assert.ok(d.querySelector('[data-central]').disabled);
+    resolve({refreshUnavailable:true});
+    await pending;
+    assert.match(d.querySelector('.odin-run').textContent,/Showing last results/);
+    assert.ok(d.querySelector('[data-central]').disabled);
+    assert.ok(!d.querySelector('[data-odin-refresh]').disabled);
+    w.glitnirHost.odinRun=async action=>run(action==='runs'?'open':action);
+    await click('[data-odin-refresh]');
+    await click('[data-central]');
+    assert.equal(timers.size,1);
+    const tick=timers.get(-1);
+    timers.clear();
+    await tick();
+    await new Promise(r=>setTimeout(r,30));
+    assert.equal(calls.at(-1),'refresh');
+    assert.match(d.querySelector('[data-odin-notice]').textContent,/foo.*Worker checked/);
+    assert.equal(timers.size,0);
+    w.dispatchEvent(new w.MessageEvent('message',{data:{type:'odinDisconnected'}}));
+    assert.equal(d.querySelector('[data-odin-notice]').textContent,'');
+  } finally {w.close();}
+});
+
+test('Review reports one stale claim and announces a checked proof for a matching theorem',async()=>{
+  const current=projectNotebook({current:false}), w=await renderSnapshot(current), d=w.document;
+  try {
+    connectGimle(w);
+    w.glitnirHost.reviewPoint=async()=>({current,pins:[],reviewed:[]});
+    w.glitnirHost.odinRun=async action=>({id:'run',theorem:'Demo.floor',readAt:1,state:'completed',
+      attempts:[{agent:'Local',status:action==='refresh'?'checked':'queued',checkId:'check',proofPreview:'by positivity'}]});
+    const click=async selector=>{d.querySelector(selector).click();await new Promise(r=>setTimeout(r,40));};
+    await click('[data-mode=review]');
+    assert.match(d.querySelector('.risk').textContent,/1 claim needs a recheck/);
+    await click('[data-odin-open]');
+    await click('[data-odin-refresh]');
+    assert.ok(d.querySelector('[data-odin-notice] + .odin-run'));
+    assert.match(d.querySelector('[data-odin-notice]').textContent,/Demo.floor.*ready for review/);
   } finally {w.close();}
 });

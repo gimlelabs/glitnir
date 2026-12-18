@@ -3,7 +3,7 @@ import {createHash, randomUUID} from 'node:crypto';
 import * as vscode from 'vscode';
 
 import {ProofAcceptance, ProofContext} from './accept-decision';
-import {lakeGoal, notebookMatch, odinGoal, odinRequest, odinRunners, odinTarget, production, readOdin, recentOdinRuns, submitOdin, verificationPool} from './odin';
+import {OdinUnavailable, lakeGoal, notebookMatch, odinGoal, odinRequest, odinRunners, odinTarget, production, readOdin, recentOdinRuns, submitOdin, verificationPool} from './odin';
 import {connectOdin} from './odin-key';
 import {localCandidate, tryCandidate} from './odin-local';
 import {readSaved} from './project-claims';
@@ -215,7 +215,8 @@ export class OdinSession {
         this.browsing = session;
         this.listed = new Set(runs?.map(run=>run.id));
         if (!runs) return {login:account.login,pool,runs:[],unsupported:true};
-        return {login:account.login,pool,runs};
+        const linked = new Set(this.history?.list(origin,account.owner).map(item=>item.id));
+        return {login:account.login,pool,runs:runs.map(run=>linked.has(run.id) ? {...run,linked:true} : run)};
       }
       if (input?.kind === 'ask' || input?.kind === 'history') {
         await validatePlan();
@@ -344,6 +345,8 @@ export class OdinSession {
       } finally { clearTimeout(timer); }
     } catch (error) {
       if (input && ['trial','review','apply','undo','retry'].includes(String(input.kind))) throw error;
+      if (error instanceof OdinUnavailable && (action === 'refresh' || action === 'runs') &&
+          !controller.signal.aborted && vscode.workspace.isTrusted) return {refreshUnavailable:true};
       this.disconnect();
       if (submitted) throw new Error('Odin accepted run ' + submitted + '. Use Open Odin to reconnect. Do not start another run.');
       throw error;

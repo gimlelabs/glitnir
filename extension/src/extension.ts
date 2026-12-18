@@ -15,8 +15,8 @@ import {validationCommand} from './validation-command';
 import {planSnapshot, planToken, proofPlan} from './proof-plan';
 import {ResearchGoal, researchGoal, researchNext} from './research';
 import {markReviewed, ProtectedTheorem, ReviewMarks, ReviewPoint, reviewProgress, reviewSource, updateProtection} from './review';
-import {forgetOdinKey} from './odin-key';
-import {OdinKeyRejected} from './odin';
+import {forgetOdinKey, restoreGimle} from './odin-key';
+import {OdinKeyRejected, verificationPool} from './odin';
 import {GimleWindow, OdinSession} from './odin-session';
 import {RunHistory} from './run-history';
 import {readSession} from './review-session';
@@ -93,6 +93,25 @@ export function activate(context: vscode.ExtensionContext) {
   setup = new EnvironmentSetup(context, output);
   context.subscriptions.push(output);
   const gimle:GimleWindow = {};
+  const restore = new AbortController();
+  let restoreStarted = false;
+  context.subscriptions.push({dispose:()=>restore.abort()});
+  function announceLogin() {
+    if (!gimle.current || !vscode.workspace.isTrusted) return;
+    for (const other of previews.values()) {
+      if (other.ready) void other.panel.webview.postMessage({type:'gimleConnected',login:gimle.current.account.login});
+    }
+  }
+  function restoreAccount() {
+    if (restoreStarted || restore.signal.aborted || context.extensionMode !== vscode.ExtensionMode.Production) return;
+    restoreStarted = true;
+    const signal = AbortSignal.any([restore.signal,AbortSignal.timeout(15000)]);
+    void restoreGimle(context.secrets,signal).then(session=>{
+      if (!session || signal.aborted || !vscode.workspace.isTrusted || gimle.current || gimle.signingIn) return;
+      gimle.current = session;
+      announceLogin();
+    });
+  }
   let environmentEpoch = 0;
   let rechecking = false;
   let batchOwner: {backend:Backend; uri:vscode.Uri; stop:()=>void} | undefined;
@@ -394,6 +413,12 @@ export function activate(context: vscode.ExtensionContext) {
       if (message.type === 'odinRun' && Number.isSafeInteger(message.id)) {
         const session = gimle.current;
         try {
+          if (message.body === 'signIn') restore.abort();
+          if (message.body === 'workers' && session && vscode.workspace.isTrusted) {
+            const status = await verificationPool(session.origin,session.key,AbortSignal.timeout(3500));
+            await replyToPreview(message.id,200,gimle.current === session ? status : 'unknown');
+            return;
+          }
           if (message.body === 'signOut') {
             disconnectOdin();
             await replyToPreview(message.id, 200, null);
@@ -420,11 +445,7 @@ export function activate(context: vscode.ExtensionContext) {
           } finally {
             if (reviewing) preview.accepting = reviewWritePending = false;
           }
-          if (message.body === 'signIn' && gimle.current && vscode.workspace.isTrusted) {
-            for (const other of previews.values()) {
-              if (other.ready) void other.panel.webview.postMessage({type:'gimleConnected',login:gimle.current.account.login});
-            }
-          }
+          if (message.body === 'signIn') announceLogin();
           await replyToPreview(message.id, 200, run);
         } catch (error) {
           if (error instanceof OdinKeyRejected && session && session === gimle.current) disconnectOdin(true);
@@ -497,6 +518,7 @@ export function activate(context: vscode.ExtensionContext) {
         preview.ready = true;
         if (vscode.workspace.isTrusted) {
           if (gimle.current) void panel.webview.postMessage({type:'gimleConnected',login:gimle.current.account.login});
+          else restoreAccount();
           const pins = context.workspaceState.get<ProtectedTheorem[]>('protected.v1.' + uri.toString());
           if (pins?.length) void panel.webview.postMessage({type: 'protectedTheorems', pins});
         }
@@ -737,6 +759,7 @@ export function activate(context: vscode.ExtensionContext) {
     }));
   }
   function disconnectOdin(expired = false) {
+    restore.abort();
     gimle.current = undefined;
     for (const preview of previews.values()) {
       preview.odin.disconnect();

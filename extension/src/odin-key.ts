@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 
-import {sharedLogin} from './gimle-login';
+import {existingLogin, sharedLogin} from './gimle-login';
 import {odinAccount, OdinKeyRejected, production} from './odin';
 
 export const odinSecret = 'glitnir.odin.production.clientKey';
@@ -24,6 +24,22 @@ function validateKey(text:string): string | undefined {
   if (key.startsWith('gimle_odin_')) return 'This is an Odin runner key. Paste a Gimle client API key instead.';
   if (key.startsWith('gimle_worker_')) return 'This is a Glitnir worker key. Paste a Gimle client API key instead.';
   return 'Paste the full Gimle client API key, including the gimle_ prefix.';
+}
+
+/** Restore only previously authorised production access. Failure leaves local Review available. */
+export async function restoreGimle(secrets:vscode.SecretStorage, signal:AbortSignal) {
+  try {
+    await writes;
+    if (signal.aborted || !vscode.workspace.isTrusted) return;
+    const saved = await secrets.get(odinSecret);
+    const key = saved ?? await existingLogin(signal);
+    if (!key || validateKey(key) || signal.aborted || !vscode.workspace.isTrusted) return;
+    const account = await odinAccount(production,key,signal);
+    if (!signal.aborted && vscode.workspace.isTrusted) return {account,key,origin:production};
+  } catch {
+    // Offline, locked credential store or missing CLI. Explicit sign-in can retry.
+    return;
+  }
 }
 
 /** Authenticate in the host. A test server must never receive a remembered production credential. */

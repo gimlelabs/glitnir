@@ -141,7 +141,12 @@ body[data-view="review"] :is(.review-nav,.live-bar,.live-follow-control,.noteboo
 
 #review-tab .odin-run, #review-tab .odin-draft { overflow-wrap:anywhere; margin-top:14px; padding:14px 18px; border:1px solid var(--border); border-radius:8px; background:var(--paper) }
 .odin-run .odin-line { display:flex; flex-wrap:wrap; align-items:center; gap:10px }
-.gimle-account { position:relative }
+[data-odin-notice]:empty { display:none }
+[data-odin-notice] { display:block; padding:3px 8px; border-radius:5px; background:var(--green-soft); color:var(--green); font-size:12px; overflow-wrap:anywhere }
+.odin-recent .notebook-link { margin-left:8px; color:var(--blue); font-size:11px }
+.gimle-options p { margin:2px 6px; font-size:12px }
+.gimle-options a[hidden] { display:none }
+.gimle-account { position:relative; margin-inline-start:auto }
 .gimle-account button.secondary { font-size:11px; padding:3px 7px; max-width:15rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .gimle-account .gimle-options, .gimle-account [role=alert] { position:absolute; z-index:12; top:calc(100% + 6px); right:0; width:min(240px,75vw); padding:10px; border:1px solid var(--border); border-radius:8px; background:var(--paper); color:var(--ink); box-shadow:0 6px 16px #0002; font-size:13px; overflow-wrap:anywhere }
 .gimle-options a { display:block; padding:6px; color:var(--blue) }

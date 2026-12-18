@@ -156,11 +156,14 @@ choose **Protect theorem** separately. Open **Proof queue** to resume a run.
 
 ### Ask Odin for a proof
 
-Choose **Sign in with Gimle** beside **Lean jobs**. Use your existing
-[Gimle CLI](https://app.gimlelabs.com/account/setup) login or a client API key.
+In a trusted local VS Code window, Glitnir checks for a saved key or an existing
+[Gimle CLI](https://app.gimlelabs.com/account/setup) login when the first notebook opens.
+If your name doesn’t appear beside **Lean jobs**, choose **Sign in with Gimle**.
 A saved key takes precedence. Run **Glitnir: Forget Gimle API Key** to switch to the CLI.
 
-Your account menu links to Odin Prover and Glitnir Verify. **Disconnect window**
+Open your account menu to see the verification worker status. If none is connected,
+choose **Connect a worker** to open setup. The menu also links to Odin Prover and
+Glitnir Verify. **Disconnect window**
 clears the connection from all notebooks in this window. Your saved login stays
 available. Local proof checks and Review work without signing in.
 
@@ -178,7 +181,13 @@ Each attempt may cost money. Disconnecting leaves remote work running.
 
 Once signed in, choose **Review → Open Odin**. **My runs** lists your
 ten most recent Odin runs across devices. Select one to inspect the attempts.
-Use **Refresh** for new results or **Paste run link…** to open an older run.
+**Opened here** marks a run previously submitted or opened here on this device.
+**Same theorem name** is a search hint. Check the statement before using a proof.
+Use **Paste run link…** for older runs.
+
+Active runs refresh every 15 seconds while Review is visible. A message above the
+results tells you when a worker has checked a proposal. You can also choose
+**Refresh**. If the connection drops, refresh before using a proof.
 
 An Odin runner proposes a proof. A separate Glitnir worker verifies it.
 **Worker checked** is the result for that proposal. Use **Check** for your
