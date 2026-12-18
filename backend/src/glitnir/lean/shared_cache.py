@@ -1,6 +1,7 @@
 """Authenticated, optional cache on a shared filesystem outside Lean's sandbox."""
 
 import hashlib
+import logging
 import os
 import re
 import stat
@@ -47,6 +48,11 @@ class SharedCache:
         signers = Path(os.environ.get("GLITNIR_CACHE_SIGNERS", ""))
         if root.is_absolute() and signers.is_absolute():
             return cls(root, signers)
+        if os.environ.get("GLITNIR_REPLAY_SIGNING_KEY"):
+            logging.getLogger(__name__).warning(
+                "Shared replay issuer requires absolute paths for "
+                "GLITNIR_SHARED_CACHE and GLITNIR_CACHE_SIGNERS."
+            )
         return None
 
     def _path(self, kind: Purpose, key: str) -> Path:
@@ -138,5 +144,8 @@ class SharedCache:
     def record_replay(self, key: str) -> None:
         """Issue receipts only on trusted replay publishers."""
         issuer = os.environ.get("GLITNIR_REPLAY_SIGNING_KEY")
-        if issuer:
-            self.publish("replay", key, _RECEIPT, Path(issuer))
+        if issuer and not self.publish("replay", key, _RECEIPT, Path(issuer)):
+            logging.getLogger(__name__).warning(
+                "Failed to publish shared replay receipt. Check the replay signing "
+                "key, allowed signers and cache write permissions."
+            )

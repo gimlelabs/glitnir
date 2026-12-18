@@ -154,3 +154,43 @@ def test_plain_tree_refused_for_worker_preparation(tmp_path, shared_store):
     (tmp_path / "A.lean").write_text("def a := 3\n")
     with pytest.raises(ValueError, match="Lake"):
         shared_build.build(tmp_path, None, 1)
+
+
+def test_replay_publication_failure_is_visible(shared_store, monkeypatch, caplog):
+    """An issuer must report failed publication without leaking key paths."""
+    from glitnir.lean.shared_cache import SharedCache
+
+    root, issuer, signers = shared_store
+    cache = SharedCache(root, signers)
+    key = "a" * 64
+    monkeypatch.delenv("GLITNIR_REPLAY_SIGNING_KEY", raising=False)
+    cache.record_replay(key)
+    assert not caplog.records
+    monkeypatch.setenv("GLITNIR_REPLAY_SIGNING_KEY", str(issuer.with_name("missing")))
+    cache.record_replay(key)
+    assert not cache.replayed(key)
+    assert "Failed to publish shared replay receipt" in caplog.text
+    assert str(issuer.parent) not in caplog.text
+    caplog.clear()
+    monkeypatch.setenv("GLITNIR_REPLAY_SIGNING_KEY", str(issuer))
+    cache.record_replay(key)
+    assert cache.replayed(key)
+    assert not caplog.records
+
+
+@pytest.mark.parametrize("name", ["GLITNIR_SHARED_CACHE", "GLITNIR_CACHE_SIGNERS"])
+def test_incomplete_replay_issuer_configuration(
+    shared_store, monkeypatch, caplog, name
+):
+    """Report partial issuer configuration even if private cache reuse is possible."""
+    from glitnir.lean.shared_cache import SharedCache
+
+    _, issuer, _ = shared_store
+    monkeypatch.setenv(name, "relative")
+    monkeypatch.delenv("GLITNIR_REPLAY_SIGNING_KEY", raising=False)
+    assert SharedCache.configured() is None
+    assert not caplog.records
+    monkeypatch.setenv("GLITNIR_REPLAY_SIGNING_KEY", str(issuer))
+    assert SharedCache.configured() is None
+    assert "Shared replay issuer requires absolute paths" in caplog.text
+    assert str(issuer) not in caplog.text
