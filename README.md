@@ -25,8 +25,8 @@ Glitnir runs in local VS Code on macOS and Linux with Python 3.12 or newer.
 Checking and recording proof steps require Lean 4.36.0.
 
 1. Install [**Glitnir Notebooks**](https://marketplace.visualstudio.com/items?itemName=gimle.glitnirvs).
-2. Choose **Open your first notebook** on the welcome page. To reopen it, press **F1** and run **Glitnir: Welcome**.
-3. Choose a local folder you trust for `OddSum.lean`. Choose **Set Up** if prompted.
+2. Choose **Try Glitnir** on the welcome page. To reopen it, press **F1** and run **Glitnir: Welcome**.
+3. Choose **Set Up** if prompted. The example opens in a local copy of `OddSum.lean`.
 4. Choose **Check** to check the saved proof with Lean. **Full notebook** opens the standard review controls.
 
 Already have a Lean file? Right-click it in Explorer and choose **Open in Glitnir**.
