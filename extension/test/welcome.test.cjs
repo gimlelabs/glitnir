@@ -68,7 +68,10 @@ test('create and open use distinct pickers and never overwrite a notebook', asyn
   assert.deepEqual(calls.opened,[]);
   calls.selected = file(path.join(temp,'New.lean'));
   await calls.action('create');
-  assert.match(await fs.readFile(calls.selected.fsPath,'utf8'),/^\/-!/);
+  const notebook = await fs.readFile(calls.selected.fsPath,'utf8');
+  assert.match(notebook, /^\/-! # Two rows of seats/);
+  assert.match(notebook, /theorem seats_in_two_rows[\s\S]*theorem extra_seats[\s\S]*rw \[seats_in_two_rows/);
+  assert.doesNotMatch(notebook, /\bsorry\b/);
   await fs.writeFile(calls.selected.fsPath,'my work');
   await calls.action('create');
   assert.match(calls.errors[0],/already exists/);

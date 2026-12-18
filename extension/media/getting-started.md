@@ -9,7 +9,9 @@
 
 ## Start your own notebook
 
-In **Glitnir: Welcome**, choose **Create a notebook** and save a new `.lean` file. Choose **Open a notebook** to read an existing one. Only trust folders you recognise.
+In **Glitnir: Welcome**, choose **Create a notebook** and save a new `.lean` file. The example counts seats in two rows. Choose **Check**, then **Explore → Claim graph** to see how `extra_seats` uses `seats_in_two_rows`.
+
+Choose **Open a notebook** to read an existing file. Only trust folders you recognise.
 
 Edit the file in VS Code and save to refresh the notebook. Use **Check** to verify the new proof.
 

@@ -43,7 +43,8 @@ export function registerWelcome(context: vscode.ExtensionContext, media: vscode.
     if (!vscode.workspace.isTrusted) throw new Error('Open a trusted window to use Glitnir.');
     if (create) {
       try {
-        await writeFile(file.fsPath, '/-! # My notebook\n\nDescribe the question you want to explore.\n-/\n\nexample : 1 + 1 = 2 := by\n  rfl\n', {flag: 'wx'});
+        const template = await readFile(vscode.Uri.joinPath(media, 'NewNotebook.lean').fsPath, 'utf8');
+        await writeFile(file.fsPath, template, {flag: 'wx'});
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Error('That notebook already exists. Open it or choose another name.');
         throw error;
