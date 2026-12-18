@@ -7758,6 +7758,9 @@ test('offline reading links matched branch goals to claims and source, omitting 
     const page = await exported('export-goals');
     assert.ok(page.querySelector('.export-outline a[href="#cell-Demo.k_pos"]'));
     assert.ok(page.querySelector('details .snapshot'));
+    assert.match(page.querySelector('.export-review').textContent,/1 admitted/);
+    assert.ok(page.querySelector('.export-review a[href="#cell-Demo.floor"]'));
+    assert.doesNotMatch(page.querySelector('.export-review').textContent,/Protected/);
     assert.ok(page.querySelector('#derivation .export-branch details a[href="#source-L14"]'));
     assert.match(page.querySelector('#derivation').textContent, /⊢ <script>unsafe/);
     assert.equal(page.querySelector('script'), null);
@@ -7943,6 +7946,7 @@ test('Explore shows project impact, keeps it out of export and restores the orig
       requests.push(body);
       if (body.action === 'recheck') return null;
       return {token:'test', direct:1, indirect:1, partial:true, edges:[[0,1],[1,2]],
+        prerequisites:{token:'up',direct:0,indirect:0,edges:[],nodes:[{name:'base',distance:0,file:'base.lean',line:1}] },
         nodes:['base','middle','result'].map((name,distance)=>({name,distance,file:name+'.lean',line:1,changed:distance===2}))};
     };
     d.querySelector('[data-mode="graph"]').click();
@@ -7957,6 +7961,11 @@ test('Explore shows project impact, keeps it out of export and restores the orig
     assert.match(d.querySelector('.impact-summary').textContent,/1 direct.*1 indirect.*Partial/s);
     assert.equal(d.querySelectorAll('.impact-direct').length,1);
     assert.equal(d.querySelectorAll('.impact-indirect').length,1);
+    act('impact-direction').click();
+    assert.match(d.querySelector('.impact-summary').textContent,/Prerequisites/);
+    assert.match(d.querySelector('#graph-view').textContent,/toward the starting theorem/);
+    assert.equal(act('impact-recheck'),null);
+    act('impact-direction').click();
     act('impact-recheck').click();
     await new Promise(resolve=>setTimeout(resolve,20));
     assert.deepEqual({...requests.at(-1)}, {action:'recheck',token:'test'});
@@ -8856,5 +8865,244 @@ test('cancel only a pending review, retry and show the verified saved result',as
     await click('[data-proof=apply]');
     assert.match(d.querySelector('.odin-run').textContent,/263 claims checked.*1 admission removed.*1 protected theorem preserved/);
     assert.ok(d.querySelector('[data-proof=undo]'));
+  } finally {w.close();}
+});
+
+test('Ask Odin Lake requires explicit file sharing and keeps source out of the action',async()=>{
+  const current=projectNotebook(),w=await renderSnapshot(current),d=w.document,calls=[];
+  try {
+    w.glitnirHost.reviewPoint=async()=>({current,pins:[],reviewed:[]});
+    w.glitnirHost.odinRun=async a=>{
+      calls.push(a);
+      return a.kind==='preview'?{theorem:'foo',proposition:'oddSum 1 = 1',requiresLake:true,
+        lake:{path:'OddSums.lean',bytes:63299,manifest:'a'.repeat(64),token:'bind'}}:null;
+    };
+    const click=async selector=>{d.querySelector(selector).click();await new Promise(r=>setTimeout(r,40));};
+    await click('[data-mode=review]');await click('[data-ask]');
+    assert.match(d.querySelector('.odin-draft').textContent,/OddSums.lean/);
+    assert.equal(d.querySelector('[data-lake-context]'),null);
+    assert.ok(d.querySelector('[data-share-lake]').getAttribute('aria-describedby'));
+    assert.ok(d.querySelector('[data-send-ask]').disabled);
+    await click('[data-share-lake]');await click('[data-send-ask]');
+    assert.equal(calls[1].lakeToken,'bind');
+    assert.equal(calls[1].source,undefined);
+  }finally{w.close();}
+});
+
+test('Proof queue keeps local gaps separate from saved run links and resumes only on click',async()=>{
+  const current=projectNotebook(),w=await renderSnapshot(current),d=w.document;
+  try {
+    const calls=[];
+    w.glitnirHost.reviewPoint=async()=>({current,pins:[],hasRuns:true});
+    w.glitnirHost.odinRun=async action=>{
+      calls.push(action);
+      if(action.kind==='history') return [{id:'reference',theorem:'Demo.floor',at:1}];
+      return {id:'reference',theorem:'Demo.floor',readAt:1,state:'completed',attempts:[]};
+    };
+    const click=async selector=>{
+      d.querySelector(selector).click();
+      await new Promise(resolve=>setTimeout(resolve,45));
+    };
+    await click('[data-mode=review]');
+    await click('.proof-queue summary');
+    assert.match(d.querySelector('.proof-queue [data-claim]').textContent,/Demo.floor/);
+    assert.equal(calls.length,0);
+    await click('[data-history]');
+    assert.equal(calls.shift().kind,'history');
+    w.glitnirWorkbench.renderReview(true);
+    await new Promise(resolve=>setTimeout(resolve,45));
+    assert.ok(d.querySelector('.proof-queue').open);
+    w.dispatchEvent(new w.MessageEvent('message',{data:{type:'odinDisconnected'}}));
+    assert.equal(d.querySelector('[data-resume]'),null);
+    await click('[data-history]');
+    assert.equal(calls.shift().kind,'history');
+    await click('[data-resume]');
+    assert.equal(calls[0].kind,'resume');
+    assert.equal(calls[0].id,'reference');
+    assert.match(d.querySelector('.odin-run').textContent,/Demo.floor/);
+  } finally {w.close();}
+});
+
+test('queue only prepares independent assignments and sends the saved plan for revalidation',async()=>{
+  const current=projectNotebook(),w=await renderSnapshot(current),d=w.document;
+  try {
+    let ready=false;
+    const calls=[];
+    w.glitnirHost.reviewPoint=async()=>({current,pins:[],planToken:'evidence',plan:[
+      {name:'Demo.floor',ready,waiting:ready?[]:['Demo.k_pos'],unblocks:0}]});
+    let phase;
+    w.glitnirHost.odinRun=async (action,progress)=>{
+      if (action.kind==='ask') {
+        progress?.('Checking saved proof dependencies before sending');
+        phase=d.querySelector('.odin-run').textContent;
+      }
+      calls.push(action);
+      return action.kind==='preview'?{theorem:'Demo.floor',proposition:'True'}:null;
+    };
+    const click=async selector=>{
+      d.querySelector(selector).click();
+      await new Promise(resolve=>setTimeout(resolve,45));
+    };
+    await click('[data-mode=review]');
+    await click('.proof-queue summary');
+    assert.match(d.querySelector('.proof-queue').textContent,/Waiting for Demo.k_pos/);
+    assert.equal(d.querySelector('[data-assign]'),null);
+    ready=true;
+    await click('[data-plan-refresh]');
+    await click('[data-assign]');
+    assert.equal(calls.length,1);
+    await click('[data-send-ask]');
+    assert.equal(calls[1].planToken,'evidence');
+    assert.match(phase,/Checking saved proof dependencies/);
+  } finally {w.close();}
+});
+
+test('only an explicit review export includes protected theorem labels',async()=>{
+  const current=projectNotebook(),w=await renderSnapshot(current,{katex:true}),d=w.document;
+  try {
+    let html;
+    w.glitnirHost.saveHTML=async value=>{html=value;};
+    w.glitnirHost.reviewPoint=async()=>({current,pins:[{name:'Demo.k_pos',typeHash:'private-hash'}]});
+    d.querySelector('[data-mode=review]').click();
+    await new Promise(resolve=>setTimeout(resolve,50));
+    await d.querySelector('[data-export-review]').onclick();
+    const page=new JSDOM(html).window.document;
+    assert.match(page.querySelector('.export-review a[href="#cell-Demo.k_pos"]').parentElement.textContent,/Protected/);
+    assert.doesNotMatch(html,/private-hash/);
+    html=null;
+    w.glitnirHost.prepareHTMLExport=async()=>{
+      w.glitnirHost.reviewPoint=async()=>({current,pins:[],token:'changed'});
+      return {saved:true,siblings:[]};
+    };
+    await d.querySelector('[data-export-review]').onclick();
+    assert.equal(html,null);
+    await d.querySelector('#export-html').onclick();
+    assert.doesNotMatch(new JSDOM(html).window.document.querySelector('.export-review').textContent,/Protected/);
+  } finally {w.close();}
+});
+
+test('offline summary surfaces missing protections and counts stale and skipped records separately',async()=>{
+  const w=await renderSnapshot(projectNotebook(),{katex:true});
+  try {
+    const report=async results=>{
+      const html=await w.glitnirExport({content:w.document.createElement('div'),css:'',results,review:{pins:[{name:'deletedSecret'}]}});
+      assert.doesNotMatch(html,/deletedSecret/);
+      return new JSDOM(html).window.document.querySelector('.export-review summary').textContent;
+    };
+    assert.match(await report([]),/1 protected statement missing/);
+    assert.match(await report([{name:'old',status:'checked',current:false},{name:'skip',status:'admitted',not_rechecked:true}]),
+      /1 outdated.*1 skipped/);
+  } finally {w.close();}
+});
+
+test('research goal resumes the relevant gap and leaves proof submission explicit',async()=>{
+  const current=projectNotebook(),w=await renderSnapshot(current),d=w.document;
+  try {
+    let goal,reads=0;
+    current.project_claims[1].type_sha256='a'.repeat(64);
+    const calls=[];
+    w.glitnirHost.reviewPoint=async(action,token,name)=>{
+      if(action==='goal') {
+        w.glitnirWorkbench.UI.data.project_claims[0].current=false;
+        w.glitnirWorkbench.renderReview(true);
+        await new Promise(resolve=>setTimeout(resolve,10));
+        goal={name,next:'Demo.floor',state:'open'};
+      }
+      if(action==='clearGoal') goal=null;
+      if(action==='read' && goal && ++reads===1){
+        w.glitnirWorkbench.UI.data.project_claims[0].current=true;
+        w.glitnirWorkbench.renderReview(true);
+        await new Promise(resolve=>setTimeout(resolve,10));
+      }
+      return {current,token:'point',pins:[],goal};
+    };
+    w.glitnirHost.odinRun=async action=>calls.push(action);
+    const click=async selector=>{
+      d.querySelector(selector).click();
+      await new Promise(resolve=>setTimeout(resolve,50));
+    };
+    await click('[data-mode=review]');
+    await click('[data-set-goal]');
+    assert.ok(d.querySelector('.research-goal'));
+    assert.ok(reads>=2);
+    await click('[data-mode=source]');
+    await click('[data-mode=review]');
+    assert.match(d.querySelector('.research-goal').textContent,/Demo.floor/);
+    await click('[data-next-proof]');
+    assert.equal(d.querySelector('#review-tab article h2').textContent,'Demo.floor');
+    assert.equal(calls.length,0);
+    await click('[data-clear-goal]');
+    assert.equal(d.querySelector('.research-goal'),null);
+  } finally {w.close();}
+});
+
+test('goal milestone separates successful replay from project freshness and real regressions', async()=>{
+  for (const state of ['unverified','checked','blocked']) {
+    const current=projectNotebook(), name='Demo.k_pos', typeHash='c'.repeat(64);
+    Object.assign(current.project_claims[0],{current:state==='unverified'?null:true,type_sha256:typeHash});
+    current.preview.check={status:'checked_snapshot',source_sha256:current.sha256};
+    const w=await renderSnapshot(current),d=w.document;
+    try {
+      w.glitnirHost.reviewPoint=async()=>({current,token:'point',pins:[{name:state==='blocked'?'Demo.floor':name,typeHash}],goal:{state,name,other:1}});
+      d.querySelector('[data-mode=review]').click();
+      await new Promise(resolve=>setTimeout(resolve,60));
+      const goal=d.querySelector('.research-goal');
+      assert.equal(Boolean(goal.querySelector('.research-milestone')),state!=='blocked');
+      assert.equal(Boolean(goal.querySelector('.goal-freshness')),state==='unverified');
+      assert.equal(d.querySelector('.risk').hidden,state!=='blocked');
+      assert.ok(d.querySelector('details.review-options [data-save]'));
+      assert.ok(d.querySelector('details.review-options [data-export-review]'));
+    } finally {w.close();}
+  }
+});
+
+test('export groups shared freshness once and retains mixed exceptions',async()=>{
+  const w=await renderSnapshot(projectNotebook(),{katex:true});
+  try {
+    const report=async current=>{
+      const results=[{name:'A',current,status:'checked',axioms:[]},{name:'B',current:null,status:'admitted',axioms:[{name:'sorryAx'}]}];
+      const html=await w.glitnirExport({content:w.document.createElement('div'),css:'',results});
+      return new JSDOM(html).window.document.querySelector('.export-review');
+    };
+    const shared=await report(null);
+    assert.equal(shared.querySelectorAll('summary .proof-count').length,2);
+    assert.match(shared.querySelector('p').textContent,/Inputs unverified/);
+    assert.doesNotMatch(shared.querySelector('ol').textContent,/Inputs unverified/);
+    assert.match(shared.querySelector('li').textContent,/B.*Depends on sorry/);
+    const mixed=await report(true);
+    assert.match(mixed.querySelector('li').textContent,/Inputs unverified/);
+    assert.doesNotMatch(mixed.querySelector('li:last-child').textContent,/Inputs unverified/);
+  } finally {w.close();}
+});
+
+test('goal milestone refresh keeps keyboard focus and announces changes to input verification',async()=>{
+  const current=projectNotebook(), w=await renderSnapshot(current),d=w.document;
+  try {
+    let state='checked';
+    w.glitnirHost.reviewPoint=async()=>({current,token:'point',pins:[],goal:{state,name:'Demo.k_pos'}});
+    d.querySelector('[data-mode=review]').click();
+    await new Promise(resolve=>setTimeout(resolve,60));
+    d.querySelector('.review-options').open=true;
+    d.querySelector('[data-save]').focus();
+    state='unverified';
+    w.glitnirWorkbench.UI.data.preview.freshness={status:'checking'};
+    w.glitnirWorkbench.renderReview(true);
+    await new Promise(resolve=>setTimeout(resolve,60));
+    assert.ok(d.querySelector('.goal-freshness'));
+    assert.equal(d.activeElement,d.querySelector('[data-save]'));
+    assert.match(d.querySelector('.goal-announcement').textContent,/saved proof.*unverified/i);
+    await d.querySelector('[data-save]').onclick();
+    assert.equal(d.activeElement,d.querySelector('[data-save]'));
+  } finally {w.close();}
+});
+
+test('export groups missing freshness and flags checked assumptions before expanding',async()=>{
+  const w=await renderSnapshot(projectNotebook(),{katex:true});
+  try {
+    const results=[{name:'A',status:'checked',axioms:[{name:'custom'}]}];
+    const html=await w.glitnirExport({content:w.document.createElement('div'),css:'',results});
+    const page=new JSDOM(html).window.document;
+    assert.match(page.querySelector('.export-status').textContent,/Inputs unverified/);
+    assert.match(page.querySelector('.export-review summary').textContent,/1 checked claim needs review/);
   } finally {w.close();}
 });

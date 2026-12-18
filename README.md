@@ -42,7 +42,8 @@ For manual installation with the VSIX and matching wheel, see the
 - In **Explore**, select a claim and choose **View proof steps**. Choose
   **Show proof steps** if there’s no recording yet. Follow tactics in **Steps**
   or switch to **Tree** to see how goals branch.
-- In **Review**, use **Ask Odin** or open an existing run. **Review proof**
+- In **Review**, choose **Set as goal** to follow a theorem and its unfinished
+  prerequisites. Use **Ask Odin** or resume a run from **Proof queue**. **Review proof**
   shows the edit and checks the whole notebook locally. **Apply and check**
   saves only after you confirm. [Review an Odin proof](https://github.com/gimlelabs/glitnir/blob/main/docs/guide.md#review-and-apply-an-odin-proof).
 - In a project notebook, choose **Changes → Mark notebook reviewed**. Compare

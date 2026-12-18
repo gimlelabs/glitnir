@@ -90,7 +90,7 @@ export async function searchProject(active: vscode.Uri | undefined, impact: bool
  * supplies only a per-preview token and integer, never a filesystem path. */
 export function projectImpactSession(uri: vscode.Uri, current: () => boolean,
     recheck?: (root:string, plan:RecheckPlan) => void) {
-  const maps = new Map<string,{root:string; claims:ProjectClaim[]; plan:RecheckPlan | Error}>();
+  const maps = new Map<string,{pair:string; root:string; claims:ProjectClaim[]; plan:RecheckPlan | Error}>();
   let busy = false;
   return async (body: {action?:string; token?:string; id?:number; module?:string; name?:string}) => {
     if (!current() || !vscode.workspace.isTrusted) throw new Error('Preview unavailable.');
@@ -128,16 +128,22 @@ export function projectImpactSession(uri: vscode.Uri, current: () => boolean,
       if (!start && body.action === 'impact') throw new Error('No matching saved check. Check the notebook or search the project.');
       if (!start || await workspaceRoot(uri) !== root || !current()) return null;
       const map = impactMap(index,start);
+      const upstream = impactMap(index,start,240,true);
       const byFile = new Map(index.claims.map(c => [JSON.stringify([c.file,c.name]),c]));
       const claims = map.nodes.map(c => byFile.get(JSON.stringify([c.file,c.name]))!);
-      for (const token of maps.keys()) if (token !== body.token) maps.delete(token);
+      const paired = body.token && maps.get(body.token)?.pair;
+      for (const token of maps.keys()) if (token !== body.token && token !== paired) maps.delete(token);
       const token = randomUUID();
       // Preserve source navigation even when cyclic records prevent a safe order.
       let plan: RecheckPlan | Error;
       try { plan = recheckPlan(index,start); }
       catch (error) { plan = error instanceof Error ? error : new Error(String(error)); }
-      maps.set(token, {root, claims, plan});
-      return {...map, token};
+
+      const upstreamClaims = upstream.nodes.map(c => byFile.get(JSON.stringify([c.file,c.name]))!);
+      const other = randomUUID();
+      maps.set(token,{pair:other,root,claims,plan});
+      maps.set(other,{pair:token,root,claims:upstreamClaims,plan:new Error('Select affected proofs before rechecking.')});
+      return {...map, token, prerequisites:{...upstream,token:other}};
     } finally { busy = false; }
   };
 }

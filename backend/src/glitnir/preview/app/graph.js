@@ -75,6 +75,7 @@
   document.addEventListener('glitnir-records-changed', () => {
     if (!impact) return;
     impact.map.historical = true;
+    if (impact.downstream) impact.downstream.historical = true;
     render();
   });
   function canSearch(data) {
@@ -90,7 +91,7 @@
 
   function displayImpact(map, action, backToChanges) {
     const {graphSelected,graphFocused,graphFit,graphZoom,mapHighlight} = UI;
-    impact = impact ? {...impact, map} : {map, action, backToChanges,
+    impact = impact ? {...impact, map, downstream:null} : {map, action, backToChanges,
       filter:$('graph-view').querySelector('.claim-directory input')?.value,
       open:$('graph-view').querySelector('.graph-index')?.open,
       previous:{graphSelected,graphFocused,graphFit,graphZoom,mapHighlight}};
@@ -112,6 +113,19 @@
   }
 
   async function projectAction(action) {
+    if (action === 'impact-direction' && impact && !pendingImpact) {
+      const current = impact.map;
+      const next = impact.downstream || current.prerequisites;
+      if (!next) return;
+      impact.downstream = impact.downstream ? null : current;
+      if (current.historical) next.historical = true;
+      impactError = '';
+      impact.map = next;
+      Object.assign(UI,{graphSelected:'impact:0',graphFocused:false,graphFit:'auto',mapHighlight:null});
+      render();
+      $('graph-view').querySelector('[data-act="impact-direction"]')?.focus();
+      return;
+    }
     if (action === 'impact-back') {
       const previous = impact;
       leaveImpact();
@@ -185,10 +199,12 @@
   function projectControls(model) {
     const map = model.impact;
     const summary = map ? `<div class="impact-summary small" role="status"><strong>${esc(map.nodes[0].name)}</strong>
-      <span>${map.direct} direct · ${map.indirect} indirect</span>
+      <span>${impact?.downstream ? 'Prerequisites' : 'Affected proofs'} · ${map.direct} direct · ${map.indirect} indirect</span>
       <span class="muted">${map.partial ? 'Partial · ' : ''}Saved checks only</span>
+      ${map.prerequisites || impact?.downstream ? '<button type="button" class="secondary" data-act="impact-direction">' +
+        (impact.downstream ? 'Show affected proofs' : 'Show prerequisites') + '</button>' : ''}
       ${map.historical ? '<span>Earlier graph · Reopen impact for updated results.</span>' :
-        '<button type="button" class="secondary" data-act="impact-recheck">Recheck affected proofs</button>'}
+        impact?.downstream ? '' : '<button type="button" class="secondary" data-act="impact-recheck">Recheck affected proofs</button>'}
       <button type="button" class="secondary" data-act="impact-back">${impact?.action === 'review' ? 'Back to Review' : impact?.backToChanges ? 'Back to Changes' : 'Back to notebook graph'}</button></div>` : '';
     return summary + (impactError ? `<p class="warn-text" role="alert">${esc(impactError)}</p>` : '');
   }
@@ -991,12 +1007,12 @@
     const scope = staticPage ? '' : `<div class="proof-graph-scope" role="group" aria-label="Graph scope">${search}<button type="button" class="secondary" data-act="graph-focus" aria-pressed="${showFocus}">${scopeLabel}</button><button type="button" class="secondary" data-act="graph-full" aria-pressed="${!showFocus}">Full graph</button></div>`;
     const directory = !staticPage && !showFocus && model.nodes.length > 5;
     const listOnly = directory && !model.edges.length;
-    const heading = model.impact ? 'Claim impact' : model.walkthrough ? model.title : staticPage ? 'Recorded proof graph' : 'Claim graph';
+    const heading = model.impact ? impact?.downstream ? 'Prerequisites' : 'Claim impact' : model.walkthrough ? model.title : staticPage ? 'Recorded proof graph' : 'Claim graph';
     const arrowGuide = model.walkthrough
       ? 'Arrows show relationships mapped from the paper. Badges show saved Lean results.'
       : staticPage ? 'Follow a link to read the proof in the notebook.'
       : 'Arrows point from a supporting statement to the statement that uses it.';
-    const description = model.impact ? 'Follow the arrows from the starting point to its direct and indirect users.' : listOnly ? 'No dependency links recorded. Choose a statement to inspect it.' : showFocus ? `Shows the selection and its direct connections. ${arrowGuide}` : arrowGuide;
+    const description = model.impact ? impact?.downstream ? 'Arrows point from each prerequisite toward the starting theorem.' : 'Follow the arrows from the starting point to its direct and indirect users.' : listOnly ? 'No dependency links recorded. Choose a statement to inspect it.' : showFocus ? `Shows the selection and its direct connections. ${arrowGuide}` : arrowGuide;
     const overview = model.walkthrough && model.overview ? `<p>${inlineHTML(model.overview)}</p>` : '';
     const label = model.walkthrough ? `${model.title} statement map` : heading;
     const incomplete = explanation || malformedNote || truncatedNote || bounded || outlineProblems;

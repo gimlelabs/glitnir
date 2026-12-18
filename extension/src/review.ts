@@ -3,7 +3,7 @@ import {createHash} from 'node:crypto';
 /** A user-selected saved-source comparison point, independent of check status. */
 interface ReviewSource {
   project_withheld?: {through_line?: number};
-  preview?: {check?: {status: string; through_line?: number; withheld?: {from_line?: number}; source_sha256?: string}};
+  preview?: {freshness?:{status:string}; check?: {status: string; environment_sha256?:string; through_line?: number; withheld?: {from_line?: number}; source_sha256?: string}};
   sha256: string;
   cells: {index: number; kind: string; start: number; end: number; claim?: string; text: string}[];
   project_claims: {
@@ -20,9 +20,12 @@ export interface ReviewPoint {
 
 export function reviewSource(snapshot: ReviewSource): ReviewSource {
   const check = snapshot.preview?.check;
+  const freshness = snapshot.preview?.freshness;
   return {
     ...(snapshot.project_withheld ? {project_withheld: {through_line: snapshot.project_withheld.through_line}} : {}),
-    ...(check ? {preview: {check: {status: check.status, through_line: check.through_line,
+    ...(check || freshness ? {preview: {
+      freshness:freshness && {status:freshness.status},
+      check: check && {status: check.status, environment_sha256:check.environment_sha256, through_line: check.through_line,
       withheld: check.withheld ? {from_line: check.withheld.from_line} : undefined,
       source_sha256: check.source_sha256}}} : {}),
     sha256: snapshot.sha256,

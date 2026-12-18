@@ -178,5 +178,39 @@ body[data-view="review"] :is(.review-nav,.live-bar,.live-follow-control,.noteboo
 .proof-impact table { width:100%; text-align:left; border-collapse:collapse; font-size:13px }
 .proof-impact :is(th,td) { padding:8px; border-bottom:1px solid var(--border) }
 .proof-impact th { position:sticky; top:0; background:var(--paper) }
-.proof-impact .odin-label { display:inline-block }
+.proof-impact .odin-label { display:inline-block; white-space:nowrap }
+.proof-impact th { white-space:nowrap }
+.proof-impact td:first-child { overflow-wrap:anywhere }
+@media (max-width:500px) {
+  .proof-impact :is(th,td) { padding:6px 3px }
+  .proof-impact .odin-label { padding:2px 4px }
+}
 .proof-verdict .proof-elapsed { display:inline-block; margin-left:8px; font-size:12px; font-variant-numeric:tabular-nums }
+
+.odin-draft .odin-options select { padding:6px; border:1px solid var(--border); border-radius:5px; background:var(--paper); color:var(--ink); font:inherit }
+.odin-draft .odin-consent { display:flex; align-items:center; gap:7px }
+.odin-draft [data-lake] { margin:12px 0 }
+.odin-draft .lake-required { align-self:center; font-weight:600; color:var(--ink) }
+.odin-draft .odin-help { margin-top:10px }
+.odin-draft .odin-consent input { margin:0 }
+
+.proof-queue { margin:12px 0; border:1px solid var(--border); border-radius:8px; padding:12px 16px }
+.proof-queue summary { cursor:pointer; font-weight:600 }
+.queue-body { display:flex; flex-wrap:wrap; gap:16px; margin-top:12px }
+.queue-body section { flex:1 1 270px; min-width:0; max-height:250px; overflow:auto }
+.queue-body .odin-line { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:8px 0; overflow-wrap:anywhere }
+.queue-body .odin-line code { flex-basis:100% }
+.queue-body .odin-line .muted { margin-right:auto }
+
+.research-goal { margin-top:12px; padding:16px; background:var(--blue-soft); border-radius:8px; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px }
+.goal-announcement { position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden }
+#review-tab.unsaved .research-goal { display:none }
+#review-tab .review-options summary { cursor:pointer; color:var(--blue); padding:6px }
+#review-tab .review-options > div { display:flex; flex-wrap:wrap; gap:8px; padding:6px }
+#review-tab .review-options[open] { max-width:100% }
+.research-goal.goal-replayed { background:var(--green-soft); border-left:4px solid var(--green) }
+.research-milestone { color:var(--green); font-size:17px }
+.goal-freshness { color:var(--amber); font-weight:600 }
+.research-goal p { margin:6px 0 0 }
+.research-goal [data-claim] { font:13px var(--mono); margin-left:6px }
+.research-goal .goal-actions { display:flex; flex-wrap:wrap; gap:8px }

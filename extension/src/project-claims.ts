@@ -276,7 +276,17 @@ export function dependents(index: ProjectIndex, start: ProjectClaim) {
 
 /** Send only the reachable subgraph to Explore. Reserve a shortest path
  * to every displayed dependent before adding alternative connections. */
-export function impactMap(index: ProjectIndex, start: ProjectClaim, limit = 240) {
+export function impactMap(index: ProjectIndex, start: ProjectClaim, limit = 240, upstream = false) {
+  if (upstream) {
+    const users:ProjectIndex['users'] = new Map();
+    for (const [dependency,claims] of index.users) {
+      for (const claim of claims) {
+        if (!users.has(claim)) users.set(claim,new Set());
+        users.get(claim)!.add(dependency);
+      }
+    }
+    index = {...index,users};
+  }
   const hits = dependents(index, start);
   const direct = hits.filter(hit => hit.distance === 1).length;
   const shown = [{claim:start, distance:0, via:start}, ...hits.slice(0, limit - 1)];
@@ -292,6 +302,7 @@ export function impactMap(index: ProjectIndex, start: ProjectClaim, limit = 240)
     }
   }
   const nodes = shown.map(({claim:{file,name,line,changed},distance}) => ({file,name,line,changed,distance}));
+  if (upstream) for (const edge of edges) edge.reverse();
   return {nodes, edges, direct, indirect:hits.length-direct, partial:index.partial,
     omittedNodes:hits.length+1-nodes.length, omittedEdges};
 }

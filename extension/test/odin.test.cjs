@@ -199,6 +199,7 @@ test('Ask Odin requires confirmation on unchanged trusted source and reuses an u
   try { ({OdinSession}=require('../../dist/odin-session')); } finally { Module._load=original; }
   const posts=[], id=randomUUID();
   t.mock.method(global,'fetch',async(url,options)=>{
+    if (url.endsWith('/runners?projects=true')) return Response.json({runners:[roster]});
     if (url.endsWith('/runners')) {
       ++reads;
       return Response.json({runners:stale && reads>1 ? roster.agents.map(name=>({...roster,agents:[name]})) : [roster,{name:'Other',agents:['B'],status:'busy'}]});
@@ -211,7 +212,8 @@ test('Ask Odin requires confirmation on unchanged trusted source and reuses an u
     }
     throw new Error('read failed');
   });
-  const session=new OdinSession(false);
+  const references=[];
+  const session=new OdinSession(false,undefined,{remember:async ref=>references.push(ref)});
   const ask=()=>session.handle({kind:'ask',sha:sha(source),line:1,name:'square',agents:'A',seconds:60},dir,file,()=>dirty);
   cancel=true;
   assert.equal(await ask(),null);
@@ -236,8 +238,26 @@ test('Ask Odin requires confirmation on unchanged trusted source and reuses an u
   confirm=()=>'Start run';
   await assert.rejects(ask(),/unconfirmed/);
   await assert.rejects(ask(),new RegExp(id));
+  assert.deepEqual(references.map(ref=>ref.id),[id]);
   assert.deepEqual(posts[0],posts[1]);
   assert.deepEqual(posts[0].agents,roster.agents);
+  const lakeText='def oddSum (n : Nat) := n\ntheorem square (n : Nat) : oddSum n = n := by\n  sorry';
+  const manifest=path.join(dir,'lake-manifest.json');
+  await fs.writeFile(manifest,'{}');
+  await fs.writeFile(path.join(dir,'lakefile.toml'),'name = "demo"');
+  await fs.writeFile(file,lakeText);
+  const target={name:'square',line:2,sha:sha(lakeText)};
+  const call=(kind,lakeToken)=>session.handle({...target,kind,lakeToken,seconds:60},dir,file,()=>false);
+  const lake=await call('preview');
+  const start=()=>call('ask',lake.lake.token);
+  roster.projects={demo:sha('{}')};
+  confirm=async()=>{await fs.writeFile(manifest,'{ }');return 'Share file and start run';};
+  await assert.rejects(start(),/changed/);
+  await fs.writeFile(manifest,'{}');
+  confirm=()=>{roster.projects={};return 'Share file and start run';};
+  await assert.rejects(start(),/available/);
+  assert.equal(posts.length,2);
+  await fs.writeFile(file,source);
   confirm=()=>{session.dispose(); return 'Start run';};
   assert.equal(await ask(),null);
   assert.equal(posts.length,2);
@@ -289,4 +309,31 @@ test('verification pool distinguishes busy, offline and missing telemetry',async
   assert.equal(await pool([{headless:true,status:'Ready'}]),'ready');
   assert.equal(await pool({}),'unknown');
   assert.equal(await pool([{}]),'unknown');
+});
+
+test('Lake request binds the saved source and manifest and discovers exact runner projects',async t=>{
+  const {lakeGoal,odinRunners}=require('../../dist/odin');
+  const fs=require('node:fs/promises'),path=require('node:path');
+  const dir=await fs.realpath(await fs.mkdtemp(path.join(require('node:os').tmpdir(),'odin-lake-')));
+  t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const file=path.join(dir,'OddSums.lean');
+  const text='def oddSum (n : Nat) := n\ntheorem sq (n : Nat) : oddSum n = n := by\n  sorry\n-- '+'a'.repeat(62000);
+  await fs.writeFile(path.join(dir,'lakefile.toml'),'name = "notebook"');
+  await fs.writeFile(path.join(dir,'lake-manifest.json'),'{}');
+  await fs.writeFile(file,text);
+  const select={name:'sq',line:2,sha:sha(text)};
+  const goal=await lakeGoal(dir,file,select);
+  assert.equal(goal.proposition,'∀ n : Nat, oddSum n = n');
+  assert.equal(goal.source,text);
+  assert.equal(goal.path,'OddSums.lean');
+  assert.equal(goal.insert_after_line,1);
+  assert.equal(goal.manifest_sha256,sha('{}'));
+  const signal=new AbortController().signal;
+  const list=await odinRunners('https://api.gimlelabs.com','key',signal,async url=>{
+    assert.match(url,/projects=true/);
+    return Response.json({runners:[{name:'Mac',status:'connected',agents:['A'],projects:{math:sha('{}'),other:sha('old')}}]});
+  },goal.manifest_sha256);
+  assert.deepEqual(list.map(r=>r.projectName),['math']);
+  await fs.writeFile(file,text+'x'.repeat(3000));
+  await assert.rejects(lakeGoal(dir,file,select),/64,000/);
 });

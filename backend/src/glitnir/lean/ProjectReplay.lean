@@ -361,6 +361,26 @@ instance : MonadEnv (StateM Environment) where
   getEnv := get
   modifyEnv := modify
 
+/-- Follow local definitions in the replayed environment. Keep imported names
+as leaves: the import snapshot is compared separately. Only unfinished proofs
+need this extra evidence. -/
+def admissionDependencies (checked : Environment) (localNames : NameSet)
+    (root : Name) : Array String := Id.run do
+  let mut seen : NameSet := {}
+  let mut todo := #[root]
+  let mut deps := #[]
+  while !todo.isEmpty do
+    let current := todo.back!
+    todo := todo.pop
+    if seen.contains current then continue
+    seen := seen.insert current
+    deps := deps.push current.toString
+    if localNames.contains current then
+      if let some info := checked.find? current then
+        for dep in info.getUsedConstantsAsSet do
+          todo := todo.push dep
+  return deps.qsort (· < ·)
+
 /-- Each theorem `own` declares, with the axioms it depends on in `checked`, the
 environment its constants were kernel-checked in. An axiom's module is the
 first in `imported`'s load order whose constant data declares it, else `module`. -/
@@ -381,7 +401,10 @@ def theoremAxioms (imported checked : Environment) (module : Name)
   for n in own.constNames do
     if needed.contains n && !origin.contains n then
       origin := origin.insert n module
+  let localNames := own.constNames.foldl (init := ({} : NameSet)) (·.insert ·)
   return found.map fun (name, axioms) => Json.mkObj [
+    ("dependencies", toJson (if axioms.contains `sorryAx then
+      admissionDependencies checked localNames name else #[])),
     ("name", toJson name.toString),
     ("axioms", toJson (axioms.map fun a => Json.mkObj [
       ("name", toJson a.toString),

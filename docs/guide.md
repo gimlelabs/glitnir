@@ -51,7 +51,9 @@ Choose **Search project** to find a saved claim across notebooks or **Show
 impact** for the selected claim. The starting point is purple. Direct users
 have a solid blue outline and indirect users have a dashed outline. Select a
 node to see its file, distance and connections, then choose **Open source**.
-**Back to notebook graph** restores your previous selection.
+Choose **Show prerequisites** to see what the starting claim uses across
+files. Arrows always point from a lemma to its user. **Show affected proofs**
+returns to downstream users. **Back to notebook graph** restores your selection.
 
 In the Command Palette, run
 **Glitnir: Find Project Claim** and type a claim name, filename or saved
@@ -119,9 +121,35 @@ Changing the source, saved results or baseline starts a new review for that file
 An incomplete scan can omit files, including large Git blobs. The list shows
 up to 200 changed files.
 
+## Follow a research goal
+
+1. **Check** the notebook. In **Review**, search for the theorem you want to
+   prove and choose **Set as goal**. Use **Protect theorem** separately to
+   guard its statement during proof acceptance.
+2. **Work on** opens the next unfinished prerequisite in the saved graph.
+   You can edit locally, use **Ask Odin** or resume a run in **Proof queue**.
+   Selecting a goal never starts an agent.
+3. Compare attempts and their assumptions. **Review proof** checks the proposed
+   edit locally. After **Apply and check**, inspect the goal and remaining
+   admissions. You can undo the edit while the review is open.
+4. Open **Show impact** to see downstream users or their prerequisites.
+   Use **Export HTML** to share a static notebook. The research goal stays
+   private. Share protection labels only with the explicit Review export.
+
+VS Code stores one goal name and statement fingerprint per notebook in this
+workspace. It recalculates the next step from saved results. If the statement
+changes, compare it before choosing **Update goal**. **Clear goal** leaves
+your Lean file, protection settings and run links intact.
+
+**Goal verified** means the proof passed and the project inputs match.
+**Goal checked in saved proof** means Lean accepted the saved proof, but
+Glitnir could not verify the current project inputs. An unrelated admission
+can remain in either case.
+
 ## Reviewing edits
 
-In VS Code, choose **Review → Set baseline** before an edit. Search for the
+Before editing, open **Review** and choose **Set baseline** under **Review options**
+(or **Baseline and export** if you have protected theorems). Search for the
 main theorem and choose **Protect theorem**. After the edit, run **Check**
 and return to **Review**. Start with **Check first**, then follow a recorded
 path to a protected theorem. A proof can inherit an admission or an axiom
@@ -182,6 +210,30 @@ Run **Glitnir: Forget Gimle API Key** from the Command Palette to remove it
 and disconnect all previews in this window. Other windows may still have
 active connections. Revoke the key in Gimle Setup to disable it everywhere.
 
+### Return to a proof
+
+Open **Review → Proof queue** to find admissions and see which ones depend on
+another unfinished claim. Choose **Show my runs** to sign in and **Resume**
+to fetch a run again. Compare the proof text, line counts and assumptions
+before reviewing an attempt. A worker result alone never changes a notebook.
+
+Glitnir remembers up to 20 links per notebook in local VS Code workspace
+storage, including the account ID, theorem name and time. **Forget** removes
+a local link. Disconnecting leaves remote work running.
+
+### Assign independent goals
+
+Choose **Refresh plan** in the proof queue. **Assign** prepares one goal for
+up to four agents. Check the time limit and the files you are sharing before
+confirming. Agent providers may charge for each attempt. Glitnir checks the
+saved notebook locally before sending a planned request. You can disconnect
+and assign another ready goal while the agents work.
+
+A waiting theorem links to its prerequisite in Review. Apply the prerequisite,
+check the saved notebook and refresh the plan. A downstream theorem may
+already pass. Incomplete dependency records and unresolved imports need
+manual review. Glitnir never starts the next run automatically.
+
 ### Ask Odin for a proof
 
 Select a theorem in **Review** and choose **Ask Odin…**. Arithmetic statements
@@ -189,20 +241,27 @@ can span several lines and use explicit natural number arguments such as
 `(a b : Nat)` or `(left : Nat) (right : Nat)`. Glitnir closes the goal over
 these arguments in order. Check that the preview matches your intention.
 
-Standalone requests omit local definitions and lemmas. If the proof needs
-them, choose **Open Odin run…** for an existing Lake run or use **Leave
-feedback** to copy a handoff.
+**Goal only** sends the theorem name, closed proposition, selected agents,
+time limit and request ID. It omits the notebook. Use **Lake project** for
+earlier lemmas in the file. Glitnir requires Lake when a goal uses a local
+definition. A prepared project needs a saved `lake-manifest.json`. Both an
+Odin runner and a Glitnir verifier need the same project alias, file,
+manifest and compatible build. Lake notebooks can be up to 64,000 bytes.
 
-Check the standalone goal and choose 5–300 seconds per agent. Select
-**Choose agents…** and sign in if prompted. Glitnir finds your
-connected runners that support agent selection. If several appear, choose
-one list, then select up to four agents together and press Enter. Any matching
-runner can take the job. A busy runner may queue it. If none appear, start or
-update your Odin runner and choose agents again.
+**Inspect what will be shared** before checking the sharing box. A Lake run
+adds the entire saved Lean file including comments, its relative path,
+the insertion line, project alias and manifest hash. The file goes to
+Gimle. Any matching runner and verifier can read it. Agents can inspect
+the prepared checkout and share additional context with their providers.
 
-Review the account, destination and selected agents. **Start run** sends
-the theorem name, proposition, agent names, timeout and request ID. It can
-start paid work. No proof, other notebook text or project files are sent.
+Choose 5–300 seconds per agent. Select **Choose agents…** and sign in if
+prompted. For Lake runs, Glitnir lists matching project offers. Select
+one list, then up to four agents together and press Enter. Matching is by
+project and agents. A busy runner may queue the request.
+
+Confirm the account, destination, project and selected agents in VS Code.
+Starting a run can incur costs. If the file or manifest changes, preview
+the request again.
 
 Use **Refresh** to see attempts. Standalone Lean can interpret notation
 differently from your project. A worker check leaves the notebook and its
@@ -251,12 +310,16 @@ stop a remote Odin run.
 
 Inspect the diff and the dependent theorems. Glitnir checks both versions in
 the local sandbox, compares every canonical Lean statement and checks all
-protected statements against their pins. Every proposed claim must pass
-kernel checking, including claims outside the affected chain.
+protected statements against their pins. The selected proof, its dependents
+and every protected theorem must pass. An unrelated admission may remain
+only if its statement, replay dependencies and axioms are unchanged. A new
+admission or a previously checked claim regressing blocks the edit.
+Expand **Unchanged unfinished claims** to see what remains.
 
 **Apply and check** asks for confirmation, revalidates the proposal, saves
-the edit and checks the saved file. The confirmation counts the checked
-claims, the removed admission and protected theorems. Review marks stay unchanged. If checking
+the edit and checks the saved file. The confirmation shows the replacement
+and its line number. Proof review shows the claim counts. Review marks stay
+unchanged. If checking
 fails after saving, inspect the file and choose **Retry check**. **Undo proof
 edit** asks before restoring the admission and rechecks the notebook. These
 actions require the same unchanged editor and review session.
@@ -449,6 +512,11 @@ source and the results available at export time. To include a Derivation, open
 **Show proof steps** first, then choose **More → Export HTML with proof steps**.
 This includes recorded tactics and goals for all claims with matching source
 and Lean inputs. Review the goals before sharing. The offline copy cannot recheck them.
+Open **Proof summary** in the HTML to jump to admissions, skipped checks
+and other results. Ordinary exports omit your protection labels. To include
+them, choose **Review → Baseline and export → Export HTML with protected labels**.
+Missing protected statements appear as a count. The export omits research goals,
+Odin run links and review notes.
 Export linked notebooks first and into the same folder to preserve their links.
 **More → History** shows recent Git commits and diffs.
 

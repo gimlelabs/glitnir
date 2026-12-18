@@ -85,3 +85,14 @@ body.static-notebook{background:#f3f6f9;padding:24px 16px}
   .export-proof details{padding:9px}
 }
 .static-notebook :is(.export-proof,.export-dependencies) a,.static-notebook a.inspect{color:var(--blue);text-underline-offset:3px}
+
+.export-review { font:14px/1.5 var(--sans); color:var(--ink); overflow-wrap:anywhere }
+.export-review summary { font-weight:600; line-height:2.4 }
+.export-review .proof-count { display:inline-block; padding:3px 9px; border-radius:6px; background:var(--amber-soft); color:var(--amber); font:600 13px/1.5 var(--sans); max-width:100%; box-sizing:border-box }
+.export-review .recorded-checks { color:var(--green); background:var(--green-soft) }
+.export-review p { margin:6px 0 12px; color:var(--muted) }
+.export-review ol { list-style:none; margin:0; padding:0; max-height:22rem; overflow:auto }
+.export-review li { display:flex; flex-wrap:wrap; gap:4px 12px; justify-content:space-between; padding:8px 0; border-top:1px solid var(--border) }
+.export-review li a { font:13px/1.6 var(--mono); color:var(--blue) }
+.export-review li span { color:var(--muted) }
+.export-review .review-warning span { color:var(--amber); font-weight:600 }

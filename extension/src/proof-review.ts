@@ -6,7 +6,9 @@ import type {ProtectedTheorem} from './review';
 
 export const digest = (value:string) => createHash('sha256').update(value).digest('hex');
 export type ProofEdit = ReturnType<typeof proofEdit>;
+type Axiom = {name:string; module:string|null};
 type Claim = {
+  axioms:Axiom[]; dependencies:string[];
   name:string; status:string; canonical:string; key:string; typeHash:string; start:number; end:number; uses:string[];
 };
 export type Observation = {sha:string; snapshot:string; environment:string; claims:Claim[]};
@@ -82,7 +84,9 @@ async function requestObservation(identityOnly:boolean,python:string,file:string
   if (!Array.isArray(result.claims) ||
       !result.claims.every((c:Claim)=>typeof c.canonical==='string' && c.canonical.length > 0 &&
         c.key===digest(result.snapshot+'\0'+c.canonical) && hash(c.typeHash) && typeof c.name==='string' &&
-        Array.isArray(c.uses) && ['checked','admitted','assumptions'].includes(c.status))) {
+        Array.isArray(c.uses) && c.uses.every(name=>typeof name==='string') &&
+        Array.isArray(c.dependencies) && c.dependencies.every(dep=>typeof dep==='string') &&
+        Array.isArray(c.axioms) && c.axioms.every(a=>typeof a.name==='string' && (a.module===null || typeof a.module==='string')) && ['checked','admitted','assumptions'].includes(c.status))) {
     throw new Error('Incomplete Lean evidence. Review again.');
   }
   return result;
@@ -106,6 +110,11 @@ export function expectedSaved(reviewed:Observation, saved:Omit<Observation,'clai
     throw new Error('The saved proof or project differs from the proposal.');
   }
   return {...saved,claims:reviewed.claims.map(c=>({...c,key:digest(saved.snapshot+'\0'+c.canonical)}))};
+}
+
+/** Include the module so a shadowed name cannot disguise a new axiom. */
+export function axiomKey(axioms:Axiom[]) {
+  return JSON.stringify(axioms.map(a=>[a.module,a.name]).sort());
 }
 
 /** Impact is explanatory. Every statement and every pin is checked, even off-path. */
@@ -140,14 +149,30 @@ export function compareProof(edit:ProofEdit, before:Observation, after:Observati
     if (!typeHash || old.get(name)?.typeHash !== typeHash || next.get(name)?.typeHash !== typeHash ||
         next.get(name)?.status !== 'checked') issues.push('Protected theorem failed · ' + name);
   }
+  const remaining:string[] = [];
+  let improved = 0;
   for (const [name,c] of old) {
     const current = next.get(name);
     if (!c.canonical || current?.canonical !== c.canonical) issues.push('Statement changed or missing · ' + name);
-    if (current?.status !== 'checked') issues.push('Requires a complete proof · ' + name);
+    if (current?.status === 'checked') {
+      if (c.status === 'admitted') improved++;
+      if (current.uses.some(dep=>next.get(dep)?.status==='admitted')) issues.push('Depends on an admission · ' + name);
+      continue;
+    }
+    // Only the single reviewed proof is edited. Unfinished work outside
+    // both dependency chains must retain identical kernel evidence.
+    if (!impact.has(name) && !protectedNames.has(name) && c.status === 'admitted' &&
+        current?.status === 'admitted' && current.typeHash === c.typeHash &&
+        Array.isArray(c.dependencies) && c.dependencies.includes('sorryAx') && !c.dependencies.includes(edit.theorem) &&
+        JSON.stringify(c.dependencies) === JSON.stringify(current.dependencies) &&
+        Array.isArray(c.axioms) && Array.isArray(current.axioms) && c.axioms.some(a=>a.name==='sorryAx') &&
+        axiomKey(c.axioms) === axiomKey(current.axioms) && JSON.stringify(c.uses) === JSON.stringify(current.uses)) {
+      remaining.push(name);
+    } else issues.push('Requires a complete proof · ' + name);
   }
-  const rows = [...new Set([...impact.keys(),...protectedNames])].map(name=>({
+  const rows = [...new Set([...impact.keys(),...protectedNames,...remaining.slice(0,5)])].map(name=>({
     name,depth:impact.get(name),protected:protectedNames.has(name),
     before:old.get(name)?.status ?? 'missing',after:next.get(name)?.status ?? 'missing',
   }));
-  return {rows,issues,helpers:proposed?.uses ?? [],count:old.size,protectedCount:pins.length};
+  return {rows,issues,improved,remaining,checked:after.claims.filter(c=>c.status==='checked').length,helpers:proposed?.uses ?? [],count:old.size,protectedCount:pins.length};
 }

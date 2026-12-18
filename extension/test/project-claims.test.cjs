@@ -40,6 +40,9 @@ test('project impact follows exact cross-file and local references once, includi
   const hits = dependents(index,chosen);
   assert.deepEqual(hits.map(h=>[h.claim.name,h.distance]), [['middle',1],['other',1],['result',2]]);
   assert.equal(hits[2].via.name,'middle');
+  const upstream = require('../../dist/project-claims').impactMap(index,hits[2].claim,240,true);
+  assert.deepEqual(upstream.nodes.map(n=>n.file),['Review.lean','Review.lean','Review.lean','Lib/Base.lean']);
+  assert.deepEqual(upstream.nodes.map(n=>n.distance),[0,1,1,2]);
   assert.deepEqual(dependents(index,index.claims.find(c=>c.file==='Other.lean')), []);
 });
 
@@ -111,6 +114,9 @@ test('impact map includes both arms of a diamond, badges and bounded connected l
   assert.equal(map.indirect,1);
   assert.ok(!JSON.stringify(map).includes(root));
   assert.ok(!JSON.stringify(map).includes('digest'));
+  const upstream = impactMap(index,index.claims[3],240,true);
+  assert.deepEqual(upstream.nodes.map(n=>n.name),['end','a','b','start']);
+  assert.deepEqual(upstream.edges,[[1,0],[2,0],[3,1],[3,2]]);
   const limited = impactMap(index,index.claims[0],3);
   assert.equal(limited.omittedNodes,1);
   assert.deepEqual(limited.edges,[[0,1],[0,2]]);
@@ -141,11 +147,13 @@ test('impact source access stays tied to the displayed map and its workspace', a
   await assert.rejects(session({...request,id:1}));
   await assert.rejects(session({...request,token:'fake'}));
   await session({action:'impact',name:'second',token:first.token});
+  await session({...request,token:first.prerequisites.token});
+  await assert.rejects(session({action:'recheck',token:first.prerequisites.token}));
   await session(request);
-  assert.equal(opened,1);
+  assert.equal(opened,2);
   attached = false;
   await assert.rejects(session(request));
-  assert.equal(opened,1);
+  assert.equal(opened,2);
 });
 
 test('project health separates stale claims, stopped checks and files without records', async t => {

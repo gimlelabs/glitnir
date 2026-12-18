@@ -133,8 +133,9 @@ interface Reviewed {
 /** One host-owned proposal per Odin connection. The renderer only echoes a nonce. */
 export class ProofAcceptance {
   private current?:Reviewed;
+  private baseline?:Pick<Reviewed,'document'|'version'|'before'>;
 
-  clear() { this.current = undefined; }
+  clear() { this.current = undefined; this.baseline = undefined; }
 
   async handle(input:{kind:unknown;checkId:unknown;sha:unknown;token:unknown},
     run:Parameters<typeof proofEdit>[0],context:ProofContext & {projectMatches():Promise<void>},python:string,env:NodeJS.ProcessEnv,signal:AbortSignal) {
@@ -154,6 +155,7 @@ export class ProofAcceptance {
     const stage = (edit:ProofEdit)=>observe(python,file,env,signal,edit.before,edit.line,edit.replacement);
     guard();
     if (input.kind === 'review') {
+      const cached = this.baseline;
       this.clear();
       const document = await api.workspace.openTextDocument(uri);
       const pins = context.pins();
@@ -166,13 +168,24 @@ export class ProofAcceptance {
       if (consent !== 'Review proof') return null;
       check(binding,edit.before);
       progress('1 of 2 · Checking saved notebook');
-      const before = await observe(python,file,env,signal,edit.before);
+      let before:Observation | undefined;
+      if (cached?.document === document && cached.version === document.version) {
+        const fresh = await identity(python,file,env,signal,edit.before);
+        check(binding,edit.before);
+        const old = cached.before;
+        if (fresh.sha === old.sha && fresh.snapshot === old.snapshot && fresh.environment === old.environment) {
+          before = old;
+          progress('Saved notebook and project unchanged · reusing baseline');
+        }
+      }
+      before ??= await observe(python,file,env,signal,edit.before);
       check(binding,edit.before);
       progress('2 of 2 · Checking proposed proof across ' + before.claims.length + ' claims');
       const after = await stage(edit);
       if (run.project) await context.projectMatches();
       await disk(edit.before);
       check(binding,edit.before);
+      this.baseline = {...binding,before};
       const result = compareProof(edit,before,after,pins);
       const token = result.issues.length ? undefined : randomUUID();
       if (token) this.current = {...binding,token,edit,before,after,applied:false};

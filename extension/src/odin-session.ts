@@ -1,21 +1,29 @@
-import {randomUUID} from 'node:crypto';
+import {createHash, randomUUID} from 'node:crypto';
 
 import * as vscode from 'vscode';
 
 import {ProofAcceptance, ProofContext} from './accept-decision';
-import {notebookMatch, odinGoal, odinRequest, odinRunners, odinTarget, production, readOdin, submitOdin} from './odin';
+import {lakeGoal, notebookMatch, odinGoal, odinRequest, odinRunners, odinTarget, production, readOdin, submitOdin} from './odin';
 import {connectOdin} from './odin-key';
 import {localCandidate, tryCandidate} from './odin-local';
 import {readSaved} from './project-claims';
+import {planSnapshot, planToken, proofPlan} from './proof-plan';
+import {identity, observe} from './proof-review';
+import {reviewSource} from './review';
+import {RunHistory} from './run-history';
 
-type Selection = {line:unknown; name:unknown; sha:unknown; seconds:unknown};
+type Selection = {line:unknown; name:unknown; sha:unknown; seconds:unknown; lakeToken?:unknown; planToken?:unknown};
+
+function lakeToken(goal:Awaited<ReturnType<typeof lakeGoal>>) {
+  return createHash('sha256').update(JSON.stringify(goal)).digest('hex');
+}
 
 async function chooseAgents(runners:Awaited<ReturnType<typeof odinRunners>>, login:string, token:vscode.CancellationToken) {
   if (!runners.length) throw new Error('No compatible Odin runners are connected. Start or update your runner, then choose agents again.');
   const options = runners.map(runner => ({
     label:runner.name.replaceAll('$','＄'),
     description:runner.status === 'busy' ? 'Busy · may queue' : 'Connected',
-    detail:runner.agents.join(' · '),
+    detail:(runner.projectName ? 'Lake · ' + runner.projectName + ' · ' : '') + runner.agents.join(' · '),
     runner,
   }));
   const choice = options.length === 1 ? options[0] : await vscode.window.showQuickPick(options, {
@@ -30,16 +38,17 @@ async function chooseAgents(runners:Awaited<ReturnType<typeof odinRunners>>, log
   },token);
   if (!picks) return;
   if (!picks.length) throw new Error('Select at least one agent to ask Odin.');
-  return picks.map(item => item.label).sort();
+  return {agents:picks.map(item => item.label).sort(),projectName:choice.runner.projectName};
 }
 
 /** One explicit connection per notebook preview. Credentials never cross the webview bridge. */
 export class OdinSession {
-  constructor(private readonly development: boolean, private readonly secrets: vscode.SecretStorage) {}
+  constructor(private readonly development: boolean, private readonly secrets: vscode.SecretStorage, private readonly history?:RunHistory) {}
 
   private readonly proofs = new ProofAcceptance();
   private connection?: {target: ReturnType<typeof odinTarget>; key: string; owner: string};
   private run?: Awaited<ReturnType<typeof readOdin>>;
+  private browsing?:NonNullable<Awaited<ReturnType<typeof connectOdin>>> & {origin:string};
   private pending?: AbortController;
   private reviewToken?: string;
   private readonly retries = new Map<string,string>();
@@ -53,6 +62,7 @@ export class OdinSession {
   disconnect() {
     this.proofs.clear();
     this.pending?.abort();
+    this.browsing = undefined;
     this.connection = undefined;
     this.run = undefined;
   }
@@ -72,7 +82,35 @@ export class OdinSession {
       if (dirty()) throw new Error('Save your Lean edits before asking Odin.');
       return odinGoal(saved, input!);
     };
-    if (input?.kind === 'preview') return {...await goal(),local:this.development};
+    const projectGoal = async ()=>{
+      const lake = await lakeGoal(folder,file,input!);
+      if (dirty() || !vscode.workspace.isTrusted) throw new Error('Save your Lean edits before asking Odin.');
+      return lake;
+    };
+    const validatePlan = async ()=>{
+      if (!input || input.kind === 'history' || !context) return;
+      const response = await planSnapshot(context.backend,this.pending?.signal);
+      if (response?.status === 200 && response.json && !response.json.error && !dirty()) {
+        const current = reviewSource(response.json);
+        const row = proofPlan(current).find(item=>item.name === input.name);
+        if (!row && input.planToken === undefined) return;
+        if (input.sha === current.sha256 && input.planToken === planToken(current) && row?.ready) return;
+      }
+      throw new Error('Proof dependencies changed or need a check. Reopen the proof queue.');
+    };
+    if (input?.kind === 'preview') {
+      let standalone;
+      try { standalone = await goal(); } catch { /* Local definitions may require Lake. */ }
+      try {
+        const lake = await projectGoal();
+        return {theorem:lake.theorem,proposition:lake.proposition,requiresLake:!standalone,local:this.development,
+          lake:{path:lake.path,bytes:Buffer.byteLength(lake.source),manifest:lake.manifest_sha256,
+            source:lake.source,token:lakeToken(lake)}};
+      } catch (error) {
+        if (!standalone) throw error;
+        return {...standalone,local:this.development};
+      }
+    }
     const controller = this.pending = new AbortController();
     const cancellation = new vscode.CancellationTokenSource();
     controller.signal.addEventListener('abort', () => cancellation.cancel(), {once:true});
@@ -128,9 +166,17 @@ export class OdinSession {
         return result;
       }
       let connection = this.connection;
-      if (input?.kind === 'ask') {
+      let storageError = false;
+      if (input?.kind === 'forget' && this.history && this.browsing) {
+        return this.history.forget(input.id,this.browsing.origin,this.browsing.account.owner);
+      }
+      if (input?.kind === 'ask' || input?.kind === 'history') {
+        await validatePlan();
         if (connection) throw new Error('Disconnect the current run first.');
-        const preview = await goal();
+        const lake = input.kind === "history" || input.lakeToken === undefined ? undefined : await projectGoal();
+        const changed = new Error('Lake project or notebook changed. Preview the request again.');
+        if (lake && input.lakeToken !== lakeToken(lake)) throw changed;
+        const preview = input.kind === "ask" ? lake ?? await goal() : undefined;
         let origin = production;
         if (this.development) {
           const port = await vscode.window.showInputBox({title:'Local Odin test server port', ignoreFocusOut:true,
@@ -141,27 +187,74 @@ export class OdinSession {
         const login = await connectOdin(origin,this.secrets,controller.signal,cancellation.token);
         if (!login || controller.signal.aborted) return null;
         const {key,account} = login;
-        const runners = await odinRunners(origin,key,controller.signal);
-        const agents = await chooseAgents(runners,account.login,cancellation.token);
-        if (!agents || controller.signal.aborted) return null;
-        const request = odinRequest(preview,{agents:agents.join(','),seconds:input.seconds},randomUUID());
-        const fingerprint = JSON.stringify({...request,request_id:undefined,origin,owner:account.owner});
+        if (!preview) {
+          this.browsing = {...login,origin};
+          return this.history?.list(origin,account.owner) ?? [];
+        }
+        const offers = ()=>odinRunners(origin,key,controller.signal,fetch,lake?.manifest_sha256);
+        const runners = await offers();
+        if (lake && !runners.length) throw new Error('No runner advertises this Lake manifest. Connect an updated Odin runner with this project and a matching verification worker.');
+        const selection = await chooseAgents(runners,account.login,cancellation.token);
+        if (!selection || controller.signal.aborted) return null;
+        const {agents,projectName} = selection;
+        if (lake && !projectName) throw changed;
+        const payload = lake && projectName ? {project:{name:projectName,path:lake.path,manifest_sha256:lake.manifest_sha256},
+          source:lake.source,insert_after_line:lake.insert_after_line} : undefined;
+        const request = odinRequest(preview,{agents:agents.join(','),seconds:input.seconds},randomUUID(),payload);
+        const fingerprint = createHash('sha256').update(JSON.stringify({...request,request_id:undefined,origin,owner:account.owner})).digest('hex');
         request.request_id = this.retries.get(fingerprint) ?? request.request_id;
+        const confirm = lake ? 'Share file and start run' : 'Start run';
+        const scope = lake ? 'Send the entire saved file (including comments) · ' + lake.path + ' · ' +
+          Buffer.byteLength(lake.source) + ' bytes. Lake project ' + projectName + ' · manifest ' + lake.manifest_sha256 +
+          '. Any matching runner, its agent providers and a verification worker may access the file.' :
+          'Only the theorem name, goal, options and request ID are sent.';
         const choice = await vscode.window.showWarningMessage('Start an Odin run for ' + request.theorem + '?', {
-          modal:true, detail:[request.proposition, request.agents.join(', ') + ' · ' + request.attempt_timeout_seconds + ' seconds each',
-            account.login + ' · ' + origin, 'Only the theorem name, goal, options and request ID are sent. Agents may incur costs. Disconnecting will not stop them.'].join('\n\n'),
-        }, 'Start run');
-        if (choice !== 'Start run' || controller.signal.aborted) return null;
-        const latest = await odinRunners(origin,key,controller.signal);
-        if (!latest.some(runner => agents.every(name => runner.agents.includes(name)))) {
+          modal:true, detail:[request.proposition,
+            ...(input.planToken ? ['Check the saved notebook with local Lean before sending.'] : []), request.agents.join(', ') + ' · ' + request.attempt_timeout_seconds + ' seconds each · ' +
+            request.agents.length * request.attempt_timeout_seconds + ' agent-seconds maximum',
+            account.login + ' · ' + origin, scope + ' Agents may incur costs. Disconnecting will not stop them.'].join('\n\n'),
+        }, confirm);
+        if (choice !== confirm || controller.signal.aborted) return null;
+        if (input.planToken) {
+          context?.progress('Checking saved proof dependencies before sending');
+          if (!python || !context) throw changed;
+          context.guard();
+          const source = (await readSaved(file)).toString().replaceAll('\r\n','\n');
+          const result = await observe(python,file,env ?? process.env,controller.signal,source);
+          const target = result.claims.find(row=>row.name === input.name);
+          const checked = new Set(result.claims.filter(row=>row.status === 'checked').map(row=>row.name));
+          if (result.sha !== input.sha || target?.status !== 'admitted' ||
+              target.uses.some(name=>!checked.has(name)) || !source.split('\n').slice(target.start-1,target.end).includes('  sorry')) {
+            throw new Error('The saved proof or its prerequisites changed. Check the notebook and review the plan.');
+          }
+          const fresh = await identity(python,file,env ?? process.env,controller.signal,source);
+          if (fresh.sha !== result.sha || fresh.environment !== result.environment || fresh.snapshot !== result.snapshot) throw changed;
+          context.guard();
+        }
+        if (input.planToken) context?.progress('Confirming runner availability and project inputs');
+        const latest = await offers();
+        if (!latest.some(runner => runner.projectName===projectName && agents.every(name => runner.agents.includes(name)))) {
           throw new Error('Those agents are no longer available together. Choose agents again.');
         }
-        await goal();
+        await validatePlan();
+        if (lake) {
+          if (lakeToken(await projectGoal()) !== input.lakeToken) throw changed;
+        } else await goal();
         if (!vscode.workspace.isTrusted || controller.signal.aborted) return null;
         this.retries.set(fingerprint,request.request_id);
+        if (input.planToken) context?.progress('Sending confirmed request to Odin');
         const id = await submitOdin(origin,key,request,controller.signal);
         submitted = id;
+        if (this.history) {
+          try { await this.history.remember({id,origin,owner:account.owner,theorem:preview.theorem}); }
+          catch { storageError = true; }
+        }
         connection = {target:{origin,id},key,owner:account.owner};
+      } else if (input?.kind === 'resume' && this.history) {
+        if (!this.browsing) throw new Error('Sign in to see recent runs.');
+        const {origin,key,account} = this.browsing;
+        const target = this.history.resolve(input.id,origin,account.owner);
+        connection = {target,key,owner:account.owner};
       } else if (action === 'open') {
         const input = await vscode.window.showInputBox({
           title:'Open Odin Prover run · Read only', prompt:'Paste a Gimle run link or ID. No notebook data will be sent.',
@@ -186,10 +279,15 @@ export class OdinSession {
         if (connection.owner && connection.owner !== run.owner) throw new Error('Gimle account changed. Reconnect to Odin.');
         const matches = await notebookMatch(run, folder, file);
         if (controller.signal.aborted || !vscode.workspace.isTrusted) return null;
+        this.browsing = undefined;
+        if (this.history && action !== 'refresh' && !submitted) {
+          try { await this.history.remember(run); } catch { storageError = true; }
+        }
+        if (controller.signal.aborted || !vscode.workspace.isTrusted) return null;
         this.run = run;
         this.connection = {...connection, owner:run.owner};
         const {owner, ...view} = run;
-        return {...view, matches};
+        return {...view, matches, hasRuns:this.history?.available, storageError};
       } finally { clearTimeout(timer); }
     } catch (error) {
       if (input && ['trial','review','apply','undo','retry'].includes(String(input.kind))) throw error;

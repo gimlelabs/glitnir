@@ -929,7 +929,7 @@
   }
 
   // Export from the saved snapshot, never an editor draft or the selected tab.
-  async function exportHTML(includeGoals) {
+  async function exportHTML(includeGoals, review) {
     if (!UI.data || UI.exporting || linkedPath()) return;
     UI.exporting = true;
     $('export-goals').disabled = $('export-html').disabled = true;
@@ -977,7 +977,8 @@
       const modules = [...new Set((snapshot.references || []).map(item => item.module).filter(module => /^[A-Za-z_][A-Za-z0-9_]*$/.test(module)))].sort();
       const target = HOST?.prepareHTMLExport ? await HOST.prepareHTMLExport(modules) : {saved: true, siblings: []};
       if (!target.saved) return;
-      const html = await window.glitnirExport({content, source, title: exportTitle, renderedTitle, file: snapshot.file, sha256: snapshot.sha256, preview: snapshot.preview, results: snapshot.project_claims, withheld: snapshot.project_withheld,
+      if (review && (!await review.validate() || review.sha !== snapshot.sha256 || snapshot.sha256 !== UI.data?.sha256)) throw new Error('Review changed. Open Review again.');
+      const html = await window.glitnirExport({review, content, source, title: exportTitle, renderedTitle, file: snapshot.file, sha256: snapshot.sha256, preview: snapshot.preview, results: snapshot.project_claims, withheld: snapshot.project_withheld,
         trace: trace && trace === workbench.currentGoalTrace() && snapshot.sha256 === UI.data?.sha256 && snapshot.file === UI.data.file
           ? {status: trace.status, nodes: workbench.readingSteps(trace.nodes)} : null,
         css, availableExports: target.siblings || []});
@@ -1273,6 +1274,7 @@
       case 'project-search':
       case 'project-impact':
       case 'impact-recheck':
+      case 'impact-direction':
       case 'impact-source':
       case 'impact-back': void projectAction(b.dataset.act); break;
       case 'graph-expand': void expandGraph(); break;
@@ -1441,7 +1443,7 @@
     if (map[e.key]) { e.preventDefault(); map[e.key](); }
   });
 
-  Object.assign(workbench, {refreshLeanJobs, render, renderChrome, renderConnection, select, showSourceLines});
+  Object.assign(workbench, {exportHTML, refreshLeanJobs, render, renderChrome, renderConnection, select, showSourceLines});
 
   load();
 })();
