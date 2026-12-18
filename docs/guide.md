@@ -156,8 +156,18 @@ choose **Protect theorem** separately. Open **Proof queue** to resume a run.
 
 ### Ask Odin for a proof
 
-Choose **Ask Odin…** on a theorem in **Review**. Use **Sign in with Gimle**
-with the [Gimle CLI](https://app.gimlelabs.com/account/setup). A saved manual key takes precedence. Run **Glitnir: Forget Gimle API Key** to switch to your CLI account.
+In a trusted local VS Code window, Glitnir checks for a saved key or an existing
+[Gimle CLI](https://app.gimlelabs.com/account/setup) login when the first notebook opens.
+If your name doesn’t appear beside **Lean jobs**, choose **Sign in with Gimle**.
+A saved key takes precedence. Run **Glitnir: Forget Gimle API Key** to switch to the CLI.
+
+Open your account menu to see the verification worker status. If none is connected,
+choose **Connect a worker** to open setup. The menu also links to Odin Prover and
+Glitnir Verify. **Disconnect window**
+clears the connection from all notebooks in this window. Your saved login stays
+available. Local proof checks and Review work without signing in.
+
+To request a proof, select a theorem in **Review** and choose **Ask Odin…**.
 
 Check the goal and choose **Inspect what will be shared** before confirming.
 
@@ -166,7 +176,23 @@ Check the goal and choose **Inspect what will be shared** before confirming.
 
 Select **Choose agents…** and review the account, agents and time limit.
 Each attempt may cost money. Disconnecting leaves remote work running.
-To reopen a run, choose **Review → Open Odin run…** and paste its link or ID.
+
+### My runs
+
+Once signed in, choose **Review → Open Odin**. **My runs** lists your
+ten most recent Odin runs across devices. Select one to inspect the attempts.
+**Opened here** marks a run previously submitted or opened here on this device.
+**Same theorem name** is a search hint. Check the statement before using a proof.
+Use **Paste run link…** for older runs.
+
+Active runs refresh every 15 seconds while Review is visible. A message above the
+results tells you when a worker has checked a proposal. You can also choose
+**Refresh**. If the connection drops, refresh before using a proof.
+
+An Odin runner proposes a proof. A separate Glitnir worker verifies it.
+**Worker checked** is the result for that proposal. Use **Check** for your
+current notebook. Opening a run never submits your file or starts a new job.
+**Disconnect** clears the run from Review and leaves remote work running.
 
 ### Review and apply an Odin proof
 

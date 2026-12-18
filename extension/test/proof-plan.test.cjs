@@ -37,7 +37,33 @@ test('a consumed background sample is checked again before dispatch',async()=>{
   const {planSnapshot}=require('../../dist/proof-plan');
   let calls=0;
   const response=await planSnapshot({request:async()=>({status:200,json:{project_claims:[claim('a')],
-    preview:{freshness:{status:++calls===1?'checking':'compared'}}}})});
+    preview:{freshness:{status:++calls===1?'checking':'compared'}}}})},new AbortController().signal);
   assert.equal(response.json.preview.freshness.status,'compared');
   assert.equal(calls,2);
+});
+
+test('Review gets consistent evidence for baseline and protection even without admissions',async()=>{
+  const {planSnapshot}=require('../../dist/proof-plan');
+  let calls=0;
+  const backend={request:async()=>{
+    const pending=++calls%2===1;
+    return {status:200,json:{project_claims:[{...claim('a','checked'),current:pending?null:true}],
+      preview:{freshness:{status:pending?'checking':'compared'}}}};
+  }};
+  const read=await planSnapshot(backend);
+  const write=await planSnapshot(backend);
+  assert.equal(read.json.project_claims[0].current,true);
+  assert.deepEqual(write,read);
+  assert.equal(calls,4);
+});
+
+test('Odin dispatch does not wait on comparisons without admissions',async()=>{
+  const {planSnapshot}=require('../../dist/proof-plan');
+  let calls=0;
+  const backend={request:async()=>{
+    assert.equal(++calls,1);
+    return {status:200,json:{project_claims:[claim('a','checked')],preview:{freshness:{status:'checking'}}}};
+  }};
+  await planSnapshot(backend,new AbortController().signal);
+  assert.equal(calls,1);
 });
