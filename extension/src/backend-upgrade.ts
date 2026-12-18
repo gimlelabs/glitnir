@@ -196,20 +196,19 @@ export class BackendUpgrade {
       }
     }
     const carry = planCarryOver(packages, plugins);
-    const directory = path.join(this.store(), d.sha256);
     const overrides = this.setup.pendingOverrides();
     const pypi = (item: CarryItem): string => {
       const extras = item.extras.flatMap(name => knownPackage(item.plugin.name)?.extras.find(extra => extra.name === name)?.packages ?? []);
       return `${extras.length ? `${extras.join(', ')} and its` : 'Its'} own dependencies come from PyPI as prebuilt wheels`;
     };
     const lines = [
-      `Downloads ${d.asset} from GitHub release ${d.tag}, checks it against the SHA-256 this extension records, and installs it with uv into this version's environment (created if needed), ${directory}.`,
+      `Glitnir will download the backend from GitHub ${d.tag}, verify its SHA-256 checksum and install it with uv in a separate environment.`,
       ...carry.fetch.map(item => `Installs ${describe(item.plugin.name, item.plugin.version, item.extras)} from ${item.plugin.asset} in the same release, checked against the SHA-256 this extension records for it. ${pypi(item)}.`),
       ...(carry.fetch.some(item => item.dropped.length) ? [`Extras not carried over (Glitnir does not install them): ${carry.fetch.flatMap(item => item.dropped.map(extra => `${item.plugin.name}[${extra}]`)).join(', ')}.`] : []),
       ...(carry.manual.length ? [`Not in this release, reinstall yourself with Glitnir: Install Extension Package…: ${carry.manual.map(p => `${p.name} ${p.version}`).join(', ')}.`] : []),
       ...(unreadable ? ['The earlier environment\'s extension packages could not be listed; reinstall them yourself afterwards.'] : []),
       ...overrides.map(override => `Changes glitnir.pythonPath in ${override.file} to the new environment.`),
-      ...(state.previous ? [`The earlier environment at ${state.previous.directory} is kept.`] : []),
+      ...(state.previous ? [`Your earlier environment will be kept.`] : []),
     ];
     return {earlier: state.previous?.directory, previous: state.previous, packages, unreadable, carry, overrides, detail: lines.join('\n')};
   }
@@ -287,17 +286,18 @@ export class BackendUpgrade {
 
   private announce(outcome: Outcome): string {
     const lines = [
-      `The Glitnir ${this.version} backend is ready at ${outcome.python}.`,
+      `The Glitnir ${this.version} backend is ready.`,
       ...(outcome.carried.length ? [`Carried over: ${outcome.carried.join(', ')}.`] : []),
       ...(outcome.manual.length ? [`Not in this release, reinstall manually with Glitnir: Install Extension Package…: ${outcome.manual.map(p => `${p.name} ${p.version}`).join(', ')}.`] : []),
       ...(outcome.dropped.length ? [`Extras not carried over: ${outcome.dropped.join(', ')}.`] : []),
       ...(outcome.unreadable ? [`The earlier environment's packages could not be listed (see Output → Glitnir); reinstall them with Glitnir: Install Extension Package….`] : []),
       ...(outcome.settings.length ? [`glitnir.pythonPath now names it in ${outcome.settings.join(', ')}.`] : []),
       ...(outcome.skipped.length ? [`glitnir.pythonPath in ${outcome.skipped.join(', ')} changed after the confirmation and was left alone.`] : []),
-      ...(outcome.earlier ? [`The earlier environment at ${outcome.earlier} is kept; remove it yourself once no window uses it (see the setup guide).`] : []),
+      ...(outcome.earlier ? [`Your earlier environment was kept.`] : []),
       'Close existing preview tabs, then open them again to use it.',
     ];
     const message = lines.join(' ');
+    this.output.appendLine(`Backend: ${outcome.python}. Previous environment: ${outcome.earlier ?? 'none'}`);
     this.output.appendLine(message);
     if (outcome.manual.length && !outcome.skipped.length) {
       const install = 'Install Extension Package…';

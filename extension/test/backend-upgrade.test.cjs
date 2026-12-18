@@ -244,10 +244,11 @@ test('set up installs the pinned backend, carries over release packages with ext
   const [[title, detail, actions]] = f.state.confirms;
   assert.equal(title, 'Set up the Glitnir 0.1.1 backend?');
   assert.deepEqual(actions, ['Set Up']);
-  assert.match(detail, /Downloads glitnir-0\.1\.1-py3-none-any\.whl from GitHub release v0\.1\.1, checks it against the SHA-256 this extension records/);
+  assert.match(detail, /GitHub v0\.1\.1, verify its SHA-256 checksum/);
+  assert.ok(!detail.includes(f.old));
   assert.match(detail, /Installs glitnir-forseti 0\.1\.1 \[z3\] from glitnir_forseti-0\.1\.1-py3-none-any\.whl in the same release, checked against the SHA-256 this extension records for it\. z3-solver and its own dependencies come from PyPI/);
   assert.match(detail, /reinstall yourself with Glitnir: Install Extension Package…: acme-views 2\.0/);
-  assert.match(detail, new RegExp(`earlier environment at ${f.old} is kept`));
+  assert.match(detail, /earlier environment will be kept/);
   assert.equal(f.calls.installPinned, 1);
   assert.deepEqual(f.r.requests.map(r => [r.asset, r.repository, r.tag]), [
     ['glitnir-candidate.json', 'gimlelabs/glitnir', 'v0.1.1'], ['SHA256SUMS', 'gimlelabs/glitnir', 'v0.1.1'], [f.r.pluginAsset, 'gimlelabs/glitnir', 'v0.1.1'],
@@ -258,7 +259,7 @@ test('set up installs the pinned backend, carries over release packages with ext
   const [message] = f.state.warnings;
   assert.match(message, /Carried over: glitnir-forseti 0\.1\.1 \[z3\]\./);
   assert.match(message, /Not in this release, reinstall manually with Glitnir: Install Extension Package…: acme-views 2\.0\./);
-  assert.match(message, new RegExp(`earlier environment at ${f.old} is kept`));
+  assert.match(message, /earlier environment was kept/);
   assert.deepEqual(await snapshot(f.old), before, 'the earlier environment is untouched');
   assert.deepEqual(f.state.errors, []);
   assert.equal(await f.upgrade.run(), f.newPython, 'running again is idempotent');
@@ -271,7 +272,7 @@ test('set up installs the pinned backend, carries over release packages with ext
   const settings = await upgradeFlow(t, {overrides: planned, skipped: ['/work.code-workspace']});
   await settings.upgrade.run();
   assert.match(settings.state.confirms[0][1], /Changes glitnir\.pythonPath in \/work\/\.vscode\/settings\.json to the new environment\./, 'a settings rewrite is named before the click');
-  assert.match(settings.state.confirms[0][1], /into this version's environment \(created if needed\)/);
+  assert.match(settings.state.confirms[0][1], /install it with uv in a separate environment/);
   assert.deepEqual(settings.calls.planned, planned, 'adopt rewrites exactly the overrides the confirmation showed');
   assert.match(settings.state.warnings[0], /glitnir\.pythonPath now names it in \/work\/\.vscode\/settings\.json\./);
   assert.match(settings.state.warnings[0], /glitnir\.pythonPath in \/work\.code-workspace changed after the confirmation and was left alone\./);
@@ -490,7 +491,7 @@ test('opening a notebook without a backend offers the upgrade when an earlier on
   assert.deepEqual(await setup.resolve(file('/work/A.lean')), {python: '/store/new/bin/python'});
   assert.equal(runs, 1);
   assert.match(state.infos[0][0], /^Glitnir was updated to 0\.1\.1\. Set up its backend to open this notebook\.$/);
-  assert.match(state.infos[0][1].detail, /\/store\/old belongs to an earlier Glitnir build\.\n\nPLAN: downloads, installs and changes$/, 'the plan is listed before the click');
+  assert.equal(state.infos[0][1].detail, prepared.detail, 'the plan is listed before the click');
   state.infoAction = undefined; state.infos.length = 0;
   assert.equal(await setup.resolve(file('/work/A.lean')), undefined);
   assert.equal(runs, 1, 'dismissing runs nothing');
@@ -499,6 +500,35 @@ test('opening a notebook without a backend offers the upgrade when an earlier on
   assert.deepEqual(await setup.resolve(file('/work/A.lean'), true), {python: '/store/new/bin/python'});
   assert.equal(state.infos[0][0], 'Glitnir was updated to 0.1.1. Set up its backend.', 'Set Up Environment offers the same upgrade');
   assert.equal(runs, 2);
+  state.config.pythonPath = '/custom/bin/python';
+  state.infos.length = 0;
+  setup.installWithUv = async () => assert.fail('must reuse the upgraded backend');
+  const shared = '/store/new/bin/python';
+  setup.upgrade.run = async () => {
+    await setup.context.globalState.update(`backend:${pin.sha256}`, shared);
+    return shared;
+  };
+  state.infoAction = 'Use Once';
+  assert.deepEqual(await setup.resolve(file('/work/A.lean')), {python: '/store/new/bin/python'});
+  assert.deepEqual(state.updates, []);
+  setup.upgrade = {prepare: async () => undefined};
+  setup.probe = async python => {
+    if (python !== shared) throw new Error('incompatible');
+    return {python};
+  };
+  state.infoAction = 'Use for This Folder';
+  assert.deepEqual(await setup.resolve(file('/work/A.lean')), {python: '/store/new/bin/python'});
+  assert.match(state.infos[0][1].detail, /glitnir.pythonPath/);
+  assert.deepEqual(state.updates, [['pythonPath', '/store/new/bin/python', 3]]);
+  const getConfiguration = fake.workspace.getConfiguration;
+  fake.workspace.getConfiguration = (...args) => {
+    const original = getConfiguration(...args);
+    const value = original.get('pythonPath');
+    return {...original, get: key => key === 'pythonPath' ? value : original.get(key)};
+  };
+  state.infoAction = () => { state.config.pythonPath = '/another/python'; return 'Use for This Folder'; };
+  await setup.resolve(file('/work/A.lean'));
+  assert.equal(state.updates.length, 1, 'a concurrent edit must survive setup');
 });
 
 test('the command and setting are contributed without changing existing identifiers', () => {

@@ -111,6 +111,7 @@ class CheckState(TypedDict):
     replay: NotRequired[str]
     withheld: NotRequired[Withheld | None]
     first_lean_error: NotRequired[LeanErrorDetail]
+    cancelled: NotRequired[bool]
     stage_ms: NotRequired[StageMs]
     execution: NotRequired[dict[str, Any]]
 
@@ -290,7 +291,9 @@ def _failed_fresh_check(observation: CheckState | None, sha256: str) -> bool:
         return False
     if observation.get("source_sha256") != sha256:
         return False
-    return not cut_short(str(observation.get("message") or ""))
+    return not observation.get("cancelled", False) and not cut_short(
+        str(observation.get("message") or "")
+    )
 
 
 def _withheld(records: Records | None, sha256: str) -> WithheldView | None:

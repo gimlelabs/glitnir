@@ -43,7 +43,9 @@ def loose_notebook(tmp_path, project_snapshot_inputs, monkeypatch):
         through_line,
         acquired,
         observed_inputs,
+        include_error_detail,
     ):
+        assert include_error_detail is True
         acquired()
         destination = tmp_path / f"capture-{len(captures)}"
         destination.mkdir()

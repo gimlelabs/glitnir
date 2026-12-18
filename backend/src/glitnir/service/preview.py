@@ -514,6 +514,7 @@ class SourcePreviewService:
                     through_line=through_line,
                     acquired=acquired,
                     observed_inputs=observed,
+                    include_error_detail=True,
                 )
             if compiled:
                 environment = compiled[0]
@@ -586,6 +587,19 @@ class SourcePreviewService:
                 covered = through_line
             with self._state_lock:
                 self._check = _check_state(sha256, covered, result)
+                if (
+                    result["status"] == "unavailable"
+                    and cancel.is_set()
+                    and (
+                        result["message"].rstrip().endswith("cancelled.")
+                        or result["message"]
+                        in {
+                            "Project check cancelled while preparing inputs.",
+                            "Project check cancelled while staging reports.",
+                        }
+                    )
+                ):
+                    self._check["cancelled"] = True
         except Exception as error:
             # A background failure must always unblock the editor controls.
             with self._state_lock:

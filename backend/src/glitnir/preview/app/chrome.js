@@ -565,6 +565,12 @@
     if (!linked && (UI.checkRequested || checkingNow)) UI.dismissedCheckSha = null;
     const checkDismissed = check?.status === 'checked_snapshot' && check.source_sha256 === UI.dismissedCheckSha;
     $('project-check').hidden = !project || linked || walkthroughUnchecked() || !check || checkDismissed;
+    // A dismissed result must leave the saved warning visible in the notebook.
+    const warning = $('doc').querySelector(':scope > .withheld-error');
+    const sameFailure = check?.status === 'checked_snapshot' && check.source_sha256 === d.sha256 &&
+      !d.project_withheld?.stale && !!check.withheld && !requestedCut(check.withheld) &&
+      check.withheld.from_line === d.project_withheld?.from_line && check.withheld.message === d.project_withheld?.message;
+    if (warning) warning.hidden = sameFailure && !$('project-check').hidden;
     const checkHTML = project ? projectCheckHTML(check, d.sha256, true) : '';
     if (checkHTML !== renderedCheckHTML) {
       $('project-check').innerHTML = checkHTML;
@@ -611,8 +617,8 @@
       const unavailable = d.preview.check && !['running', 'checked_snapshot'].includes(d.preview.check.status);
       const attention = [
         outOfDate ? `${outOfDate} saved result${outOfDate > 1 ? 's are' : ' is'} out of date.` : '',
-        d.project_withheld && !covered ? 'Checking stopped before the end of the file.' : '',
-        unavailable ? 'The last check could not run.' : '',
+        d.project_withheld && !covered && !sameFailure && !check?.cancelled ? 'Checking stopped before the end of the file.' : '',
+        unavailable && !check.cancelled ? 'The last check could not run.' : '',
         // Plain text: the banner sets textContent, so nothing here is markup.
         typeof d.records_error === 'string' ? d.records_error : '',
       ].filter(Boolean);
