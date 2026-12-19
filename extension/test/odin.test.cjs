@@ -337,3 +337,20 @@ test('Lake request binds the saved source and manifest and discovers exact runne
   await fs.writeFile(file,text+'x'.repeat(3000));
   await assert.rejects(lakeGoal(dir,file,select),/64,000/);
 });
+
+test('central Odin summaries are bounded, read only and distinguish unsupported servers from an empty account',async()=>{
+  const {production,recentOdinRuns}=require('../../dist/odin');
+  const list=(runs,status=200)=>recentOdinRuns(production,'client',new AbortController().signal,async(url,options)=>{
+    assert.equal(url,production+'/v1/odin/runs');
+    assert.equal(options.method,'GET');
+    assert.equal(options.body,undefined);
+    assert.equal(options.redirect,'error');
+    return Response.json({runs},{status});
+  });
+  const row={id:randomUUID(),theorem:'foo',submitted_at:null,proof_status:'verified'};
+  assert.deepEqual(await list([]),[]);
+  assert.equal(await list([],405),undefined);
+  await assert.rejects(list([],401));
+  for (const data of [[row,row],Array(11).fill(row),[{...row,id:'invalid'}],[{...row,proof_status:'approved'}],
+    [{...row,submitted_at:-1}],[{...row,theorem:'<img>'}]]) await assert.rejects(list(data));
+});

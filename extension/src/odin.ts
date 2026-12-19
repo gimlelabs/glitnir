@@ -19,6 +19,7 @@ export function odinTarget(input: string, development = false) {
 }
 
 class OdinError extends Error {}
+export class OdinUnavailable extends OdinError {}
 export class OdinKeyRejected extends OdinError {}
 function requireField(value: unknown): asserts value {
   if (!value) throw new OdinError('Odin returned inconsistent run or check data. Refresh to try again.');
@@ -89,13 +90,17 @@ function odinReader(origin:string, key:string, signal:AbortSignal, fetcher:typeo
         method:'GET', redirect:'error', credentials:'omit', cache:'no-store', signal,
         headers:{Authorization:'Bearer ' + key, Accept:'application/json'},
       });
+      if (route === '/v1/odin/runs' && [404,405].includes(response.status)) {
+        return {directoryUnavailable:true} as Record<string,unknown>;
+      }
       if (route === '/v1/odin/runners' && response.status === 404) {
         throw new OdinError('Runner discovery is unavailable on this version of the Gimle API.');
       }
+      if (response.status >= 500) throw new OdinUnavailable('Odin is temporarily unavailable.');
       return await boundedJson(response, route === '/v1/glitnir/workers');
     } catch (error) {
       if (error instanceof OdinError) throw error;
-      throw new OdinError('Could not read Odin. Check your connection and try again.');
+      throw new OdinUnavailable('Could not read Odin. Check your connection and try again.');
     }
   };
 }
@@ -106,6 +111,26 @@ export async function odinAccount(origin:string, key:string, signal:AbortSignal,
   const login = field(account.login,128,/^[^\n\t]+$/);
   const owner = field(account.id,128);
   return {login,owner};
+}
+
+/** Recent account summaries are for navigation only, never proof evidence. */
+export async function recentOdinRuns(origin:string, key:string, signal:AbortSignal, fetcher=fetch) {
+  const get = odinReader(origin,key,signal,fetcher);
+  const {runs,directoryUnavailable} = await get('/v1/odin/runs');
+  if (directoryUnavailable) return;
+  requireField(Array.isArray(runs) && runs.length <= 10);
+  const seen = new Set<string>();
+  return runs.map(raw => {
+    const row = record(raw);
+    const id = field(row.id,36,uuid);
+    requireField(!seen.has(id));
+    seen.add(id);
+    const theorem = field(row.theorem,80,/^[a-zA-Z][a-zA-Z0-9_]*$/);
+    const status = field(row.proof_status,40,/^(queued|running|checking|verified|no_verified_proof|interrupted|cancelled|timed_out)$/);
+    const at = row.submitted_at;
+    requireField(at === null || (typeof at === 'number' && Number.isSafeInteger(at) && at >= 0 && at <= 8640000000000));
+    return {id,theorem,status,at:at === null ? null : at * 1000};
+  });
 }
 
 export async function readOdin(target: ReturnType<typeof odinTarget>, key: string, signal: AbortSignal, fetcher = fetch) {

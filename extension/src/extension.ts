@@ -15,8 +15,9 @@ import {validationCommand} from './validation-command';
 import {planSnapshot, planToken, proofPlan} from './proof-plan';
 import {ResearchGoal, researchGoal, researchNext} from './research';
 import {markReviewed, ProtectedTheorem, ReviewMarks, ReviewPoint, reviewProgress, reviewSource, updateProtection} from './review';
-import {forgetOdinKey} from './odin-key';
-import {OdinSession} from './odin-session';
+import {forgetOdinKey, restoreGimle} from './odin-key';
+import {OdinKeyRejected, verificationPool} from './odin';
+import {GimleWindow, OdinSession} from './odin-session';
 import {RunHistory} from './run-history';
 import {readSession} from './review-session';
 import {projectHealthSession, projectImpactSession, searchProject} from './project-search';
@@ -91,6 +92,26 @@ export function activate(context: vscode.ExtensionContext) {
   const output = vscode.window.createOutputChannel('Glitnir');
   setup = new EnvironmentSetup(context, output);
   context.subscriptions.push(output);
+  const gimle:GimleWindow = {};
+  const restore = new AbortController();
+  let restoreStarted = false;
+  context.subscriptions.push({dispose:()=>restore.abort()});
+  function announceLogin() {
+    if (!gimle.current || !vscode.workspace.isTrusted) return;
+    for (const other of previews.values()) {
+      if (other.ready) void other.panel.webview.postMessage({type:'gimleConnected',login:gimle.current.account.login});
+    }
+  }
+  function restoreAccount() {
+    if (restoreStarted || restore.signal.aborted || context.extensionMode !== vscode.ExtensionMode.Production) return;
+    restoreStarted = true;
+    const signal = AbortSignal.any([restore.signal,AbortSignal.timeout(15000)]);
+    void restoreGimle(context.secrets,signal).then(session=>{
+      if (!session || signal.aborted || !vscode.workspace.isTrusted || gimle.current || gimle.signingIn) return;
+      gimle.current = session;
+      announceLogin();
+    });
+  }
   let environmentEpoch = 0;
   let rechecking = false;
   let batchOwner: {backend:Backend; uri:vscode.Uri; stop:()=>void} | undefined;
@@ -215,7 +236,7 @@ export function activate(context: vscode.ExtensionContext) {
     } catch (error) { await backend.close(); throw error; }
     const development = context.extensionMode !== undefined && context.extensionMode === vscode.ExtensionMode.Development;
     const history = new RunHistory(context.workspaceState,uri.toString(),development);
-    const odin = new OdinSession(development, context.secrets, history);
+    const odin = new OdinSession(development, context.secrets, history, gimle);
     const preview: Preview = {odin, panel, backend, uri, python: environment.python, ready: false, accepting: false};
     previews.set(key, preview);
     const gitHistory = new GitHistory(key);
@@ -390,7 +411,20 @@ export function activate(context: vscode.ExtensionContext) {
         return;
       }
       if (message.type === 'odinRun' && Number.isSafeInteger(message.id)) {
+        const session = gimle.current;
         try {
+          if (message.body === 'signIn') restore.abort();
+          if (message.body === 'workers' && session && vscode.workspace.isTrusted) {
+            const status = await verificationPool(session.origin,session.key,AbortSignal.timeout(3500));
+            await replyToPreview(message.id,200,gimle.current === session ? status : 'unknown');
+            return;
+          }
+          if (message.body === 'signOut') {
+            disconnectOdin();
+            await replyToPreview(message.id, 200, null);
+            return;
+          }
+          if (!gimle.current && !['signIn','disconnect'].includes(message.body)) throw new Error('Sign in with Gimle first.');
           const reviewing = ['review','apply','undo','retry'].includes(message.body?.kind);
           if (reviewing) {
             if (!folder) throw new Error('Open the Lake project folder in VS Code, then reopen this notebook to review the proof.');
@@ -411,8 +445,10 @@ export function activate(context: vscode.ExtensionContext) {
           } finally {
             if (reviewing) preview.accepting = reviewWritePending = false;
           }
+          if (message.body === 'signIn') announceLogin();
           await replyToPreview(message.id, 200, run);
         } catch (error) {
+          if (error instanceof OdinKeyRejected && session && session === gimle.current) disconnectOdin(true);
           await replyToPreview(message.id, 400, {error:error instanceof Error ? error.message : 'Odin unavailable.'});
         }
         return;
@@ -481,6 +517,8 @@ export function activate(context: vscode.ExtensionContext) {
       if (message.type === 'ready') {
         preview.ready = true;
         if (vscode.workspace.isTrusted) {
+          if (gimle.current) void panel.webview.postMessage({type:'gimleConnected',login:gimle.current.account.login});
+          else restoreAccount();
           const pins = context.workspaceState.get<ProtectedTheorem[]>('protected.v1.' + uri.toString());
           if (pins?.length) void panel.webview.postMessage({type: 'protectedTheorems', pins});
         }
@@ -720,13 +758,15 @@ export function activate(context: vscode.ExtensionContext) {
       else void vscode.window.showInformationMessage('Focus a Glitnir notebook to use its review commands.');
     }));
   }
-  function disconnectOdin() {
+  function disconnectOdin(expired = false) {
+    restore.abort();
+    gimle.current = undefined;
     for (const preview of previews.values()) {
       preview.odin.disconnect();
-      void preview.panel.webview.postMessage({type:'odinDisconnected'});
+      void preview.panel.webview.postMessage({type:'odinDisconnected',expired});
     }
   }
-  context.subscriptions.push(vscode.commands.registerCommand('glitnir.disconnectOdin', disconnectOdin));
+  context.subscriptions.push(vscode.commands.registerCommand('glitnir.disconnectOdin', () => disconnectOdin()));
   context.subscriptions.push(vscode.commands.registerCommand('glitnir.forgetGimleKey', async () => {
     disconnectOdin();
     try {

@@ -2,7 +2,7 @@
   "name": "glitnirvs",
   "displayName": "Glitnir Notebooks",
   "description": "Read, explore and check Lean notebooks beside their source.",
-  "version": "2.0.3",
+  "version": "2.1.0",
   "publisher": "gimle",
   "license": "MIT",
   "icon": "extension/icon/glitnir-128.png",

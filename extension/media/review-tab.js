@@ -12,6 +12,10 @@
   tab.id = 'review-tab';
   tab.hidden = true;
   document.getElementById('graph-view').after(tab);
+  const progress = document.createElement('div');
+  progress.id = 'review-progress';
+  progress.setAttribute('role','status');
+  tab.before(progress);
   const announcement = document.createElement('span');
   announcement.className = 'goal-announcement';
   announcement.setAttribute('role','status');
@@ -21,6 +25,87 @@
   const historical = claim => claim?.skipped || claim?.current === false;
   const workbench = () => window.glitnirWorkbench;
   const esc = text => workbench().esc(String(text));
+
+  const account = document.createElement('div');
+  account.className = 'gimle-account';
+  account.innerHTML = '<button class="secondary" data-gimle>Sign in with Gimle</button>' +
+    '<div class="gimle-options" hidden>' +
+    '<a href="https://app.gimlelabs.com/account/odin">Odin Prover ↗</a>' +
+    '<a href="https://app.gimlelabs.com/account/glitnir">Glitnir Verify ↗</a>' +
+    '<p class="muted" data-worker-status role="status"></p>' +
+    '<a hidden href="https://app.gimlelabs.com/account/setup/verify">Connect a worker ↗</a>' +
+    '<button class="secondary" data-gimle-disconnect>Disconnect window</button></div>' +
+    '<span role="alert" hidden></span>';
+  document.querySelector('.header-status-row').append(account);
+  const connect = account.querySelector('[data-gimle]');
+  const options = account.querySelector('.gimle-options');
+  const accountError = account.querySelector('[role=alert]');
+  const workerStatus = options.querySelector('[data-worker-status]');
+  const setupWorker = options.querySelector('a[href*="/setup/verify"]');
+  let login = '', accountRequest = 0, poolRequest = 0;
+  async function checkWorkers() {
+    const id = ++poolRequest;
+    workerStatus.textContent = 'Checking workers…';
+    setupWorker.hidden = true;
+    const state = await host.odinRun('workers').catch(()=>'unknown');
+    if (!login || id !== poolRequest || options.hidden) return;
+    workerStatus.textContent = state === 'offline' ? 'No verification worker connected.' : pool[state] || pool.unknown;
+    setupWorker.hidden = state !== 'offline';
+  }
+  function closeOptions() {
+    options.hidden = accountError.hidden = true;
+    if (login) connect.setAttribute('aria-expanded','false');
+    else connect.removeAttribute('aria-expanded');
+  }
+  function setLogin(name) {
+    login = name;
+    connect.textContent = login ? login + ' ⌄' : 'Sign in with Gimle';
+    connect.disabled = false;
+    closeOptions();
+    if (login) {
+      options.querySelector('[data-gimle-disconnect]').title = 'Leave the Gimle CLI and saved credentials unchanged';
+    }
+    if (model && find('[data-odin-open]')) {
+      showOdin();
+      if (selected) showDetail(selected);
+    }
+  }
+  connect.onclick = async () => {
+    if (login) {
+      options.hidden = !options.hidden;
+      if (!options.hidden) void checkWorkers();
+      connect.setAttribute('aria-expanded',String(!options.hidden));
+      return;
+    }
+    const token = ++accountRequest;
+    closeOptions();
+    connect.disabled = true;
+    connect.textContent = 'Signing in…';
+    try {
+      const result = await host.odinRun('signIn');
+      if (token === accountRequest && !login) setLogin(result?.login || '');
+    } catch (error) {
+      if (token !== accountRequest) return;
+      setLogin('');
+      accountError.textContent = error.message;
+      accountError.hidden = false;
+    }
+  };
+  account.querySelector('[data-gimle-disconnect]').onclick = async () => {
+    closeOptions();
+    connect.focus();
+    try { await host.odinRun('signOut'); }
+    catch (error) { accountError.textContent = error.message; accountError.hidden = false; }
+  };
+  document.addEventListener('click', event => {
+    if (!account.contains(event.target) || event.target.closest('a')) closeOptions();
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && (!options.hidden || !accountError.hidden)) {
+      closeOptions();
+      connect.focus();
+    }
+  });
 
   function notebook(source) {
     const {reviewSnapshot, commands, cellEntries, namespaceScopes} = workbench();
@@ -287,7 +372,7 @@
         '<button class="secondary" data-set-goal>' + (research?.name === name ? 'Update goal' : research ? 'Switch goal' : 'Set as goal') + '</button>' : '') +
       (protect ? '<button class="secondary" data-pin>' + (pin ? 'Unprotect' : 'Protect theorem') + '</button>' : '') +
       (next?.start || old?.start ? '<button class="secondary" data-feedback aria-expanded="false">Leave feedback</button>' : '') +
-      (next?.start && !next.axiom ? '<button class="secondary" data-ask aria-expanded="false">Ask Odin…</button>' : '') +
+      (login && next?.start && !next.axiom ? '<button class="secondary" data-ask aria-expanded="false">Ask Odin…</button>' : '') +
       '</div><div class="odin-draft" role="region" aria-label="Ask Odin" hidden></div><div class="feedback-panel" hidden>' +
       '<label>Request for your agent<textarea data-note rows="2" maxlength="4000"></textarea></label>' +
       '<label>Handoff preview<textarea data-handoff rows="8" readonly></textarea></label>' +
@@ -610,9 +695,89 @@
   }
 
   const expandedChecks = new Set();
+  const pool = {
+    ready:'Verification worker connected.',
+    busy:'Verification worker connected but busy.',
+    offline:'No verification worker connected. Start a Glitnir worker to check proposed proofs.',
+    unknown:'Verification worker status unavailable.',
+  };
+
+  const notice = document.createElement('span');
+  notice.dataset.odinNotice = '';
+  notice.setAttribute('role','status');
+  let refreshTimer, refreshUnavailable = false;
+  function guardRefresh(panel) {
+    if (refreshUnavailable) {
+      const warning = document.createElement('p');
+      warning.setAttribute('role','status');
+      warning.textContent = 'Could not refresh. Showing last results. Refresh to reconnect.';
+      panel.prepend(warning);
+    }
+    if (readingOdin || refreshUnavailable) {
+      panel.querySelectorAll('button:not([data-odin-close])').forEach(button=>{
+        if (readingOdin || !button.hasAttribute('data-odin-refresh')) button.disabled = true;
+      });
+    }
+  }
+  function scheduleRefresh() {
+    clearTimeout(refreshTimer);
+    if (!login || !odin || readingOdin || proposal || dirty || tab.hidden || document.visibilityState === 'hidden') return;
+    const pending = odin.runs
+      ? odin.runs.some(run=>['queued','running','checking'].includes(run.status))
+      : ['queued','running'].includes(odin.state) || odin.attempts.some(a=>['waiting','queued','running'].includes(a.status));
+    if (pending) refreshTimer = setTimeout(()=>{
+      if (!login || !odin || readingOdin || proposal || dirty || tab.hidden || document.visibilityState === 'hidden') return;
+      return readOdin(odin.runs ? 'runs' : 'refresh',true);
+    },15000);
+  }
+  document.addEventListener('visibilitychange',scheduleRefresh);
+
+  function announceCompletion(previous,result) {
+    if (previous?.runs && result?.runs) {
+      const completed = result.runs.filter(run=>run.status === 'verified' && previous.runs.some(old=>
+        old.id === run.id && ['queued','running','checking'].includes(old.status)));
+      if (completed.length) notice.textContent = completed.length === 1 ?
+        completed[0].theorem + ' · Worker checked' : completed.length + ' proofs checked by a worker';
+    } else if (previous?.id && previous.id === result?.id && result.attempts.some(a=>a.status === 'checked' &&
+      !previous.attempts.some(old=>old.agent === a.agent && old.status === 'checked'))) {
+      const ready = model.after.claims.has(result.theorem) && (!result.project ||
+        (result.matches && result.sourceSha === model.after.sha && !dirty)) &&
+        result.attempts.some(a=>a.status === 'checked' && a.checkId && a.proofPreview);
+      notice.textContent = result.theorem + (ready ? ' · Odin proof ready for review' : ' · Worker checked');
+    }
+  }
+
+  let directoryProgress = '';
+  function showRuns(panel) {
+    const labels = {...odinLabels,running:'Proving',checking:'Verification pending',verified:'Worker checked',no_verified_proof:'No verified proof'};
+    panel.innerHTML = '<div class="odin-line"><strong>My runs · ' + esc(odin.login) + '</strong>' +
+      '<button class="secondary" data-odin-refresh>Refresh</button><button class="secondary" data-odin-close>Disconnect</button></div>' +
+      '<p class="muted">' + (pool[odin.pool] || pool.unknown) + '</p>' +
+      (directoryProgress ? '<p role="status">' + esc(directoryProgress) + '</p>' : '') +
+      (odin.unsupported ? '<p>My runs is not available in this version of the server. Open Odin on the web or paste a run link.</p>' :
+      odin.runs.length ? '<p>These are results from Odin. Use Check to verify this notebook locally.</p><div class="odin-recent">' + odin.runs.map(run =>
+        '<button class="secondary" data-central="' + esc(run.id) + '"><span><code>' + esc(run.theorem) +
+        '</code>' + (run.linked ? '<span class="notebook-link">Opened here</span>' :
+          model.after.claims.has(run.theorem) ? '<span class="notebook-link">Same theorem name</span>' : '') + '<small>' + (run.at === null ? '' : esc(new Date(run.at).toLocaleString()) + ' · ') +
+        esc(run.id.slice(0,8)) + '</small></span><span class="odin-label' + (run.status === 'verified' ? ' positive' : '') +
+        '">' + esc(labels[run.status]) + '</span></button>').join('') + '</div>' :
+        '<p>No recent runs. Disconnect, select a theorem in Review and choose Ask Odin to start a proof.</p>') +
+      '<div class="odin-line"><a href="https://app.gimlelabs.com/account/odin">Odin on the web ↗</a>' +
+      '<button class="secondary" data-paste>Paste run link…</button></div>';
+    panel.querySelectorAll('button:not([data-odin-close])').forEach(button=>{ button.disabled = readingOdin; });
+    panel.querySelectorAll('[data-central]').forEach(button=>{
+      button.onclick = ()=>readOdin({kind:'central',id:button.dataset.central});
+    });
+    find('[data-paste]').onclick = ()=>readOdin('paste');
+    find('[data-odin-refresh]').onclick = ()=>readOdin('runs');
+    find('[data-odin-close]').onclick = ()=>readOdin('disconnect');
+  }
+
   function showOdin() {
+    scheduleRefresh();
     const panel = find('.odin-run'), open = find('[data-odin-open]');
     if (!panel || !open) return;
+    if (panel.previousElementSibling !== notice) panel.before(notice);
     syncReviewControls();
     const queue = find('.proof-queue');
     if (queue) {
@@ -641,16 +806,31 @@
         find('.odin-draft').hidden = true;
       }
     }
-    open.hidden = Boolean(odin);
+    open.hidden = !login || Boolean(odin);
     open.disabled = readingOdin;
     open.onclick = () => readOdin('open');
     panel.hidden = !odin && !odinError && !readingOdin;
     if (!odin) {
-      panel.textContent = readingOdin ? 'Waiting for Odin…' : odinError;
+      panel.textContent = readingOdin ? 'Connecting to Odin…' : odinError;
+      if (odinError && !readingOdin) {
+        const paste = document.createElement('button');
+        paste.className = 'secondary';
+        paste.textContent = 'Paste run link…';
+        paste.onclick = ()=>readOdin('paste');
+        const retry = document.createElement('button');
+        retry.className = 'secondary';
+        retry.textContent = 'Reload my runs';
+        retry.onclick = ()=>readOdin('open');
+        panel.append(' ',retry,' ',paste);
+      }
       return;
     }
+    if (odin.runs) {
+      showRuns(panel);
+      return guardRefresh(panel);
+    }
     if (proposal) return showProposal(panel);
-    const {id,login,origin,readAt,attempts,project,sourceSha,matches,theorem,proposition,state} = odin;
+    const {id,login:runLogin,origin,readAt,attempts,project,sourceSha,matches,theorem,proposition,state} = odin;
     const matched = project && matches && sourceSha === model.after.sha && !dirty;
     const context = !project ? 'Standalone run · independent of this notebook' :
       !sourceSha ? 'Waiting for source evidence' : matched ?
@@ -661,13 +841,8 @@
       ? (attempts.length - pending) + ' of ' + attempts.length + ' attempts finished'
       : odinLabels[state] || state.replaceAll('_',' ');
     const active = pending || ['queued','running'].includes(state);
-    const pool = {
-      ready:'Verification worker connected.',
-      busy:'Verification worker connected but busy.',
-      offline:'No verification worker connected. Start a Glitnir worker to check proposed proofs.',
-      unknown:'Verification worker status unavailable.',
-    };
     panel.innerHTML = '<div class="odin-line"><strong>Odin · ' + esc(theorem) + '</strong>' +
+      (odin.fromDirectory ? '<button class="secondary" data-odin-back>My runs</button>' : '') +
       '<span class="muted">' + esc(progress) + '</span><button class="secondary" data-odin-refresh>' +
       (readingOdin ? 'Refreshing…' : 'Refresh') + '</button><button class="secondary" data-odin-close>Disconnect</button></div>' +
       (odin.storageError ? '<p role="alert">Could not save this link. Copy the run ID from Run details.</p>' : '') +
@@ -679,9 +854,9 @@
       '<div class="odin-attempts">' + attempts.map(item=>attemptCard(item,!project || matched)).join('') + '</div>' +
       (attempts.some(a => a.status === 'checked') ?
         '<p>Worker checked means the proof passed separately. An Admitted claim stays open until you apply and check the proof.</p>' : '') +
-      (active ? '<p class="muted">' + (pool[odin.pool] || pool.unknown) + ' Refresh to check progress.</p>' : '') +
+      (active ? '<p class="muted">' + (pool[odin.pool] || pool.unknown) + ' Updates every 15 seconds while Review is visible.</p>' : '') +
       '<details data-check="run"><summary>Run details</summary>' +
-      '<p class="muted">' + esc(login) + ' · ' + esc(origin) + ' · Run ' + esc(id) + ' · ' +
+      '<p class="muted">' + esc(runLogin) + ' · ' + esc(origin) + ' · Run ' + esc(id) + ' · ' +
       esc(new Date(readAt).toLocaleTimeString()) + '</p></details>';
     panel.querySelectorAll('[data-review-proof]').forEach(button=>{
       button.onclick = ()=>proofAction('review',button.dataset.reviewProof);
@@ -697,23 +872,38 @@
         else expandedChecks.delete(item.dataset.check);
       };
     });
+    const back = find('[data-odin-back]');
+    if (back) {
+      back.disabled = readingOdin;
+      back.onclick = ()=>readOdin('runs');
+    }
     const refresh = find('[data-odin-refresh]');
     refresh.disabled = readingOdin;
     refresh.onclick = () => readOdin('refresh');
     find('[data-odin-close]').onclick = () => readOdin('disconnect');
+    guardRefresh(panel);
   }
 
   let odinRequest = 0;
-  async function readOdin(action) {
+  async function readOdin(action,automatic = false) {
+    clearTimeout(refreshTimer);
+    const previous = odin;
+    const scroller = find('.odin-recent');
+    const scrollTop = scroller?.scrollTop;
+    const focused = automatic && document.activeElement?.dataset.central;
+    if (!automatic && !['refresh','runs'].includes(action)) notice.textContent = '';
     if (action?.kind === 'ask' && (readingOdin || odin)) return;
     const id = ++odinRequest;
+    directoryProgress = action === 'runs' ? 'Refreshing runs…' : action?.kind === 'central' ? 'Opening run…' : '';
     const local = action?.kind === 'trial';
     if (!local && action !== 'refresh') recent = undefined;
-    trial = local ? {...action,message:'Waiting for the local check…'} : undefined;
+    if (!automatic) trial = local ? {...action,message:'Waiting for the local check…'} : undefined;
     if (!local && action !== 'refresh') expandedChecks.clear();
     odinError = '';
     readingOdin = true;
-    showOdin();
+    refreshUnavailable = false;
+    if (automatic) guardRefresh(find('.odin-run'));
+    else showOdin();
     try {
       const result = await host.odinRun(action,phase=>{
         if (id !== odinRequest || action?.kind !== 'ask') return;
@@ -724,10 +914,15 @@
         }
       });
       if (id !== odinRequest) return;
+      if (result?.refreshUnavailable) {
+        refreshUnavailable = true;
+        return;
+      }
       if (local) trial = result && {...action,passed:result.passed === true,message:result.message};
       else {
-        odin = result;
-        if (odin?.matches && odin.sourceSha === model.after.sha && model.after.claims.has(odin.theorem)) {
+        if (action === 'refresh' || action === 'runs') announceCompletion(previous,result);
+        if (result || action !== 'paste') odin = result;
+        if (!automatic && odin?.matches && odin.sourceSha === model.after.sha && model.after.claims.has(odin.theorem)) {
           find('input').value = '';
           showDetail(odin.theorem);
         }
@@ -741,7 +936,16 @@
     } finally {
       if (id === odinRequest) {
         readingOdin = false;
+        directoryProgress = '';
         showOdin();
+        if (automatic) {
+          const list = find('.odin-recent');
+          if (list && scrollTop) list.scrollTop = scrollTop;
+          if (focused && document.activeElement === document.body) {
+            Array.from(list?.querySelectorAll('[data-central]') || []).find(b=>b.dataset.central === focused)?.focus({preventScroll:true});
+          }
+          return;
+        }
         if (['ask','resume'].includes(action?.kind) && (odin || odinError)) find('.odin-run')?.scrollIntoView?.({block:'center'});
         if (!tab.hidden && document.activeElement === document.body) {
           const origin = local && Array.from(tab.querySelectorAll('[data-trial]')).find(el => el.dataset.trial === action.checkId);
@@ -755,7 +959,7 @@
   function renderProofQueue() {
     const queue = find('.proof-queue');
     const admitted = [...model.after.claims].filter(([,claim])=>claim.status === 'admitted' && !historical(claim));
-    queue.hidden = !admitted.length && !hasRuns;
+    queue.hidden = !admitted.length && !(login && hasRuns);
     queue.innerHTML = '<summary>Proof queue · ' + admitted.length + ' admitted</summary>' +
       '<div class="queue-body">' +
       (admitted.length ? '<section><strong>Admitted at last check</strong> <button class="secondary" data-plan-refresh>Refresh plan</button>' +
@@ -766,10 +970,10 @@
             !row.ready ? 'Check dependencies first' : row.unblocks ? 'Ready · used by ' + row.unblocks + (row.unblocks===1?' claim':' claims') : 'Ready';
           return '<div class="odin-line">' + link(name) + (model.guards.has(name)?' · Protected':'') +
             '<span class="muted">' + esc(hint) + '</span>' +
-            (row?.ready && planToken ? '<button class="secondary" data-assign="' + esc(name) +
+            (login && row?.ready && planToken ? '<button class="secondary" data-assign="' + esc(name) +
               '" aria-label="Assign agents to ' + esc(name) + '">Assign…</button>' : '') + '</div>';
         }).join('') + '</section>' : '') +
-      (hasRuns ? '<section><strong>Recent runs on this device</strong>' +
+      (login && hasRuns ? '<section><strong>Recent runs on this device</strong>' +
         (recent ? recent.map(row=>{
           const title = esc(row.theorem + ' · ' + row.id.slice(0,8));
           return '<div class="odin-line"><code>' + title + '</code><span class="muted">' +
@@ -778,7 +982,7 @@
             title + '" data-forget="' + esc(row.id) + '">Forget</button></div>';
         }).join('') + '<small>' + (recent.length ? 'Forget removes the local link only.' : 'No links for this account.') +
           '</small> <button class="secondary" data-hide-runs>Disconnect</button>' :
-          '<p><button class="secondary" data-history>Show my runs</button></p>') + '</section>' : '') + '</div>';
+          '<p><button class="secondary" data-history>Show saved links</button></p>') + '</section>' : '') + '</div>';
     const refresh = queue.querySelector('[data-plan-refresh]');
     if (refresh) refresh.onclick = async ()=>{
       refresh.disabled = true;
@@ -920,13 +1124,13 @@
     const goalCoversFreshness = data.goal?.state === 'unverified' &&
       guards.size === 1 && guards.has(data.goal.name) && uncertain;
     const unverified = !uncertain && [...after.claims.values()].some(c => c.current === null);
-    const notes = [incomplete, unchecked && unchecked + ' require a recheck',
+    const notes = [incomplete, unchecked && (unchecked === 1 ? '1 claim needs a recheck' : unchecked + ' claims need a recheck'),
       unverified && 'Some inputs unverified'].filter(Boolean);
     const showWarnings = warnings.length && !goalCoversFreshness;
     const showRisk = showWarnings || notes.length;
     tab.innerHTML = '<div class="review-tools"><span class="muted">' + guards.size + ' protected' +
       (data.previous ? ' · Baseline ' + esc(data.previous.source.sha256.slice(0,8)) : '') +
-      '</span><button class="secondary" data-odin-open>Open Odin run…</button>' +
+      '</span><button class="secondary" data-odin-open>Open Odin</button>' +
       '<details class="review-options"><summary>Review options</summary><div><button class="secondary" data-save>' +
       (data.previous ? 'Replace baseline' : 'Set baseline') + '</button></div></details></div>' +
       '<div class="risk' + (regression ? ' regression' : '') + '" role="status"' + (showRisk ? '' : ' hidden') + '>' +
@@ -999,6 +1203,9 @@
     const keepResults = action === 'read' && results?.open;
     const focusResults = keepResults && document.activeElement === results.querySelector('summary');
     tab.inert = true;
+    const pending = setTimeout(()=>{
+      if (id === request) progress.textContent = 'Comparing saved Lean results with current inputs…';
+    },500);
     try {
       if (action !== 'read') {
         const result = await host.reviewPoint(action, writingGoal ? goalToken : identity, name);
@@ -1059,6 +1266,8 @@
       retry.onclick = () => load();
       tab.append(retry);
     } finally {
+      clearTimeout(pending);
+      if (id === request) progress.textContent = '';
       if (action === 'goal' || action === 'clearGoal') {
         writingGoal = false;
         if (refreshAfterGoal && !dirty && !tab.hidden) {
@@ -1072,8 +1281,19 @@
   }
 
   window.addEventListener('message', ({data}) => {
+    if (data?.type === 'gimleConnected' && data.login) {
+      ++accountRequest;
+      setLogin(data.login);
+      return;
+    }
     if (data?.type === 'odinDisconnected') {
+      ++accountRequest;
       ++odinRequest;
+      ++poolRequest;
+      notice.textContent = '';
+      workerStatus.textContent = '';
+      setupWorker.hidden = true;
+      clearTimeout(refreshTimer);
       recent = undefined;
       proposal = undefined;
       trial = undefined;
@@ -1081,7 +1301,11 @@
       readingOdin = false;
       odinError = '';
       expandedChecks.clear();
-      showOdin();
+      setLogin('');
+      if (data.expired) {
+        accountError.textContent = 'Gimle sign-in expired. Sign in again.';
+        accountError.hidden = false;
+      }
       return;
     }
     if (data?.type === 'reviewSessionChanged') {
