@@ -1,0 +1,27 @@
+# Local browser reader
+
+Glitnir 2.2 experiment. Open a saved Lean notebook in a browser using the same renderer as VS Code. Only the build machine needs the Glitnir wheel. The reader needs no server, account or Lean installation.
+
+From the repository root with the 2.1.0 backend installed as described in [Development](../DEVELOPMENT.md), run
+
+```sh
+.venv/bin/python -m unittest discover -s web
+.venv/bin/python web/reader.py web/examples/interval/Interval.lean /tmp/glitnir-interval
+```
+
+Open `/tmp/glitnir-interval/index.html` in Chromium. Choose a new output directory for each build. Keep the directory together. It contains the complete notebook, including source, saved results and any matching recorded goals. Use trusted local files and review the contents before sharing.
+
+## Compare with VS Code
+
+1. Open a copy of [Interval.lean](examples/interval/Interval.lean) and its sibling files in Glitnir. For a fresh desktop check, prepare the pinned Mathlib project with `lake exe cache get`, run **Check** and use **Show proof steps** or **Refresh** under **Explore → Derivation**. Rebuild the reader from that copy.
+2. In both windows, select **Explore → Claim graph**, choose `no_maximum` and follow **Uses → midpoint_step**. The arrow points from the supporting lemma to the final theorem.
+3. In **Derivation**, select `midpoint_step` and open its steps. Compare the six tactics, four branch headings and the before and after goals. Switch to **Tree** to see how membership splits into two bounds. Follow the first tactic’s line link to line 24.
+4. Edit a copy of the source and build again without refreshing. The browser should report that no matching steps are saved. It must never offer to run a check.
+
+## What this proves
+
+The two hosts share the notebook, source, graph, inspector and derivation code. The browser adapter serves two in-memory reads, for the notebook and its recording. It rejects writes. The source hash identifies the file only. It cannot certify the project or its dependencies. The browser shows historical results even when all four statements passed the last desktop check.
+
+This first comparison covers a single file with no external assets. Project links, custom providers, authenticated sharing, Odin requests and independent verification remain outside this prototype. The next step is explicit host capabilities in the shared renderer so the browser can omit unavailable actions without CSS overrides.
+
+One desktop parser limitation surfaced during the comparison. Replacing `le_of_lt hx.2` with `hx.2.le` in the boundedness proof also passes Lean, but Glitnir 2.1 stops recognising later command boundaries. That can mark the last three results out of date or cause a subsequent prose block to display as raw source. The example uses the first spelling. The parser needs its own regression test before changing freshness behaviour.

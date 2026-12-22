@@ -154,6 +154,8 @@ jobs:
           sudo apt-get install --yes bubblewrap apparmor apparmor-profiles xvfb
           sudo apparmor_parser -r /usr/share/apparmor/extra-profiles/bwrap-userns-restrict
           .venv/bin/python -c 'from glitnir.lean.sandbox import sandbox_available; assert sandbox_available(), "Linux CI requires a working bubblewrap sandbox"'
+      - name: Test the offline browser reader
+        run: .venv/bin/python -m unittest discover -s web
       - name: Check owned backend
         working-directory: backend
         run: |
