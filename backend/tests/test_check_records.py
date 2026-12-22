@@ -2674,3 +2674,13 @@ def test_failure_skips_the_rest_of_a_mutual_command():
     records = records_from_check(text, failure, FP, previous)
     assert [claim["name"] for claim in records["claims"]] == ["three"]
     assert not _views(text, records, FP)["three"]["current"]
+
+
+def test_preserve_canonical_statement_for_discussions():
+    """Only checks with a source-independent statement key provide it to readers."""
+    result = copy.deepcopy(RESULT)
+    result["theorems"][0]["canonical_type_sha256"] = FP
+    saved = records_from_check(TEXT, result, FP)
+    first, second = claim_views(TEXT, saved, FP)
+    assert first["canonical_type_sha256"] == FP
+    assert "canonical_type_sha256" not in second

@@ -951,6 +951,9 @@ def _observe(
             "start_line": first,
             "end_line": last,
             "example": theorem["name"] in reported.examples,
+            "canonical_type_sha256": hashlib.sha256(
+                theorem["canonical"].encode()
+            ).hexdigest(),
             "proposition_sha256": hashlib.sha256(
                 (frozen.identity + "\0" + theorem["canonical"]).encode()
             ).hexdigest(),

@@ -10,3 +10,4 @@ copyFileSync(resolve(target, 'editor-runtime.json'), resolve(__dirname, '../../d
 copyFileSync(resolve(__dirname, 'probe.py'), resolve(__dirname, '../../dist/probe.py'));
 copyFileSync(resolve(__dirname, 'providers.py'), resolve(__dirname, '../../dist/providers.py'));
 cpSync(resolve(__dirname, '../media'), target, {recursive: true});
+copyFileSync(resolve(__dirname, '../../web/reader.py'), resolve(__dirname, '../../dist/reader.py'));

@@ -1,0 +1,126 @@
+{
+  "claims": [
+    {
+      "axioms": [
+        {
+          "module": "Init.Core",
+          "name": "propext"
+        },
+        {
+          "module": "Init.Prelude",
+          "name": "Classical.choice"
+        },
+        {
+          "module": "Init.Prelude",
+          "name": "Quot.sound"
+        }
+      ],
+      "declaration_sha256": "1c329e561f233b26ef783d0a0e7406cc69b83a7b648714a304d038839a90be49",
+      "end_line": 14,
+      "name": "identity_continuous",
+      "prefix_sha256": "941480a37b8e21dfbaedfb0c53a29a12ae9509282f22bcce3b34a0c4dc9c39ba",
+      "proposition_sha256": "a7d2066220f9356f7b4520d4aca02410d5ab3323701afce1bb921f15b6650559",
+      "start_line": 12,
+      "statement_expansion": {
+        "kind": "definition",
+        "text": "\u2200 (x : Real), Set.instMembership.mem (Set.Ico 0 1) x \u2192 ContinuousWithinAt (fun x => x) (Set.Ico 0 1) x",
+        "truncated": false
+      },
+      "status": "checked",
+      "type": "ContinuousOn (fun x => x) (Set.Ico 0 1)",
+      "type_sha256": "78fef16731f933eb354b9bf42424ddc10ef5aa8d17369f77396a5a656f2d6b99",
+      "uses": []
+    },
+    {
+      "axioms": [
+        {
+          "module": "Init.Core",
+          "name": "propext"
+        },
+        {
+          "module": "Init.Prelude",
+          "name": "Classical.choice"
+        },
+        {
+          "module": "Init.Prelude",
+          "name": "Quot.sound"
+        }
+      ],
+      "declaration_sha256": "4b3df773ca0a3e13c575d2d77889f478e16fd3f323701bfcfef375a0d707bd37",
+      "end_line": 19,
+      "name": "identity_bounded",
+      "prefix_sha256": "eab8abad60eb8dfae59775a03e541ca40ea0023c5eae9e1c96a6c25f643d195d",
+      "proposition_sha256": "61b793b43bcc8aa9e74051f306f795db56a9be43b87914d512044c6a4644dfb2",
+      "start_line": 16,
+      "status": "checked",
+      "type": "\u2200 (x : Real), Set.instMembership.mem (Set.Ico 0 1) x \u2192 And (Real.instLE.le 0 x) (Real.instLE.le x 1)",
+      "type_sha256": "e4b57612642cf5e3e06be7c9185b73bf57aaf630d592c4c1a1c2ffab2d8fb262",
+      "uses": []
+    },
+    {
+      "axioms": [
+        {
+          "module": "Init.Core",
+          "name": "propext"
+        },
+        {
+          "module": "Init.Prelude",
+          "name": "Classical.choice"
+        },
+        {
+          "module": "Init.Prelude",
+          "name": "Quot.sound"
+        }
+      ],
+      "declaration_sha256": "4acae13a75b6190330f59664af00dd4dfad61a17df17835355f35f7720666bed",
+      "end_line": 29,
+      "name": "midpoint_step",
+      "prefix_sha256": "20c2cdfa06d6bbd60abf8b1ba60e1ae318a8cc00e95bd86b7d0b20788e6b6f1f",
+      "proposition_sha256": "b7565cce496af4afaa5ec0846da094487519a18296ca76bb595fc3a2d468aec3",
+      "start_line": 21,
+      "status": "checked",
+      "type": "\u2200 (x : Real),\n  Set.instMembership.mem (Set.Ico 0 1) x \u2192\n    And (Set.instMembership.mem (Set.Ico 0 1) (instHDiv.hDiv (instHAdd.hAdd x 1) 2))\n      (Real.instLT.lt x (instHDiv.hDiv (instHAdd.hAdd x 1) 2))",
+      "type_sha256": "88f6322830ccc20ccea18872e0b467956417dac26125d7fae99e9690941b547f",
+      "uses": []
+    },
+    {
+      "axioms": [
+        {
+          "module": "Init.Core",
+          "name": "propext"
+        },
+        {
+          "module": "Init.Prelude",
+          "name": "Classical.choice"
+        },
+        {
+          "module": "Init.Prelude",
+          "name": "Quot.sound"
+        }
+      ],
+      "declaration_sha256": "d21e80c0b878a7f5aabc3bb7b64bc3fca1729498fc526bad80bf3917afaa4220",
+      "end_line": 35,
+      "name": "no_maximum",
+      "prefix_sha256": "2ed4016c1692926fd6048c5bcb41971e757bcf36c6fccfc4ac30f216354e3f3d",
+      "proposition_sha256": "7728d9367efecee937c3fdc5529be8eb42db3ebdf027a5b8eebd3062dfd78fba",
+      "start_line": 31,
+      "status": "checked",
+      "type": "Not\n  (Exists fun x =>\n    And (Set.instMembership.mem (Set.Ico 0 1) x)\n      (\u2200 (y : Real), Set.instMembership.mem (Set.Ico 0 1) y \u2192 Real.instLE.le y x))",
+      "type_sha256": "6341669a563f0b22eac8a51a233cef09bea85ba51365234cf28d2b5ff9c8a57b",
+      "uses": [
+        {
+          "in_notebook": true,
+          "module": "_unknown",
+          "name": "midpoint_step"
+        }
+      ]
+    }
+  ],
+  "environment": {
+    "check": "2936e9464e0f04bb667861d5ffffcbb0ec54b6cb594160601a35f6414aaea024",
+    "fingerprint": "df9e6780a9dc7fd61ee605d06d2e50136a8d956581d74070dc0b119813c62b81"
+  },
+  "format": "glitnir.project-checks/v2",
+  "source_sha256": "1ef3bfee3caf159c42effc4a1efd25fb4378d8758a89b7d5f30c42e5c40a6f9e",
+  "withheld": null
+}

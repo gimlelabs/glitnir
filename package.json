@@ -67,6 +67,16 @@
         "category": "Glitnir"
       },
       {
+        "command": "glitnir.projectDiscussions",
+        "title": "Project Discussions…",
+        "category": "Glitnir"
+      },
+      {
+        "command": "glitnir.shareNotebook",
+        "title": "Share Notebook to Gimle…",
+        "category": "Glitnir"
+      },
+      {
         "command": "glitnir.openPreview",
         "title": "Open in Glitnir",
         "category": "Glitnir",

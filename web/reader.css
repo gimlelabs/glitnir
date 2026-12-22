@@ -1,0 +1,6 @@
+/* The host also rejects writes. Omit controls that require a live project. */
+#notebook-view-options, #header-status, #keys-open, .source-edit,
+[data-act="source"], [data-act="goal"][data-refresh],
+[data-help-key="help-proof-goals"], .no-recording [data-act="goal"],
+.no-recording [data-act="graph-proof-steps"] { display: none !important; }
+.header-status-row > span { font-size: .9em; }

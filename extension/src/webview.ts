@@ -23,6 +23,7 @@ export function previewHtml(webview: vscode.Webview, media: vscode.Uri, atlasPos
   }).join('');
   html = html.replace('<!-- extension scripts -->', () => pluginAssets);
   html = html.replace('<!-- host scripts -->', script('bridge.js') + script('review.js') + script('review-tab.js'));
+  html = html.replace('</body>', script('activity.js') + script('discussion.js') + '</body>');
   if (starter) {
     const hash = createHash('sha256').update(readFileSync(vscode.Uri.joinPath(media, 'OddSum.lean').fsPath)).digest('hex');
     html = html.replace('</head>', `<meta name="starter-source" content="${hash}"><link rel="stylesheet" href="${resource('starter.css')}"></head>`);
