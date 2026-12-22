@@ -36,6 +36,12 @@ Anyone with comment access can **Resolve discussion** or **Reopen discussion**. 
 
 VS Code uses the latest share for the signed-in account and file. Save and share again after editing. Offline exports contain no discussions.
 
+## Project discussions
+
+In VS Code, run **Glitnir: Project Discussions…** and choose a project. If you need to sign in, start from a trusted notebook preview. In Gimle, open **Projects → Project discussions** on your project or beside a notebook under **Shared with me**.
+
+Each row opens the conversation on that exact revision. **Unread** counts threads with new messages, including resolved threads. Reading a list preview leaves the messages unread. **Open** and **Resolved** show the current discussion status. The lists refresh every five seconds while visible. A shared project shows only revisions you can read.
+
 ## What this proves
 
 The two hosts share the notebook, source, graph, inspector and derivation code. The browser adapter serves two in-memory reads, for the notebook and its recording. It rejects writes. The source hash identifies the file only. It cannot certify the project or its dependencies. The browser shows historical results even when all four statements passed the last desktop check.

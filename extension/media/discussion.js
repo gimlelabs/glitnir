@@ -2,20 +2,20 @@
 (() => {
   const wb = window.glitnirWorkbench;
   let shared, badges, updateThread, polling;
-  const current = () => Boolean(shared && shared.sha === wb.UI.data?.sha256 && !wb.linkedPath());
+  const current = () => Boolean(shared && (!wb || (shared.sha === wb.UI.data?.sha256 && !wb.linkedPath())));
   async function sync() {
-    if (!shared || document.hidden || polling) return;
+    if (!shared || (!wb && !dialog.open) || document.hidden || polling) return;
     if (!current()) { badges.update([]); return; }
     const target = shared;
     polling = true;
     try {
       const rows = await window.glitnirHost.discussion({token:target.token,revision:target.revision,action:'summary'});
       if (target !== shared || !current() || !Array.isArray(rows)) return;
-      badges.update(rows);
+      badges?.update(rows);
       if (dialog.open) updateThread?.(rows);
     } catch {
       if (target === shared) {
-        badges.unavailable();
+        badges?.unavailable();
         if (dialog.open) {
           el('section').replaceChildren();
           el('form').hidden = true;
@@ -57,6 +57,7 @@
     el('textarea').value = '';
   }
   window.addEventListener('message', ({data}) => {
+    if (!wb) return;
     if (data?.type !== 'sharedRevision' && data?.type !== 'odinDisconnected' && data?.type !== 'discussionCleared') return;
     if (shared && shared.token === data.token) return;
     reset();
@@ -129,8 +130,8 @@
           article.append(author,message); list.append(article);
         }
         el('pre').textContent = result.statement || 'No saved statement.';
-        const current = wb.UI.data.project_claims?.[index];
-        const changed = current?.name !== name || (current.type || '') !== result.statement;
+        const current = wb?.UI.data.project_claims?.[index];
+        const changed = wb && (current?.name !== name || (current.type || '') !== result.statement);
         status.textContent = changed ? 'The current statement differs. This discussion is about the saved statement.' :
           result.comments.length ? '' : 'No comments yet.';
         el('[data-older]').hidden = !result.older;
@@ -164,6 +165,23 @@
     el('form').onsubmit = submit;
     el('[data-refresh]').onclick = () => load();
     void load();
+  }
+  if (!wb) {
+    const saved = document.createElement('button');
+    saved.type = 'button';
+    saved.textContent = 'Open saved claim in browser';
+    el('details').after(saved);
+    window.openProjectThread = (row,project) => {
+      saved.onclick = () => window.glitnirHost.openClaim({token:row.token,index:row.idx}).catch(()=>{
+        el('[role=status]').textContent = 'Unable to open the saved claim.';
+      });
+      const names = [];
+      names[row.idx] = row.claim;
+      shared = {project:project.project,login:project.login,names,revision:row.revision,token:row.token};
+      open(row.idx);
+      el('.thread-label').textContent = row.notebook+' · '+row.claim+' · Revision '+row.revision.slice(0,12);
+    };
+    return;
   }
   (wb.inspectorExtensions ??= []).push({
     render(claim) {

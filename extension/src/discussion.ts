@@ -32,3 +32,13 @@ export async function requestDiscussion(target:Discussion, session:Login|undefin
   if (result?.name !== target.names[index] || !Array.isArray(result.comments)) throw new Error('Discussion mismatch.');
   return result;
 }
+
+export async function discussionList(session:Login, project:string, view:string, page:number, send=fetch) {
+  if (!/^[a-f0-9-]{36}$/.test(project) || !['unread','open','resolved'].includes(view) ||
+      !Number.isSafeInteger(page) || page<1 || page>1000000) throw new Error('Invalid discussion list.');
+  const url = session.origin+'/v1/odin/projects/'+project+'/discussions?view='+view+'&page='+page;
+  const response = await send(url,{headers:{Authorization:'Bearer '+session.key},redirect:'error',signal:AbortSignal.timeout(15000)});
+  if ([401,403,404].includes(response.status)) throw new Error('Access lost');
+  if (!response.ok) throw new Error('Discussions unavailable.');
+  return response.json();
+}

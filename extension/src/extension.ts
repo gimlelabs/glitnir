@@ -24,6 +24,7 @@ import {projectHealthSession, projectImpactSession, searchProject} from './proje
 import {projectRoot, RecheckPlan} from './project-claims';
 import {Discussion, Receipt, requestDiscussion} from './discussion';
 import {readSaved} from './project-claims';
+import {projectInbox} from './inbox';
 import {shareNotebook} from './share-notebook';
 import {runChecks} from './project-recheck';
 import {GitHistory} from './git-history';
@@ -97,6 +98,8 @@ export function activate(context: vscode.ExtensionContext) {
   setup = new EnvironmentSetup(context, output);
   context.subscriptions.push(output);
   const gimle:GimleWindow = {};
+  const inboxes = new Set<vscode.WebviewPanel>();
+  const pickers = new Set<vscode.CancellationTokenSource>();
   const restore = new AbortController();
   let restoreStarted = false;
   context.subscriptions.push({dispose:()=>restore.abort()});
@@ -804,6 +807,8 @@ export function activate(context: vscode.ExtensionContext) {
   function disconnectOdin(expired = false) {
     restore.abort();
     gimle.current = undefined;
+    for (const picker of pickers) picker.cancel();
+    for (const panel of inboxes) panel.dispose();
     for (const preview of previews.values()) {
       preview.discussion = undefined;
       preview.odin.disconnect();
@@ -848,6 +853,24 @@ export function activate(context: vscode.ExtensionContext) {
       try { await searchProject(active, command === 'showClaimImpact'); }
       catch (error) { void vscode.window.showErrorMessage(String(error)); }
     })),
+    vscode.commands.registerCommand('glitnir.projectDiscussions',async()=>{
+      try {
+        if (!vscode.workspace.isTrusted) throw new Error();
+        if (!gimle.current) {
+          const preview = [...previews.values()].find(item=>item.panel.active);
+          if (!preview) {
+            void vscode.window.showInformationMessage('Open a trusted Glitnir notebook to sign in first.');
+            return;
+          }
+          const file = preview.uri.fsPath;
+          await preview.odin.handle('signIn',path.dirname(file),file,dirty);
+          announceLogin();
+        }
+        await projectInbox(gimle,inboxes,pickers);
+      } catch {
+        void vscode.window.showErrorMessage('Could not open project discussions. Check workspace trust, sign-in and server availability.');
+      }
+    }),
     vscode.commands.registerCommand('glitnir.shareNotebook', async () => {
       const active = [...previews.values()].find(preview => preview.panel.active);
       try { await shareNotebook(active, gimle, dirty, announceLogin, target => { if (active) bindDiscussion(active,target); }); }
