@@ -20,6 +20,11 @@ test('only the exact shared claim can supply a discussion target',async()=>{
     assert.deepEqual(JSON.parse(options.body),{action:'resolve',latest:9});
     return Response.json({name:'ok',comments:[]});
   });
+  const assignment={action:'assign',assignee:'owner',latest:9};
+  await requestDiscussion(target,session,{...query,...assignment},async(url,options)=>{
+    assert.deepEqual(JSON.parse(options.body),assignment);
+    return Response.json({name:'ok',comments:[]});
+  });
   await assert.rejects(requestDiscussion(target,session,{...query,action:'resolve',latest:-1},fake));
   for(const bad of [{token:'other-project'},{index:1},{index:'0'},{name:'else'},{revision:'different'},{text:'  '}]){
     await assert.rejects(requestDiscussion(target,session,{...query,...bad},fake));

@@ -24,7 +24,7 @@
     el('#project').textContent = (data.name || 'Shared project')+' · '+data.project.slice(0,8)+' · '+data.login;
     for (const tab of tabs) {
       const key = tab.dataset.view;
-      tab.textContent = key[0].toUpperCase()+key.slice(1)+'  '+data.counts[key];
+      tab.textContent = (key==='assigned'?'Assigned to me':key[0].toUpperCase()+key.slice(1))+'  '+data.counts[key];
       tab.setAttribute('aria-pressed',String(key===view));
     }
     el('#prev').hidden = page===1;
@@ -42,7 +42,8 @@
       const [name,state,source,preview] = button.children;
       name.textContent=row.claim;
       state.textContent=(row.resolved?'Resolved':'Open')+(row.unread?' · '+row.unread+' unread':'');
-      source.textContent=row.notebook+' · '+row.revision.slice(0,12)+' · '+new Date(row.posted*1000).toLocaleString();
+      source.textContent=row.notebook+' · '+row.revision.slice(0,12)+' · '+new Date(row.posted*1000).toLocaleString()+
+        (row.assignee?' · @'+row.assignee:'')+(row.mentions?' · Mentioned you':'');
       preview.textContent=row.preview;
       button.onclick=()=>window.openProjectThread(row,data);
       rows.append(button);

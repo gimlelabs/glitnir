@@ -19,6 +19,7 @@
         if (dialog.open) {
           el('section').replaceChildren();
           el('form').hidden = true;
+          el('.assignment').hidden = true;
           el('[data-resolve]').hidden = true;
           el('[role=status]').textContent = 'Discussion unavailable. Check your connection and access.';
           updateThread?.(null);
@@ -34,9 +35,10 @@
   dialog.innerHTML = `<header><h2 id="thread-title">Discussion</h2><button class="secondary" data-close>Close</button></header>
     <p class="thread-label"></p><p class="thread-project muted small"></p>
     <details><summary>Saved statement</summary><pre></pre></details>
+    <div class="assignment" hidden><label>Assignee <select name="assignee"></select></label><button data-assign>Save assignment</button></div>
     <div class="thread-actions"><button class="secondary" data-older hidden>Earlier comments</button><button class="secondary" data-resolve hidden></button><button class="secondary" data-refresh>Refresh</button></div>
     <section aria-label="Comments"></section><p role="status"></p>
-    <form><label>Comment<textarea required maxlength="2000" rows="3"></textarea></label>
+    <form><select id="mention" aria-label="Mention a participant"></select><label>Comment<textarea required maxlength="2000" rows="3"></textarea></label>
     <button class="primary" type="submit">Post comment</button></form>`;
   document.body.append(dialog);
   const el = selector => dialog.querySelector(selector);
@@ -45,6 +47,7 @@
   function reset() {
     dialog.close();
     updateThread = null;
+    el('.assignment').hidden = true;
     el('[data-resolve]').hidden = true;
     el('form').onsubmit = null;
     el('form').hidden = true;
@@ -75,9 +78,9 @@
     const draft = el('textarea'), list = el('section'), status = el('[role=status]');
     reset();
     el('.thread-label').textContent = name+' · Revision '+target.revision.slice(0,12);
-    el('.thread-project').textContent = 'Project '+target.project.slice(0,8)+' · '+target.login+' · Visible to current and future readers.';
+    el('.thread-project').textContent = 'Project '+target.project.slice(0,8)+' · '+target.login+' · Earlier comments require access to their original revision. New replies go to all readers here.';
     dialog.showModal();
-    let nonce, last, latest, resolved, allowed, loading = false, page, seen;
+    let nonce, last, latest, resolved, allowed, assignee, count, loading = false, page, seen;
     const atEnd = () => list.scrollHeight - list.scrollTop - list.clientHeight < 3;
     const markVisible = () => {
       if (!latest || latest === seen || !dialog.open || document.hidden || !atEnd() || !list.children.length) return;
@@ -90,8 +93,16 @@
       if (!rows) { latest = undefined; return; }
       markVisible();
       const row = rows.find(item=>item.idx===index);
-      if (loading || page) return;
-      const changed = (row?.latest || 0) !== latest || Boolean(row?.resolved) !== resolved || (row && row.allowed !== allowed);
+      if (loading) return;
+      if (!row || row.total < count || row.allowed !== allowed) {
+        if (row || latest || count) {
+          list.replaceChildren();
+          void load(0,undefined,undefined,true);
+        }
+        return;
+      }
+      if (page) return;
+      const changed = row.latest !== latest || Boolean(row.resolved) !== resolved || row.assignee !== assignee || row.total !== count;
       if (!changed) return;
       if (!atEnd() && row && row.allowed === allowed) {
         status.textContent = 'Discussion updated. Refresh to see the latest comments.';
@@ -108,12 +119,26 @@
       }
       if (text && text !== last) { last = text; nonce = crypto.randomUUID(); }
       try {
-        const result = await window.glitnirHost.discussion({...params,before,text,nonce,action,latest});
+        const result = await window.glitnirHost.discussion({...params,before,text,nonce,action,latest,assignee:action==='assign'?el('[name=assignee]').value:undefined});
         if (shared !== target || !dialog.open || el('form').onsubmit !== submit) return;
         latest = result.latest;
         resolved = Boolean(result.resolved);
         page = before;
         allowed = result.allowed;
+        count = result.total;
+        assignee = result.assignee || '';
+        const select = el('[name=assignee]'), mention = el('#mention');
+        const options = () => (result.participants || []).map(h=>new Option('@'+h+(h===result.me?' (you)':''),h));
+        select.replaceChildren(new Option('Unassigned',''),...(result.reviewers || []).map(h=>new Option('@'+h+(h===result.me?' (you)':''),h)));
+        select.value = assignee;
+        mention.replaceChildren(new Option('@ Mention',''),...options());
+        mention.onchange = () => {
+          if (!mention.value) return;
+          draft.setRangeText(' @'+mention.value+' ',draft.selectionStart,draft.selectionEnd,'end');
+          mention.value='';
+          draft.focus();
+        };
+        el('[data-assign]').onclick = () => load(0,undefined,'assign');
         el('#thread-title').textContent = resolved && !before ? 'Discussion · Resolved' : 'Discussion';
         const control = el('[data-resolve]');
         control.hidden = Boolean(before) || !result.allowed || !latest;
@@ -124,7 +149,8 @@
         for (const comment of result.comments) {
           const article = document.createElement('article');
           const author = document.createElement('strong');
-          author.textContent = (comment.mine ? 'You' : comment.author)+' · '+new Date(comment.time*1000).toLocaleString();
+          author.textContent = (comment.mine ? 'You' : comment.author)+' · '+new Date(comment.time*1000).toLocaleString()+
+            (comment.origin && comment.origin!==target.revision?' · From revision '+comment.origin.slice(0,12):'');
           const message = document.createElement('p');
           message.textContent = comment.text;
           article.append(author,message); list.append(article);
@@ -138,12 +164,14 @@
         el('[data-older]').onclick = () => load(result.older);
         el('[data-refresh]').textContent = before ? 'Latest comments' : 'Refresh';
         if (changed) control.hidden = true;
+        el('.assignment').hidden = control.hidden;
         el('form').hidden = Boolean(before) || !result.allowed || changed;
         list.scrollTop = list.scrollHeight;
         markVisible();
         if (action) void sync();
       } catch {
         if (el('form').onsubmit === submit) {
+          el('.assignment').hidden = true;
           el('[data-resolve]').hidden = true;
           el('[data-older]').hidden = true;
           el('form').hidden = true;

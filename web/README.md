@@ -30,7 +30,7 @@ To prepare a trusted server shell without a notebook, run `.venv/bin/python web/
 
 In Projects, choose **Manage access** on the revision and enter the collaborator’s Gimle account ID. **Grant read access** lets them read the notebook and discussions. **Grant view and comment access** lets them reply from **Shared with me**.
 
-Select a claim in either host and choose **Discuss claim** in the inspector. Click a comment count on the notebook or claim graph to open an existing thread. Blue badges show your unread count. Visible pages check for updates every five seconds. **Refresh** checks immediately. The browser opens a separate authenticated page. **Back to notebook** returns to the claim. All current and future readers of the revision can see comments. They stay with that project and revision. Sharing changed content starts separate discussions.
+Select a claim in either host and choose **Discuss claim** in the inspector. Click a comment count on the notebook or claim graph to open an existing thread. Blue badges show your unread count. Visible pages check for updates every five seconds. **Refresh** checks immediately. The browser opens a separate authenticated page. **Back to notebook** returns to the claim. All current and future readers of the revision can see comments.
 
 Anyone with comment access can **Resolve discussion** or **Reopen discussion**. A new reply reopens a resolved thread. Resolution never changes proof status.
 
@@ -41,6 +41,12 @@ VS Code uses the latest share for the signed-in account and file. Save and share
 In VS Code, run **Glitnir: Project Discussions…** and choose a project. If you need to sign in, start from a trusted notebook preview. In Gimle, open **Projects → Project discussions** on your project or beside a notebook under **Shared with me**.
 
 Each row opens the conversation on that exact revision. **Unread** counts threads with new messages, including resolved threads. Reading a list preview leaves the messages unread. **Open** and **Resolved** show the current discussion status. The lists refresh every five seconds while visible. A shared project shows only revisions you can read.
+
+Use **@ Mention** to tag the owner or a reader with comment access. Choose an assignee and **Save assignment** to request a review. **Mentions** and **Assigned to me** in Project discussions show your follow-ups. These are in-app lists. They do not send email or grant access.
+
+When you share a new revision from the same signed-in VS Code preview to the same project, the confirmation identifies the previous revision. A discussion follows a uniquely named claim if both revisions have current checked results with matching printed and canonical Lean statements. A different proof or position is fine. Older results without a canonical fingerprint need a new check before they can be matched.
+
+Earlier comments keep their original access rules. You need access to both revisions to read them. New replies are visible to readers of the new revision only. Assignments and access grants stay on their original revision. Matching a discussion does not verify a proof.
 
 ## What this proves
 

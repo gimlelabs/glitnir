@@ -17,15 +17,17 @@ export async function projects(session:Account) {
     .map(p => ({label:String(p.name).replaceAll('$','＄'), description:String(p.id), id:String(p.id)}));
 }
 
-export async function uploadRevision(session:Account, project:string, body:string, send=fetch) {
-  if (!projectId.test(project)) throw new Error('Invalid project.');
-  const response = await send(session.origin+'/v1/odin/projects/'+project+'/notebooks', {
+export async function uploadRevision(session:Account, project:string, body:string, send=fetch, previous?:string, report?:(count:number)=>void) {
+  if (!projectId.test(project) || (previous!==undefined && !/^[a-f0-9]{64}$/.test(previous))) throw new Error('Invalid project.');
+  const response = await send(session.origin+'/v1/odin/projects/'+project+'/notebooks'+(previous?'?previous='+previous:''), {
     method:'POST', headers:{Authorization:'Bearer '+session.key,'Content-Type':'application/json'},
     body, redirect:'error', signal:AbortSignal.timeout(20000),
   });
   if (response.status !== 201) throw new Error('Gimle could not save this revision. Check project access and reader availability.');
   const revision = sha(body);
-  if ((await response.json())?.revision !== revision) throw new Error('Gimle returned a different revision. Check the project before retrying.');
+  const saved = await response.json();
+  if (saved?.revision !== revision) throw new Error('Gimle returned a different revision. Check the project before retrying.');
+  if (Number.isSafeInteger(saved.carried)) report?.(saved.carried);
   const web = session.origin === 'https://api.gimlelabs.com' ? 'https://app.gimlelabs.com' : session.origin;
   return web+'/account/odin/projects/'+project+'/notebooks/'+revision;
 }

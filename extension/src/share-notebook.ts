@@ -11,7 +11,7 @@ import type {GimleWindow, OdinSession} from './odin-session';
 import {readSaved} from './project-claims';
 import {projects, uploadRevision} from './share-project';
 
-type Notebook = {uri:vscode.Uri; python:string; odin:OdinSession};
+type Notebook = {uri:vscode.Uri; python:string; odin:OdinSession; discussion?:Discussion};
 const limit = 4 * 1024 * 1024;
 
 export async function shareNotebook(preview:Notebook|undefined, gimle:GimleWindow, dirty:()=>boolean, announceLogin:()=>void, bind:(discussion:Omit<Discussion,'token'>)=>void) {
@@ -45,22 +45,28 @@ export async function shareNotebook(preview:Notebook|undefined, gimle:GimleWindo
   });
   const {snapshot,trace} = JSON.parse(body);
   if (snapshot.sha256 !== digest || snapshot.preview.recorded !== true) throw new Error('The saved notebook changed. Try again.');
+  const receipt = preview.discussion;
+  const previous = receipt?.session===session && receipt.project===project.id ? receipt.revision : undefined;
   const confirm = 'Share revision';
   const choice = await vscode.window.showWarningMessage('Share '+basename(file)+' with '+project.label+'?',{
     modal:true,
     detail:'Private to '+session.account.login+' · '+session.origin+'\nProject '+project.id+'\n\nSend the complete saved source, prose, saved results'+(trace?' and recorded proof goals':'')+
+      (previous ? '. Match checked claims against '+previous.slice(0,12)+' by unique name and canonical Lean statement. Access and assignments stay with the original revision' : '')+
       '. The project keeps this snapshot even after you edit the file.\n\nSource '+digest.slice(0,12)+' · '+Math.ceil(Buffer.byteLength(body)/1024)+' KiB',
   },confirm);
   if (choice !== confirm) return;
   if (await realpath(preview.uri.fsPath) !== file) throw new Error('The notebook moved. Open it again.');
   const latest = await readSaved(file,limit);
   if (!source.equals(latest) || dirty() || !vscode.workspace.isTrusted || session !== gimle.current) throw new Error('The notebook or account changed. Share again.');
-  const link = await uploadRevision(session,project.id,body);
+  let carried = '';
+  const link = await uploadRevision(session,project.id,body,fetch,previous,count=>{
+    carried = ' · '+count+' discussion'+(count===1?'':'s')+' carried forward';
+  });
   if (gimle.current !== session || !vscode.workspace.isTrusted) return;
   bind({session,project:project.id,revision:link.slice(-64),sha:digest,
     names:snapshot.project_claims.map((claim:{name:string})=>claim.name)});
   const open = 'Open in browser';
-  const result = await vscode.window.showInformationMessage('Saved to '+project.label+' · Revision '+link.slice(-64,-52),open,'Copy link');
+  const result = await vscode.window.showInformationMessage('Saved to '+project.label+' · Revision '+link.slice(-64,-52)+carried,open,'Copy link');
   if (result === open) await vscode.env.openExternal(vscode.Uri.parse(link));
   if (result === 'Copy link') await vscode.env.clipboard.writeText(link);
 }

@@ -76,7 +76,7 @@ export async function projectInbox(gimle:GimleWindow, panels:Set<vscode.WebviewP
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}'; style-src ${web.cspSource}">
   <link rel="stylesheet" href="${resource('preview.css')}"><link rel="stylesheet" href="${resource('inbox.css')}">
   <body><main id="inbox"><div id="project"></div><h1>Discussions</h1>
-  <nav aria-label="Discussion filters"><button data-view="unread">Unread</button><button data-view="open">Open</button><button data-view="resolved">Resolved</button></nav>
+  <nav aria-label="Discussion filters"><button data-view="unread">Unread</button><button data-view="open">Open</button><button data-view="resolved">Resolved</button><button data-view="mentions">Mentions</button><button data-view="assigned">Assigned to me</button></nav>
   <p role="status" id="status"></p><section id="rows"></section>
   <footer><button id="prev" hidden>Previous</button><button id="next" hidden>Next</button></footer></main>
   <script nonce="${nonce}" src="${resource('discussion.js')}"></script>

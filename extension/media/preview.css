@@ -250,3 +250,8 @@ body[data-view="review"] :is(.review-nav,.live-bar,.live-follow-control,.noteboo
 .claim-discussion textarea { box-sizing: border-box; display: block; width: 100%; margin: 8px 0; font: inherit; padding: 10px; border: 1px solid #aebed0; border-radius: 6px; }
 .claim-discussion pre { white-space: pre-wrap; max-height: 18vh; overflow: auto; }
 .claim-discussion details { margin-bottom: 12px; }
+
+.claim-discussion select { font: inherit; background: white; color:#213549; padding:5px; border:1px solid #bdccdc; border-radius:5px; }
+.claim-discussion .assignment:not([hidden]) { display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between; margin-bottom:12px; }
+.claim-discussion #mention { float:right; margin-bottom:6px; }
+.claim-discussion textarea { clear:both; }
