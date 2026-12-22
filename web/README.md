@@ -30,7 +30,9 @@ To prepare a trusted server shell without a notebook, run `.venv/bin/python web/
 
 In Projects, choose **Manage access** on the revision and enter the collaborator’s Gimle account ID. **Grant read access** lets them read the notebook and discussions. **Grant view and comment access** lets them reply from **Shared with me**.
 
-Select a claim in either host and choose **Discuss claim** in the inspector. Use **Refresh** to see replies. The browser opens a separate authenticated page. **Back to notebook** returns to the claim. All current and future readers of the revision can see comments. They stay with that project and revision. Sharing changed content starts separate discussions.
+Select a claim in either host and choose **Discuss claim** in the inspector. Click a comment count on the notebook or claim graph to open an existing thread. Blue badges show your unread count. Visible pages check for updates every five seconds. **Refresh** checks immediately. The browser opens a separate authenticated page. **Back to notebook** returns to the claim. All current and future readers of the revision can see comments. They stay with that project and revision. Sharing changed content starts separate discussions.
+
+Anyone with comment access can **Resolve discussion** or **Reopen discussion**. A new reply reopens a resolved thread. Resolution never changes proof status.
 
 VS Code uses the latest share for the signed-in account and file. Save and share again after editing. Offline exports contain no discussions.
 

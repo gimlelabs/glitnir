@@ -14,6 +14,7 @@ The first fixture asks whether a continuous bounded function on the half-open un
 - [ ] Extract the host capabilities needed for the reader, including safe asset handling and a missing-recording state. Keep rendering and proof logic shared.
 - [x] Share one saved notebook from VS Code to an authenticated Gimle project. Reopen the exact snapshot and follow the supporting lemma in the browser. Deny access to other accounts.
 - [x] Grant a second account access to one revision and exchange comments on the midpoint lemma between VS Code and the browser. Check read-only access and revocation.
+- [x] Show discussion activity and personal unread counts in Notebook and Claim graph. Synchronise replies, resolution and reopening between two accounts.
 - [ ] Bind links to a full repository revision, path and claim. Reopen the supporting lemma directly from either host.
 - [ ] Validate with a reader who has no local Lean installation and with a large, multi-file project. Desktop must still work offline.
 

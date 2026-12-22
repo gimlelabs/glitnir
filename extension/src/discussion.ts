@@ -7,22 +7,28 @@ export type Discussion = Receipt & {session:Login; token:string};
 
 export async function requestDiscussion(target:Discussion, session:Login|undefined, query:any, send=fetch) {
   const index = query?.index;
+  const action = query?.action;
+  const summary = action === 'summary';
   const posting = query?.text !== undefined;
+  const change = ['resolve','reopen','seen'].includes(action);
   if (!session || target.session !== session || query?.token !== target.token || query?.revision !== target.revision ||
       !/^[a-f0-9]{64}$/.test(target.revision) || !/^[a-f0-9-]{36}$/.test(target.project) ||
-      !Number.isSafeInteger(index) || index < 0 || !target.names[index] || target.names[index] !== query.name ||
+      (action !== undefined && !summary && !change) || (posting && action !== undefined) ||
+      (change && (!Number.isSafeInteger(query.latest) || query.latest <= 0)) ||
+      (!summary && (!Number.isSafeInteger(index) || index < 0 || !target.names[index] || target.names[index] !== query.name)) ||
       (query.before !== undefined && (!Number.isSafeInteger(query.before) || query.before < 0)) ||
       (posting && (typeof query.text !== 'string' || !query.text.trim() || query.text.length > 2000 ||
        typeof query.nonce !== 'string' || !/^[a-f0-9-]{36}$/.test(query.nonce)))) throw new Error('Invalid discussion target.');
   const url = session.origin+'/v1/odin/projects/'+target.project+'/notebooks/'+target.revision+
-    '/claims/'+index+'/discussion'+(query.before ? '?before='+query.before : '');
+    (summary ? '/discussions' : '/claims/'+index+'/discussion'+(query.before ? '?before='+query.before : ''));
   const response = await send(url,{
-    method:posting ? 'POST':'GET', redirect:'error', signal:AbortSignal.timeout(15000),
+    method:posting || change ? 'POST':'GET', redirect:'error', signal:AbortSignal.timeout(15000),
     headers:{Authorization:'Bearer '+session.key,'Content-Type':'application/json'},
-    body:posting ? JSON.stringify({text:query.text,nonce:query.nonce}) : undefined,
+    body:change ? JSON.stringify({action,latest:query.latest}) : posting ? JSON.stringify({text:query.text,nonce:query.nonce}) : undefined,
   });
   if (!response.ok) throw new Error('Discussion unavailable.');
   const result = await response.json();
+  if (summary && Array.isArray(result)) return result;
   if (result?.name !== target.names[index] || !Array.isArray(result.comments)) throw new Error('Discussion mismatch.');
   return result;
 }

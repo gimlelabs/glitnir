@@ -3,7 +3,7 @@
   'use strict';
   const {snapshot, trace} = JSON.parse(document.getElementById('revision').textContent);
   const label = document.createElement('span');
-  const revision = location.pathname.match(/\/notebooks\/([0-9a-f]{64})$/)?.[1];
+  const revision = location.pathname.match(/\/notebooks\/([0-9a-f]{64})(?:\/reader)?$/)?.[1];
   label.textContent = revision ? 'Read only · Revision ' + revision.slice(0, 12)
     : 'Read only · Source ' + snapshot.sha256.slice(0, 8);
   label.title = 'Source SHA-256 · ' + snapshot.sha256;
@@ -29,10 +29,18 @@
 })();
 
 // Only an authenticated deployment has an account route. Offline builds stay inert.
-if (/^\/account\/odin\/projects\/[a-f0-9-]{36}\/notebooks\/[a-f0-9]{64}$/.test(location.pathname)) {
+if (/^\/account\/odin\/projects\/[a-f0-9-]{36}\/notebooks\/[a-f0-9]{64}\/reader$/.test(location.pathname)) {
   window.addEventListener('DOMContentLoaded', () => {
     const wb = window.glitnirWorkbench;
     const claims = JSON.parse(document.getElementById('revision').textContent).snapshot.project_claims;
+    if (!Array.isArray(claims)) return;
+    const open = openDiscussion => parent.postMessage({openDiscussion},location.origin);
+    const badges = window.claimActivity(claims.map(c=>c.name),()=>true,open);
+    window.addEventListener('message', event => {
+      if (event.source !== parent || event.origin !== location.origin) return;
+      if (Array.isArray(event.data?.activity)) badges.update(event.data.activity);
+      if (event.data?.activityUnavailable) badges.unavailable();
+    });
     let back = /^#claim-(\d+)$/.exec(location.hash);
     (wb.inspectorExtensions ??= []).push({
       render(claim) {
@@ -42,7 +50,7 @@ if (/^\/account\/odin\/projects\/[a-f0-9-]{36}\/notebooks\/[a-f0-9]{64}$/.test(l
       },
       action(button) {
         if (button.dataset.act !== 'claim-discussion') return false;
-        location.assign(location.pathname+'/claims/'+Number(button.dataset.index)+'/discussion');
+        open(Number(button.dataset.index));
         return true;
       },
       select() {

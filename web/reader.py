@@ -85,6 +85,8 @@ def shell(destination: Path, payload: str = "__GLITNIR_REVISION__") -> None:
     )
     if page.count("<!-- host scripts -->") != 1:
         raise ValueError("This renderer does not support a host script.")
+    if payload == "__GLITNIR_REVISION__":
+        page = page.replace('id="project-details-close" autofocus', 'id="project-details-close"')
     index.write_text(
         page.replace(
             "<!-- host scripts -->",
@@ -95,6 +97,10 @@ def shell(destination: Path, payload: str = "__GLITNIR_REVISION__") -> None:
     )
     for asset in ("bridge.js", "reader.css"):
         shutil.copyfile(Path(__file__).with_name(asset), destination / asset)
+    if payload == "__GLITNIR_REVISION__":
+        shared = Path(__file__).resolve().parents[1] / "extension/media/activity.js"
+        with (destination / "bridge.js").open("a", encoding="utf-8") as bridge:
+            bridge.write(shared.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

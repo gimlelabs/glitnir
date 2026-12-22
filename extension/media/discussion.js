@@ -1,14 +1,40 @@
 // The extension host supplies the exact share receipt and performs every request.
 (() => {
   const wb = window.glitnirWorkbench;
-  let shared;
+  let shared, badges, updateThread, polling;
+  const current = () => Boolean(shared && shared.sha === wb.UI.data?.sha256 && !wb.linkedPath());
+  async function sync() {
+    if (!shared || document.hidden || polling) return;
+    if (!current()) { badges.update([]); return; }
+    const target = shared;
+    polling = true;
+    try {
+      const rows = await window.glitnirHost.discussion({token:target.token,revision:target.revision,action:'summary'});
+      if (target !== shared || !current() || !Array.isArray(rows)) return;
+      badges.update(rows);
+      if (dialog.open) updateThread?.(rows);
+    } catch {
+      if (target === shared) {
+        badges.unavailable();
+        if (dialog.open) {
+          el('section').replaceChildren();
+          el('form').hidden = true;
+          el('[data-resolve]').hidden = true;
+          el('[role=status]').textContent = 'Discussion unavailable. Check your connection and access.';
+          updateThread?.(null);
+        }
+      }
+    } finally { polling = false; }
+  }
+  window.setInterval(sync,5000);
+  document.addEventListener('visibilitychange',sync);
   const dialog = document.createElement('dialog');
   dialog.className = 'claim-discussion';
   dialog.setAttribute('aria-labelledby', 'thread-title');
   dialog.innerHTML = `<header><h2 id="thread-title">Discussion</h2><button class="secondary" data-close>Close</button></header>
     <p class="thread-label"></p><p class="thread-project muted small"></p>
     <details><summary>Saved statement</summary><pre></pre></details>
-    <div class="thread-actions"><button class="secondary" data-older hidden>Earlier comments</button><button class="secondary" data-refresh>Refresh</button></div>
+    <div class="thread-actions"><button class="secondary" data-older hidden>Earlier comments</button><button class="secondary" data-resolve hidden></button><button class="secondary" data-refresh>Refresh</button></div>
     <section aria-label="Comments"></section><p role="status"></p>
     <form><label>Comment<textarea required maxlength="2000" rows="3"></textarea></label>
     <button class="primary" type="submit">Post comment</button></form>`;
@@ -18,6 +44,8 @@
   dialog.addEventListener('keydown', event => event.stopPropagation());
   function reset() {
     dialog.close();
+    updateThread = null;
+    el('[data-resolve]').hidden = true;
     el('form').onsubmit = null;
     el('form').hidden = true;
     el('[data-older]').hidden = true;
@@ -32,7 +60,12 @@
     if (data?.type !== 'sharedRevision' && data?.type !== 'odinDisconnected' && data?.type !== 'discussionCleared') return;
     if (shared && shared.token === data.token) return;
     reset();
+    badges?.dispose();
     shared = data.type === 'sharedRevision' ? data : null;
+    if (shared) {
+      badges = window.claimActivity(shared.names,current,open);
+      void sync();
+    }
     if (wb.UI.data) wb.render({inspectorOnly:true});
   });
   function open(index) {
@@ -43,14 +76,48 @@
     el('.thread-label').textContent = name+' · Revision '+target.revision.slice(0,12);
     el('.thread-project').textContent = 'Project '+target.project.slice(0,8)+' · '+target.login+' · Visible to current and future readers.';
     dialog.showModal();
-    let nonce, last;
-    async function load(before = 0, text) {
-      status.textContent = text ? 'Posting…' : 'Loading…';
-      for (const control of dialog.querySelectorAll('button:not([data-close]),textarea')) control.disabled = true;
+    let nonce, last, latest, resolved, allowed, loading = false, page, seen;
+    const atEnd = () => list.scrollHeight - list.scrollTop - list.clientHeight < 3;
+    const markVisible = () => {
+      if (!latest || latest === seen || !dialog.open || document.hidden || !atEnd() || !list.children.length) return;
+      seen = latest;
+      window.glitnirHost.discussion({...params,action:'seen',latest}).then(sync).catch(()=>{ seen = null; });
+    };
+    list.onscroll = markVisible;
+    const params = {token:target.token,revision:target.revision,name,index};
+    updateThread = rows => {
+      if (!rows) { latest = undefined; return; }
+      markVisible();
+      const row = rows.find(item=>item.idx===index);
+      if (loading || page) return;
+      const changed = (row?.latest || 0) !== latest || Boolean(row?.resolved) !== resolved || (row && row.allowed !== allowed);
+      if (!changed) return;
+      if (!atEnd() && row && row.allowed === allowed) {
+        status.textContent = 'Discussion updated. Refresh to see the latest comments.';
+        return;
+      }
+      void load(0,undefined,undefined,true);
+    };
+    async function load(before = 0, text, action, background = false) {
+      if (loading) return;
+      loading = true;
+      if (!background) status.textContent = text ? 'Posting…' : 'Loading…';
+      for (const control of dialog.querySelectorAll('button:not([data-close]),textarea')) {
+        if (!background || control !== draft) control.disabled = true;
+      }
       if (text && text !== last) { last = text; nonce = crypto.randomUUID(); }
       try {
-        const result = await window.glitnirHost.discussion({token:target.token,revision:target.revision,name,index,before,text,nonce});
+        const result = await window.glitnirHost.discussion({...params,before,text,nonce,action,latest});
         if (shared !== target || !dialog.open || el('form').onsubmit !== submit) return;
+        latest = result.latest;
+        resolved = Boolean(result.resolved);
+        page = before;
+        allowed = result.allowed;
+        el('#thread-title').textContent = resolved && !before ? 'Discussion · Resolved' : 'Discussion';
+        const control = el('[data-resolve]');
+        control.hidden = Boolean(before) || !result.allowed || !latest;
+        control.textContent = resolved ? 'Reopen discussion' : 'Resolve discussion';
+        control.onclick = () => load(0,undefined,resolved ? 'reopen':'resolve');
         if (text) { draft.value = ''; last = null; }
         list.replaceChildren();
         for (const comment of result.comments) {
@@ -69,16 +136,21 @@
         el('[data-older]').hidden = !result.older;
         el('[data-older]').onclick = () => load(result.older);
         el('[data-refresh]').textContent = before ? 'Latest comments' : 'Refresh';
+        if (changed) control.hidden = true;
         el('form').hidden = Boolean(before) || !result.allowed || changed;
         list.scrollTop = list.scrollHeight;
+        markVisible();
+        if (action) void sync();
       } catch {
         if (el('form').onsubmit === submit) {
+          el('[data-resolve]').hidden = true;
           el('[data-older]').hidden = true;
           el('form').hidden = true;
           list.replaceChildren();
           status.textContent = 'Discussion unavailable. Check your access and the saved notebook, then refresh.';
         }
       } finally {
+        loading = false;
         if (el('form').onsubmit === submit) {
           for (const control of dialog.querySelectorAll('button,textarea')) control.disabled = false;
         }
