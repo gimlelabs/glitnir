@@ -95,3 +95,27 @@ class ReaderTests(unittest.TestCase):
                     "trace"
                 ]
             )
+
+    def test_share(self) -> None:
+        """The server shell must never contain a local notebook."""
+        from reader import revision, shell
+
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "reader"
+            shell(target)
+            page = (target / "index.html").read_text()
+            self.assertIn('id="revision">__GLITNIR_REVISION__</script>', page)
+            self.assertNotIn("midpoint_step", page)
+            source = Path(__file__).parent / "examples/interval/Interval.lean"
+            self.assertTrue(revision(source)["snapshot"]["preview"]["recorded"])
+
+    def test_sibling_privacy(self) -> None:
+        """A sibling file must not affect the shared revision."""
+        from reader import revision
+
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "Example.lean"
+            source.write_text("theorem a : True := by trivial\n")
+            before = revision(source)
+            (source.parent / "Secret.lean").write_text("-- private")
+            self.assertEqual(revision(source), before)

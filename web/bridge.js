@@ -3,7 +3,9 @@
   'use strict';
   const {snapshot, trace} = JSON.parse(document.getElementById('revision').textContent);
   const label = document.createElement('span');
-  label.textContent = 'Read only · Source ' + snapshot.sha256.slice(0, 8);
+  const revision = location.pathname.match(/\/notebooks\/([0-9a-f]{64})$/)?.[1];
+  label.textContent = revision ? 'Read only · Revision ' + revision.slice(0, 12)
+    : 'Read only · Source ' + snapshot.sha256.slice(0, 8);
   label.title = 'Source SHA-256 · ' + snapshot.sha256;
   document.querySelector('.bar-right').prepend(label);
   const status = document.createElement('span');

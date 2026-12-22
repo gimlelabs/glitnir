@@ -10,6 +10,7 @@
 !dist/*.js
 !dist/probe.py
 !dist/providers.py
+!dist/reader.py
 !dist/editor-runtime.json
 !dist/media/**
 !skills/glitnir-notebooks/**

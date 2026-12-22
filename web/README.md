@@ -18,10 +18,18 @@ Open `/tmp/glitnir-interval/index.html` in Chromium. Choose a new output directo
 3. In **Derivation**, select `midpoint_step` and open its steps. Compare the six tactics, four branch headings and the before and after goals. Switch to **Tree** to see how membership splits into two bounds. Follow the first tactic’s line link to line 24.
 4. Edit a copy of the source and build again without refreshing. The browser should report that no matching steps are saved. It must never offer to run a check.
 
+## Share a private revision
+
+With an enabled Gimle server, open the rendered notebook in VS Code. Run **Glitnir: Share Notebook to Gimle…** from the Command Palette, sign in if prompted and select an existing project. Confirm the file and account. This sends a snapshot of the complete saved source, prose, results and any matching recorded goals. Save all Lean edits first. Snapshots are limited to 4 MiB.
+
+Choose **Open in browser** or find the file under **Recent notebook revisions** in the project. Sign in with the same account. Copying a link gives nobody else access. A revision identifies the exact uploaded bytes, including recorded goals. Sharing the same bytes again gives the same link. A later share leaves the old one intact.
+
+To prepare a trusted server shell without a notebook, run `.venv/bin/python web/reader.py --shell /tmp/glitnir-shell`. The API operator sets `GIMLE_GLITNIR_READER` to that directory. The offline build above still works independently.
+
 ## What this proves
 
 The two hosts share the notebook, source, graph, inspector and derivation code. The browser adapter serves two in-memory reads, for the notebook and its recording. It rejects writes. The source hash identifies the file only. It cannot certify the project or its dependencies. The browser shows historical results even when all four statements passed the last desktop check.
 
-This first comparison covers a single file with no external assets. Project links, custom providers, authenticated sharing, Odin requests and independent verification remain outside this prototype. The next step is explicit host capabilities in the shared renderer so the browser can omit unavailable actions without CSS overrides.
+This first comparison covers a single file with no external assets. Project links, custom providers, Odin requests and independent verification remain outside this prototype. The next step is explicit host capabilities in the shared renderer so the browser can omit unavailable actions without CSS overrides.
 
 One desktop parser limitation surfaced during the comparison. Replacing `le_of_lt hx.2` with `hx.2.le` in the boundedness proof also passes Lean, but Glitnir 2.1 stops recognising later command boundaries. That can mark the last three results out of date or cause a subsequent prose block to display as raw source. The example uses the first spelling. The parser needs its own regression test before changing freshness behaviour.

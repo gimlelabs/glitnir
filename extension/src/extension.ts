@@ -22,6 +22,7 @@ import {RunHistory} from './run-history';
 import {readSession} from './review-session';
 import {projectHealthSession, projectImpactSession, searchProject} from './project-search';
 import {projectRoot, RecheckPlan} from './project-claims';
+import {shareNotebook} from './share-notebook';
 import {runChecks} from './project-recheck';
 import {GitHistory} from './git-history';
 import {acceptDecision, reviewDecision} from './accept-decision';
@@ -804,6 +805,11 @@ export function activate(context: vscode.ExtensionContext) {
       try { await searchProject(active, command === 'showClaimImpact'); }
       catch (error) { void vscode.window.showErrorMessage(String(error)); }
     })),
+    vscode.commands.registerCommand('glitnir.shareNotebook', async () => {
+      const active = [...previews.values()].find(preview => preview.panel.active);
+      try { await shareNotebook(active, gimle, dirty, announceLogin); }
+      catch (error) { void vscode.window.showErrorMessage(error instanceof Error ? error.message : 'Sharing failed.'); }
+    }),
     vscode.commands.registerCommand('glitnir.openPreview', async uri => {
       try { await openPreview(uri); } catch (error) { void vscode.window.showErrorMessage(String(error)); }
     }),

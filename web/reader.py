@@ -38,14 +38,32 @@ def recorded_trace(source: Path, digest: str) -> dict[str, Any] | None:
     }
 
 
-def build(source: Path, destination: Path) -> None:
-    """Copy the installed renderer and supply its read-only host."""
+def revision(source: Path) -> dict[str, Any]:
+    """Prepare only the recorded data for one source file."""
     with SavedNotebook(source) as book:
         snapshot = book.snapshot()
-    revision = {
+    snapshot["references"] = []
+    snapshot["directive_providers"] = {"evidence": [], "decide": []}
+    snapshot.pop("walkthrough", None)
+    snapshot.pop("research", None)
+    snapshot.pop("research_error", None)
+    for claim in snapshot["project_claims"]:
+        for dependency in claim.get("uses", []):
+            dependency.pop("path", None)
+    return {
         "snapshot": snapshot,
         "trace": recorded_trace(source, snapshot["sha256"]),
     }
+
+
+def build(source: Path, destination: Path) -> None:
+    """Build the offline reader."""
+    payload = json.dumps(revision(source)).replace("<", "\\u003c")
+    shell(destination, payload)
+
+
+def shell(destination: Path, payload: str = "__GLITNIR_REVISION__") -> None:
+    """Build a trusted empty shell or supply an escaped offline payload."""
     runtime = export_renderer(destination)
     if runtime["apiVersion"] != 2:
         raise ValueError("This reader requires Glitnir renderer API 2.")
@@ -65,7 +83,6 @@ def build(source: Path, destination: Path) -> None:
         f'<head><meta http-equiv="Content-Security-Policy" content="{policy}">'
         '<link rel="stylesheet" href="./reader.css">',
     )
-    payload = json.dumps(revision).replace("<", "\\u003c")
     if page.count("<!-- host scripts -->") != 1:
         raise ValueError("This renderer does not support a host script.")
     index.write_text(
@@ -82,7 +99,21 @@ def build(source: Path, destination: Path) -> None:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("source", type=Path)
-    parser.add_argument("destination", type=Path)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--shell", action="store_true")
+    mode.add_argument("--revision", action="store_true")
+    parser.add_argument("path", type=Path)
+    parser.add_argument("destination", type=Path, nargs="?")
     args = parser.parse_args()
-    build(args.source.resolve(), args.destination)
+    if args.shell:
+        shell(args.path)
+    elif args.revision:
+        print(
+            json.dumps(revision(args.path.resolve()), allow_nan=False).replace(
+                "<", "\\u003c"
+            )
+        )
+    elif args.destination:
+        build(args.path.resolve(), args.destination)
+    else:
+        parser.error("Provide a destination directory.")
