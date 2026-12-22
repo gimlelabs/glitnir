@@ -80,9 +80,9 @@ def shell(destination: Path, payload: str = "__GLITNIR_REVISION__") -> None:
     )
     page = page.replace(
         "<head>",
-        f'<head><meta http-equiv="Content-Security-Policy" content="{policy}">'
-        '<link rel="stylesheet" href="./reader.css">',
+        f'<head><meta http-equiv="Content-Security-Policy" content="{policy}">',
     )
+    page = page.replace("</head>", '<link rel="stylesheet" href="./reader.css"></head>')
     if page.count("<!-- host scripts -->") != 1:
         raise ValueError("This renderer does not support a host script.")
     if payload == "__GLITNIR_REVISION__":

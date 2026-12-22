@@ -591,6 +591,7 @@
 
   function figureHTML(src, alt) {
     const note = (tone, text) => `<div class="note-line" data-tone="${tone}">${icon(tone === 'red' ? 'x' : 'branch')}<span>${text}</span></div>`;
+    if (HOST?.capabilities?.localAssets === false) return note('muted', `${esc(alt || src)} · Image not included in this shared notebook.`);
     if (/^[a-z][a-z0-9+.-]*:/i.test(src)) return note('amber', 'External images are not loaded. Put the file in <code>assets/</code> and refer to it as <code>assets/…</code>.');
     if (linkedPath()) return note('muted', `The image <code>${esc(src)}</code> is shown in the notebook's own preview.`);
     const asset = (UI.data.assets || []).find(a => a.path === src);

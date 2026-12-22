@@ -9319,3 +9319,24 @@ test('slow Review reads show progress until the comparison arrives',async()=>{
     assert.equal(d.querySelector('#review-progress').textContent,'');
   } finally {w.close();}
 });
+
+test('a saved reader offers source and safe image placeholders without live controls',async()=>{
+  const snapshot = projectNotebook();
+  snapshot.preview.recorded = true;
+  let loads = 0;
+  const w = await renderSnapshot(snapshot,{browser:true,onWindow:page=>{
+    page.glitnirHost = {
+      capabilities:{edit:false, runLean:false, localAssets:false, recording:false},
+      fetch:page.fetch,asset:async()=>{loads++;},
+    };
+  }});
+  try {
+    const wb=w.glitnirWorkbench;
+    wb.select(snapshot.project_claims[0].name,true,true);
+    assert.equal(w.document.getElementById('notebook-view-options').hidden,true);
+    assert.equal(w.document.querySelector('[data-act="goal"],.source-edit'),null);
+    assert.match(w.document.getElementById('insp').textContent,/No proof steps saved/);
+    assert.match(wb.markdown('![Example](assets/example.png)'),/not included/);
+    assert.equal(loads,0);
+  } finally {w.close();}
+});

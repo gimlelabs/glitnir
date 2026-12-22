@@ -1384,6 +1384,9 @@
   $('panel-hide').onclick = () => { UI.panel = false; render(); };
   $('panel-show').onclick = () => { UI.panel = true; render(); };
   const keys = open => { $('keys').hidden = !open; if (open) $('keys-close').focus(); };
+  if (HOST?.capabilities?.runLean === false) {
+    for (const id of ['notebook-view-options', 'keys-open', 'header-status']) $(id).hidden = true;
+  }
   $('keys-open').onclick = () => keys(true);
   $('keys-close').onclick = () => keys(false);
   $('keys').onclick = e => { if (e.target === $('keys')) keys(false); };
@@ -1439,7 +1442,7 @@
     }
     if (e.target.closest('input,textarea,select') || e.metaKey || e.ctrlKey || e.altKey) return;
     const map = {
-      j: () => move(1), k: () => move(-1), '?': () => keys(true),
+      j: () => move(1), k: () => move(-1), '?': () => { if (!$('keys-open').hidden) keys(true); },
       s: () => { if (UI.mode === 'source') showDocument(); else { UI.mode = 'source'; render(); } },
       g: openExplore,
       i: () => { if (UI.mode === 'doc') { UI.panel = !UI.panel; render(); } },

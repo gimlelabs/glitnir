@@ -752,7 +752,7 @@
       ? `<button type="button" class="secondary" data-act="graph-expand"${model.active?.loading ? ' aria-disabled="true"' : ''}>${request?.loading ? 'Loading…' : 'Show dependencies'}</button>` : '';
     const actions = expand ? `<div class="graph-detail-actions">${expand}${action}</div>`
       : !staticPage && node.hasProofSteps && !linkedPath()
-      ? `<div class="graph-detail-actions">${action}${explanationLink(node)}<button type="button" class="secondary" data-act="graph-proof-steps">View proof steps</button></div>`
+      ? `<div class="graph-detail-actions">${action}${explanationLink(node)}${HOST?.capabilities?.recording === false ? '' : '<button type="button" class="secondary" data-act="graph-proof-steps">View proof steps</button>'}</div>`
       : action;
     let uses = nodeList(node.uses, model, staticPage);
     if (!staticPage && !node.uses.length) {

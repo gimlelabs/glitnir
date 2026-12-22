@@ -2,7 +2,7 @@
 const Module = require('node:module');
 const path = require('node:path');
 
-function previewPage(media = path.resolve(__dirname, '../../dist/media'), integrations = []) {
+function previewPage(media = path.resolve(__dirname, '../../dist/media'), integrations = [], saved) {
   const file = fsPath => ({fsPath});
   const load = Module._load;
   let previewHtml;
@@ -11,7 +11,7 @@ function previewPage(media = path.resolve(__dirname, '../../dist/media'), integr
     return load.call(this, name, parent, ...rest);
   };
   try { ({previewHtml} = require('../../dist/webview')); } finally { Module._load = load; }
-  return previewHtml({cspSource: 'https://resource.invalid', asWebviewUri: uri => ({toString: () => 'https://resource.invalid/' + path.basename(uri.fsPath)})}, file(media), '', integrations);
+  return previewHtml({cspSource: 'https://resource.invalid', asWebviewUri: uri => ({toString: () => 'https://resource.invalid/' + path.basename(uri.fsPath)})}, file(media), '', integrations, false, saved);
 }
 
 module.exports = {previewPage};

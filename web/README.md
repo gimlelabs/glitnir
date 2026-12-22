@@ -26,6 +26,14 @@ Choose **Open in browser** or find the file under **Recent notebook revisions** 
 
 To prepare a trusted server shell without a notebook, run `.venv/bin/python web/reader.py --shell /tmp/glitnir-shell`. The API operator sets `GIMLE_GLITNIR_READER` to that directory. The offline build above still works independently.
 
+## Share a claim link
+
+Select a claim in a shared notebook and choose **Claim link**. Copy the selected address. Open it in a browser or run **Glitnir: Open Shared Claim…** in a trusted VS Code window and paste it. If you have no saved sign-in, start from an open Glitnir preview. The recipient needs access to that revision.
+
+Both readers open a read-only copy of the exact snapshot. The final part of the link identifies the claim within that snapshot. If the file matched its committed bytes, the snapshot also contains the full Git commit and repository-relative path shown at confirmation. The reader shows the short commit in its header. Hover for the full ID. The commit describes the shared file, not the state of the entire project or a fresh verification.
+
+The reader can display recorded goals and source lines. It cannot run Lean, start an edit or fetch images from the author's disk. Missing recordings and images have explanatory placeholders. Revocation prevents future downloads. Anyone who has already received a copy can still read it.
+
 ## Discuss a claim
 
 In Projects, choose **Manage access** on the revision and enter the collaborator’s Gimle account ID. **Grant read access** lets them read the notebook and discussions. **Grant view and comment access** lets them reply from **Shared with me**.
@@ -52,6 +60,6 @@ Earlier comments keep their original access rules. You need access to both revis
 
 The two hosts share the notebook, source, graph, inspector and derivation code. The browser adapter serves two in-memory reads, for the notebook and its recording. It rejects writes. The source hash identifies the file only. It cannot certify the project or its dependencies. The browser shows historical results even when all four statements passed the last desktop check.
 
-This first comparison covers a single file with no external assets. Project links, custom providers, Odin requests and independent verification remain outside this prototype. The next step is explicit host capabilities in the shared renderer so the browser can omit unavailable actions without CSS overrides.
+This first comparison covers a single file with no external assets. Project links, custom providers, Odin requests and independent verification remain outside this prototype. The read-only bridge declares which actions and recordings the renderer can use in each reader.
 
 One desktop parser limitation surfaced during the comparison. Replacing `le_of_lt hx.2` with `hx.2.le` in the boundedness proof also passes Lean, but Glitnir 2.1 stops recognising later command boundaries. That can mark the last three results out of date or cause a subsequent prose block to display as raw source. The example uses the first spelling. The parser needs its own regression test before changing freshness behaviour.

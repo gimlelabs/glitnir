@@ -216,9 +216,19 @@
       if (!shared || shared.sha !== wb.UI.data.sha256 || wb.linkedPath()) return '';
       const index = shared.names.indexOf(claim.name);
       if (index < 0 || shared.names.lastIndexOf(claim.name) !== index) return '';
-      return '<div class="insp-section"><button class="secondary" data-act="claim-discussion" data-index="'+index+'">Discuss claim</button></div>';
+      return '<div class="insp-section"><button class="secondary" data-act="claim-discussion" data-index="'+index+'">Discuss claim</button> <button class="secondary" data-act="claim-link" data-index="'+index+'">Claim link</button></div>';
     },
     action(button) {
+      if (shared && button.dataset.act === 'claim-link') {
+        const input = document.createElement('input');
+        input.readOnly = true;
+        input.setAttribute('aria-label','Claim link');
+        input.value = shared.site+'/account/odin/projects/'+shared.project+'/notebooks/'+shared.revision+'#claim-'+button.dataset.index;
+        button.replaceWith(input);
+        input.focus();
+        input.select();
+        return true;
+      }
       if (button.dataset.act !== 'claim-discussion') return false;
       if (shared) open(Number(button.dataset.index));
       return true;

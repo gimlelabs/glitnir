@@ -11,3 +11,5 @@ copyFileSync(resolve(__dirname, 'probe.py'), resolve(__dirname, '../../dist/prob
 copyFileSync(resolve(__dirname, 'providers.py'), resolve(__dirname, '../../dist/providers.py'));
 cpSync(resolve(__dirname, '../media'), target, {recursive: true});
 copyFileSync(resolve(__dirname, '../../web/reader.py'), resolve(__dirname, '../../dist/reader.py'));
+copyFileSync(resolve(__dirname, '../../web/bridge.js'), resolve(target, 'reader.js'));
+copyFileSync(resolve(__dirname, '../../web/reader.css'), resolve(target, 'reader.css'));

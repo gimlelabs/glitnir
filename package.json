@@ -67,6 +67,11 @@
         "category": "Glitnir"
       },
       {
+        "command": "glitnir.openSharedClaim",
+        "title": "Open Shared Claim…",
+        "category": "Glitnir"
+      },
+      {
         "command": "glitnir.projectDiscussions",
         "title": "Project Discussions…",
         "category": "Glitnir"
