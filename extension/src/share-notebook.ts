@@ -6,6 +6,7 @@ import {basename, dirname, join} from 'node:path';
 import {promisify} from 'node:util';
 import * as vscode from 'vscode';
 
+import type {Discussion} from './discussion';
 import type {GimleWindow, OdinSession} from './odin-session';
 import {readSaved} from './project-claims';
 import {projects, uploadRevision} from './share-project';
@@ -13,7 +14,7 @@ import {projects, uploadRevision} from './share-project';
 type Notebook = {uri:vscode.Uri; python:string; odin:OdinSession};
 const limit = 4 * 1024 * 1024;
 
-export async function shareNotebook(preview:Notebook|undefined, gimle:GimleWindow, dirty:()=>boolean, announceLogin:()=>void) {
+export async function shareNotebook(preview:Notebook|undefined, gimle:GimleWindow, dirty:()=>boolean, announceLogin:()=>void, bind:(discussion:Omit<Discussion,'token'>)=>void) {
   if (!preview || !vscode.workspace.isTrusted) throw new Error('Open a notebook in a trusted Glitnir preview first.');
   if (dirty()) throw new Error('Save your Lean edits before sharing.');
   const file = await realpath(preview.uri.fsPath);
@@ -55,6 +56,9 @@ export async function shareNotebook(preview:Notebook|undefined, gimle:GimleWindo
   const latest = await readSaved(file,limit);
   if (!source.equals(latest) || dirty() || !vscode.workspace.isTrusted || session !== gimle.current) throw new Error('The notebook or account changed. Share again.');
   const link = await uploadRevision(session,project.id,body);
+  if (gimle.current !== session || !vscode.workspace.isTrusted) return;
+  bind({session,project:project.id,revision:link.slice(-64),sha:digest,
+    names:snapshot.project_claims.map((claim:{name:string})=>claim.name)});
   const open = 'Open in browser';
   const result = await vscode.window.showInformationMessage('Saved to '+project.label+' · Revision '+link.slice(-64,-52),open,'Copy link');
   if (result === open) await vscode.env.openExternal(vscode.Uri.parse(link));

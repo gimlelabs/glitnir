@@ -230,3 +230,23 @@ body[data-view="review"] :is(.review-nav,.live-bar,.live-follow-control,.noteboo
 .research-goal p { margin:6px 0 0 }
 .research-goal [data-claim] { font:13px var(--mono); margin-left:6px }
 .research-goal .goal-actions { display:flex; flex-wrap:wrap; gap:8px }
+
+.claim-discussion {
+  width: min(520px, 85vw);
+  border: 1px solid #cdd9e5;
+  border-radius: 12px;
+  padding: 22px;
+  color: #233649;
+  background: white;
+  overflow-wrap: anywhere;
+}
+.claim-discussion::backdrop { background: #102a4655; }
+.claim-discussion header, .claim-discussion .thread-actions { display: flex; justify-content: space-between; gap: 12px; }
+.claim-discussion h2 { margin: 0; }
+.claim-discussion .thread-label { color: #275b94; font-weight: 600; }
+.claim-discussion section { max-height: 34vh; overflow: auto; }
+.claim-discussion article { border-bottom: 1px solid #dce5ee; padding: 14px 0; }
+.claim-discussion article p { white-space: pre-wrap; margin: 6px 0; }
+.claim-discussion textarea { box-sizing: border-box; display: block; width: 100%; margin: 8px 0; font: inherit; padding: 10px; border: 1px solid #aebed0; border-radius: 6px; }
+.claim-discussion pre { white-space: pre-wrap; max-height: 18vh; overflow: auto; }
+.claim-discussion details { margin-bottom: 12px; }

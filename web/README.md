@@ -26,6 +26,14 @@ Choose **Open in browser** or find the file under **Recent notebook revisions** 
 
 To prepare a trusted server shell without a notebook, run `.venv/bin/python web/reader.py --shell /tmp/glitnir-shell`. The API operator sets `GIMLE_GLITNIR_READER` to that directory. The offline build above still works independently.
 
+## Discuss a claim
+
+In Projects, choose **Manage access** on the revision and enter the collaborator’s Gimle account ID. **Grant read access** lets them read the notebook and discussions. **Grant view and comment access** lets them reply from **Shared with me**.
+
+Select a claim in either host and choose **Discuss claim** in the inspector. Use **Refresh** to see replies. The browser opens a separate authenticated page. **Back to notebook** returns to the claim. All current and future readers of the revision can see comments. They stay with that project and revision. Sharing changed content starts separate discussions.
+
+VS Code uses the latest share for the signed-in account and file. Save and share again after editing. Offline exports contain no discussions.
+
 ## What this proves
 
 The two hosts share the notebook, source, graph, inspector and derivation code. The browser adapter serves two in-memory reads, for the notebook and its recording. It rejects writes. The source hash identifies the file only. It cannot certify the project or its dependencies. The browser shows historical results even when all four statements passed the last desktop check.

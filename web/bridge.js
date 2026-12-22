@@ -27,3 +27,34 @@
     }
   };
 })();
+
+// Only an authenticated deployment has an account route. Offline builds stay inert.
+if (/^\/account\/odin\/projects\/[a-f0-9-]{36}\/notebooks\/[a-f0-9]{64}$/.test(location.pathname)) {
+  window.addEventListener('DOMContentLoaded', () => {
+    const wb = window.glitnirWorkbench;
+    const claims = JSON.parse(document.getElementById('revision').textContent).snapshot.project_claims;
+    let back = /^#claim-(\d+)$/.exec(location.hash);
+    (wb.inspectorExtensions ??= []).push({
+      render(claim) {
+        const index = claims.findIndex(c => c.name === claim.name);
+        if (index < 0 || claims.findLastIndex(c => c.name === claim.name) !== index) return '';
+        return '<div class="insp-section"><button class="secondary" data-act="claim-discussion" data-index="'+index+'">Discuss claim</button></div>';
+      },
+      action(button) {
+        if (button.dataset.act !== 'claim-discussion') return false;
+        location.assign(location.pathname+'/claims/'+Number(button.dataset.index)+'/discussion');
+        return true;
+      },
+      select() {
+        if (!back) return;
+        const claim = claims[Number(back[1])];
+        back = null;
+        if (claim) wb.select(claim.name,true,true);
+      },
+    });
+    if (wb.UI.data) {
+      wb.render({inspectorOnly:true});
+      wb.inspectorExtensions.at(-1).select();
+    }
+  });
+}
