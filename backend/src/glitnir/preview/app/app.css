@@ -115,6 +115,7 @@ h1{font:600 30px/1.25 var(--sans);margin:0 0 6px;letter-spacing:-.5px;text-wrap:
 .proof-graph-layout>.proof-graph-canvas{grid-column:1;grid-row:1;max-height:72vh}
 .proof-graph-layout>.proof-graph-detail{grid-column:2;grid-row:1;position:sticky;top:12px;max-height:72vh;overflow:auto}
 .proof-edge.related{stroke:var(--blue);stroke-width:2.5}
+.proof-graph-detail .graph-range{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:7px 0 9px}
 .proof-graph-detail .graph-relation{
   display:inline-block;max-width:100%;margin:0 4px 4px 0;padding:3px 8px;
   color:var(--blue);background:var(--blue-soft);border-color:var(--border);

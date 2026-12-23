@@ -1286,9 +1286,7 @@
       case 'graph-expand': void expandGraph(); break;
       case 'graph-collapse': collapseGraph(b.dataset.id); break;
       case 'graph-select': {
-        const node = graphNode(b.dataset.graphId);
-        if (!node) break;
-        chooseGraphClaim(node.id);
+        chooseGraphClaim(b.dataset.graphId);
         const expandedNode = $('graph-view').querySelector('.map-screen .proof-node.chosen');
         if (expandedNode) { expandedNode.focus({preventScroll:true}); break; }
         const heading = $('graph-detail')?.querySelector('h3');

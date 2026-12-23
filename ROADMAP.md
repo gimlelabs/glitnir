@@ -18,6 +18,7 @@ The first fixture asks whether a continuous bounded function on the half-open un
 - [x] Review unread, open and resolved discussions across shared notebooks in a project. Verify that withdrawing one revision updates both readers.
 - [x] Mention commenters and assign reviews in either host. Carry discussions to matching checked claims and verify access changes with two accounts.
 - [x] Bind shared links to a full Git commit, path and claim when the saved file matches HEAD. Keep snapshot-only links for other files. Reopen the supporting lemma directly from either host.
+- [x] Keep recorded dependencies accessible beyond the diagram limit. Check both graph scopes and follow a claim from the final page of a 257-claim list.
 - [ ] Validate with a reader who has no local Lean installation and with a large, multi-file project. Desktop must still work offline.
 
 ## 2.3 · Projects and research memory

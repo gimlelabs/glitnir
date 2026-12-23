@@ -223,13 +223,20 @@
     return node.freshness ? node.status + ' · ' + (node.freshness.recordedLabel || node.freshness.label) : node.status;
   }
 
-  function legacyImport(data, use) {
+  function legacyImports(data) {
+    const links = new Map();
     for (const link of data.links || []) {
-      const found = Array.isArray(link.claims) && link.claims.find(entry => entry.use === use);
-      if (found) return {module: link.module, name: found.name || use.slice(use.indexOf(':') + 1), path: link.file, status: found.status};
+      if (!Array.isArray(link.claims)) continue;
+      for (const entry of link.claims) {
+        if (typeof entry?.use !== 'string' || links.has(entry.use)) continue;
+        links.set(entry.use, {module: link.module, name: entry.name || entry.use.slice(entry.use.indexOf(':') + 1),
+          path: link.file, status: entry.status});
+      }
     }
-    const split = use.indexOf(':');
-    return {module: use.slice(0, split), name: use.slice(split + 1), path: null, status: null};
+    return use => {
+      const split = use.indexOf(':');
+      return links.get(use) || {module: use.slice(0, split), name: use.slice(split + 1), path: null, status: null};
+    };
   }
 
   function finalizeGraph(nodes, byId, dependencies, unavailable = new Map(), extra = {}) {
@@ -282,6 +289,7 @@
     const sourceTargets = new Set((data.cells || []).flatMap(cell => [cell.id, cell.claim]));
     const allNames = [...new Set([...sourceNames, ...rendered.map(entry => entry.name), ...savedByName.keys()])];
     const recordedUses = name => project ? savedByName.get(name)?.uses : claimsByName.get(name)?.uses;
+    const legacyImport = project ? null : legacyImports(data);
     const useId = use => {
       if (project) {
         if (!use || typeof use.name !== 'string' || typeof use.module !== 'string') return null;
@@ -290,26 +298,30 @@
       }
       if (typeof use !== 'string' || !use) return null;
       if (!use.includes(':')) return localId(use);
-      const found = legacyImport(data, use);
+      const found = legacyImport(use);
       return importId(found.module, found.name);
     };
+    // Keep the selected claim's recorded neighbours independent of the SVG budget.
+    const selectedId = focusId || (selectedName && localId(selectedName));
+    const relations = {id: selectedId, uses: new Set(), usedBy: new Set()};
     let localLimit = MAX_GRAPH_NODES;
-    if (focusId) {
-      const related = new Set([focusId]);
+    if (selectedId) {
+      const known = new Set(allNames.map(localId));
       const own = recordedUses(selectedName);
-      if (Array.isArray(own)) for (const use of own) related.add(useId(use));
+      if (Array.isArray(own)) for (const use of own) {
+        const id = useId(use);
+        if (known.has(id) || id?.startsWith('import:')) relations.uses.add(id);
+      }
       for (const name of allNames) {
         const uses = recordedUses(name);
-        if (Array.isArray(uses) && uses.some(use => useId(use) === focusId)) related.add(localId(name));
+        if (Array.isArray(uses) && uses.some(use => useId(use) === selectedId)) relations.usedBy.add(localId(name));
       }
-      const locals = allNames.filter(name => related.has(localId(name))).length;
-      const imports = [...related].filter(id => id?.startsWith('import:')).length;
-      const reserved = Math.min(imports, Math.max(focusId.startsWith('import:') ? 1 : 0, MAX_GRAPH_NODES - locals));
-      localLimit -= reserved;
-      allNames.sort((a, b) => Number(related.has(localId(b))) - Number(related.has(localId(a))));
-    }
-    if ((focusId || allNames.length > localLimit) && allNames.includes(selectedName)) {
-      allNames.unshift(...allNames.splice(allNames.indexOf(selectedName), 1));
+      const imports = [...relations.uses].filter(id => id.startsWith('import:')).length;
+      localLimit -= selectedId.startsWith('import:') ? 1 : Math.min(imports, MAX_GRAPH_NODES - 1);
+      if (focusId || allNames.length > localLimit) {
+        const rank = id => id === selectedId ? 0 : relations.uses.has(id) ? 1 : relations.usedBy.has(id) ? 2 : 3;
+        allNames.sort((a, b) => rank(localId(a)) - rank(localId(b)));
+      }
     }
     const orderedNames = allNames.slice(0, localLimit);
     const omittedNodeIds = new Set(allNames.slice(localLimit).map(localId));
@@ -362,7 +374,12 @@
         path: typeof path === 'string' && path ? path : null, module, tone: 'muted', status: 'Unknown',
         stale: false, relationsKnown: false, truncated: false, malformed: false});
     }
-    for (const user of nodes.filter(node => node.kind === 'local')) {
+    // Spend the import and edge budgets on the selection first, without
+    // changing the directory order for graphs that fit.
+    const users = nodes.filter(node => node.kind === 'local');
+    const first = users.findIndex(node => node.id === selectedId);
+    if (first > 0) users.unshift(...users.splice(first, 1));
+    for (const user of users) {
       const raw = recordedUses(user.name);
       if (!Array.isArray(raw)) {
         if (raw !== undefined && raw !== null) user.malformed = true;
@@ -391,7 +408,7 @@
           addLocalUse(user, use);
           continue;
         }
-        const found = legacyImport(data, use);
+        const found = legacyImport(use);
         const id = importId(found.module, found.name);
         let target = byId.get(id);
         if (!target && nodes.length < MAX_GRAPH_NODES) target = add({id, name: found.name, label: `${found.module}:${shortName(found.name)}`, fullLabel: `${found.module}:${found.name}`, kind: 'imported', path: found.path,
@@ -471,7 +488,7 @@
         node.compactLabel = counts.get(name) === 1 ? name : node.fullLabel;
       }
     }
-    return finalizeGraph(nodes, byId, dependencies, unavailable, {linked, active, modules, omittedNodes: omittedNodeIds.size, omittedEdges, walkthrough: false});
+    return finalizeGraph(nodes, byId, dependencies, unavailable, {linked, active, modules, relations, omittedNodes: omittedNodeIds.size, omittedEdges, walkthrough: false});
   }
 
   const walkthroughId = id => `walkthrough:${id}`;
@@ -641,7 +658,7 @@
 
   const nodeList = (ids, model, staticPage) => ids.length ? ids.map(id => {
     const node = model.byId.get(id);
-    const full = node?.fullLabel || node?.name || id;
+    const full = node?.fullLabel || node?.name || id.slice(id.indexOf(':') + 1);
     const label = esc(node?.compactLabel || full);
     return staticPage ? label : `<button type="button" class="graph-relation" title="${esc(full)}" data-act="graph-select" data-graph-id="${esc(id)}">${label}</button>`;
   }).join(staticPage ? ', ' : ' ') : 'None';
@@ -729,6 +746,39 @@
     }
   }
 
+  const graphPicker = (attrs, options) => '<se' + `lect ${attrs}>${options}</se` + 'lect>';
+  const relationPageSize = 20;
+  const relationIds = (node, model, key) => [...new Set([...model.relations[key], ...node[key]])];
+
+  function relationList(node, model, key, staticPage) {
+    const drawn = node[key];
+    if (staticPage || model.relations?.id !== node.id) return nodeList(drawn, model, staticPage);
+    const ids = relationIds(node, model, key);
+    const count = ids.length !== drawn.length
+      ? `<div class="small">${ids.length} recorded · ${drawn.length} on graph</div>` : '';
+    if (ids.length <= relationPageSize) return count + nodeList(ids, model, false);
+    const pages = [];
+    for (let i = 0; i < ids.length; i += relationPageSize) {
+      pages.push(`<option value="${i}">${i + 1}–${Math.min(i + relationPageSize, ids.length)}</option>`);
+    }
+    const label = key === 'uses' ? 'Dependencies' : 'Dependent claims';
+    const picker = graphPicker(`aria-label="${label} range" data-act="graph-range" data-key="${key}"`, pages.join(''));
+    return count + `<label class="graph-range small">${picker} of ${ids.length}</label>
+      <div class="graph-relations">${nodeList(ids.slice(0, relationPageSize), model, false)}</div>`;
+  }
+
+  function setupRelationPages(root, model) {
+    const node = model.byId.get(UI.graphSelected);
+    for (const picker of root.querySelectorAll('#graph-detail [data-act="graph-range"]')) {
+      const ids = relationIds(node, model, picker.dataset.key);
+      const list = picker.closest('dd').querySelector('.graph-relations');
+      picker.onchange = () => {
+        const start = Number(picker.value);
+        list.innerHTML = nodeList(ids.slice(start, start + relationPageSize), model, false);
+      };
+    }
+  }
+
   function graphDetailHTML(node, model, staticPage) {
     if (model.impact && node) return impactDetail(node, model);
     if (!node) return '<h3>Pick a statement</h3><p class="muted">Use Statement details to read its saved relationships.</p>';
@@ -754,15 +804,15 @@
       : !staticPage && node.hasProofSteps && !linkedPath()
       ? `<div class="graph-detail-actions">${action}${explanationLink(node)}${HOST?.capabilities?.recording === false ? '' : '<button type="button" class="secondary" data-act="graph-proof-steps">View proof steps</button>'}</div>`
       : action;
-    let uses = nodeList(node.uses, model, staticPage);
-    if (!staticPage && !node.uses.length) {
+    let uses = relationList(node, model, 'uses', staticPage);
+    if (!staticPage && !node.uses.length && !model.relations?.uses.size) {
       if (!node.relationsKnown) uses = node.kind === 'imported' ? 'Dependencies aren’t available here' : 'Dependencies haven’t been recorded';
       else if (node.truncated || node.malformed || node.unavailable || node.omittedUses) uses = 'No dependencies shown';
       else uses = 'No recorded dependencies';
     }
-    const usedBy = !staticPage && !node.usedBy.length
+    const usedBy = !staticPage && !node.usedBy.length && !model.relations?.usedBy.size
       ? model.omittedNodes || model.omittedEdges ? 'None shown' : 'None recorded'
-      : nodeList(node.usedBy, model, staticPage);
+      : relationList(node, model, 'usedBy', staticPage);
     const truncated = node.truncated ? '<p class="small warn-text">The saved check recorded only the first uses; more dependencies may exist.</p>' : '';
     const malformed = node.malformed ? '<p class="small warn-text">Some dependency records could not be read.</p>' : '';
     const unavailable = node.unavailable ? `<p class="small muted">${node.unavailable} recorded reference${node.unavailable === 1 ? '' : 's'} outside this graph.</p>` : '';
@@ -926,8 +976,8 @@
     pane.scrollTop += rect.top + rect.height / 2 - box.top - pane.clientHeight / 2;
   }
 
-  function proofGraphHTML(data, {staticPage = false, selected = null, zoom = 1, fit = false, focused = false} = {}) {
-    const model = graphModel(data, selected, null, focused && !staticPage, !staticPage);
+  function proofGraphHTML(data, {staticPage = false, selected = null, zoom = 1, fit = false, focused = false} = {},
+    model = graphModel(data, selected, null, focused && !staticPage, !staticPage)) {
     const search = !staticPage && canSearch(data) ? '<button type="button" class="secondary" data-act="project-search">Search project</button>' : '';
     if (!staticPage && !model.nodes.length) {
       const message = model.walkthrough ? 'No statements to graph in this walkthrough.' : 'No theorems or lemmas identified in the saved source';
@@ -993,7 +1043,7 @@
     const linkedNote = model.modules?.size ? `<div class="graph-linked small"><span>Saved dependencies · Not rechecked</span>${[...model.modules.values()].map(item =>
       `<button type="button" class="secondary" data-group="${model.byId.get(item.id).group}" data-act="graph-collapse" data-id="${esc(item.module)}" aria-label="Collapse ${esc(item.path)}">${esc(item.path)} <span aria-hidden="true">×</span></button>`).join('')}</div>` : '';
     const detailOptions = model.nodes.map(node => `<option value="${esc(node.id)}"${node.id === selected ? ' selected' : ''}>${esc(node?.compactLabel || node.fullLabel || node.name)}</option>`).join('');
-    const picker = '<se' + `lect data-act="graph-detail-picker">${detailOptions}</se` + 'lect>';
+    const picker = graphPicker('data-act="graph-detail-picker"', detailOptions);
     const pickerLabel = model.walkthrough ? 'Choose a statement' : 'Choose a claim';
     const detail = staticPage ? '' : `<aside class="proof-graph-detail" id="graph-detail" aria-label="Selected details" aria-live="polite"><label class="proof-graph-detail-picker">${pickerLabel}${picker}</label>${graphDetailHTML(model.byId.get(selected), model, false)}</aside>`;
     const staticDetails = staticPage && model.walkthrough ? `<div class="walkthrough-static-details">${model.nodes.map(node => `<section id="walkthrough-detail-${esc(node.outlineId)}">${graphDetailHTML(node, model, true)}</section>`).join('')}</div>` : '';
@@ -1037,23 +1087,26 @@
       workbench.renderDerivation(root);
       return;
     }
-    const model = graphModel(UI.data, UI.graphSelected || localId(UI.selected), openClaimGraph ? UI.selected : null, UI.graphFocused);
+    const requested = openClaimGraph ? localId(UI.selected) : UI.graphSelected || localId(UI.selected);
+    let model = graphModel(UI.data, requested, openClaimGraph ? UI.selected : null, UI.graphFocused);
     if (openClaimGraph || !model.byId.has(UI.graphSelected)) {
       const selected = model.walkthrough ? model.nodes.find(node => node.name === UI.selected)?.id : localId(UI.selected);
       UI.graphSelected = model.byId.has(selected) ? selected : model.nodes[0]?.id || null;
+      if (requested !== UI.graphSelected) model = graphModel(UI.data, UI.graphSelected, null, UI.graphFocused);
     }
     if (derivationAvailable && UI.exploreDerivation) {
       workbench.renderDerivation(root);
       return;
     }
     const readingSidebarScroll = root.querySelector('.atlas-sidebar')?.scrollTop || 0;
-    const graphContent = (UI.data.walkthrough?.atlas ? workbench.atlasViewControls('graph') : '') + proofGraphHTML(UI.data, {selected: UI.graphSelected, zoom: UI.graphZoom || 1, fit: UI.graphFit === true, focused: UI.graphFocused});
+    const graphContent = (UI.data.walkthrough?.atlas ? workbench.atlasViewControls('graph') : '') + proofGraphHTML(UI.data, {selected: UI.graphSelected, zoom: UI.graphZoom || 1, fit: UI.graphFit === true, focused: UI.graphFocused}, model);
     const previous = root.dataset.impact === (impact?.map.token || '') ? root.querySelector('.claim-directory') : null;
     root.dataset.impact = impact?.map.token || '';
     const previousInput = previous?.querySelector('input');
     const focusedInput = previousInput && previousInput === document.activeElement;
     root.innerHTML = UI.data.walkthrough?.atlas ? workbench.atlasShell(UI.data, graphContent) : graphContent;
     setupGraphMap();
+    setupRelationPages(root, model);
     const directory = root.querySelector('.claim-directory');
     if (directory) {
       const input = directory.querySelector('input');
