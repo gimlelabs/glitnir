@@ -11,13 +11,14 @@ Start with the same saved notebook, renderer and proof observations in VS Code a
 The first fixture asks whether a continuous bounded function on the half-open unit interval must attain a maximum. For the identity function, the midpoint between any proposed maximum and one gives a larger point. Follow the proof to the midpoint lemma in both interfaces.
 
 - [x] Compare the [local read-only browser prototype](web/README.md) with VS Code on the same saved source.
-- [ ] Extract the host capabilities needed for the reader, including safe asset handling and a missing-recording state. Keep rendering and proof logic shared.
+- [x] Extract the host capabilities needed for the reader, including safe asset handling and a missing-recording state. Keep rendering and proof logic shared.
 - [x] Share one saved notebook from VS Code to an authenticated Gimle project. Reopen the exact snapshot and follow the supporting lemma in the browser. Deny access to other accounts.
 - [x] Grant a second account access to one revision and exchange comments on the midpoint lemma between VS Code and the browser. Check read-only access and revocation.
 - [x] Show discussion activity and personal unread counts in Notebook and Claim graph. Synchronise replies, resolution and reopening between two accounts.
 - [x] Review unread, open and resolved discussions across shared notebooks in a project. Verify that withdrawing one revision updates both readers.
 - [x] Mention commenters and assign reviews in either host. Carry discussions to matching checked claims and verify access changes with two accounts.
-- [ ] Bind links to a full repository revision, path and claim. Reopen the supporting lemma directly from either host.
+- [x] Bind shared links to a full Git commit, path and claim when the saved file matches HEAD. Keep snapshot-only links for other files. Reopen the supporting lemma directly from either host.
+- [x] Keep recorded dependencies accessible beyond the diagram limit. Check both graph scopes and follow a claim from the final page of a 257-claim list.
 - [ ] Validate with a reader who has no local Lean installation and with a large, multi-file project. Desktop must still work offline.
 
 ## 2.3 · Projects and research memory

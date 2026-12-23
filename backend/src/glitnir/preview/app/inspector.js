@@ -83,6 +83,7 @@
   const reusable = (trace, sha256) => traceFinished(trace) && trace.freshness?.status === 'matched'
     && trace.source_sha256 === sha256 && trace.id && traceSeen.get(trace.id) === environmentEpoch();
   async function inspectGoals(refresh = false) {
+    if (HOST?.capabilities?.recording === false || (refresh && HOST?.capabilities?.runLean === false)) return;
     if (UI.checkRequested || UI.data?.preview?.check?.status === 'running' || UI.inspecting || UI.data?.preview?.inspection?.status === 'running' || !UI.data || linkedPath() || leanOff() || walkthroughUnchecked() || document.body.classList.contains('unsaved-lean') || UI.goals?.starting || traceRunning(UI.goals?.trace) || traceChecking(UI.goals?.trace)) return;
     const sha256 = UI.data.sha256, epoch = ++goalEpoch, environment = environmentEpoch();
     clearTimeout(goalTimer);
@@ -100,7 +101,7 @@
       const joined = traceRunning(trace) && trace.source_sha256 === sha256 && trace.id;
       const verified = reusable(trace, sha256);
       if (verified) previous = trace;
-      if (!joined && (refresh || !traceFinished(trace))) {
+      if (HOST?.capabilities?.runLean !== false && !joined && (refresh || !traceFinished(trace))) {
         UI.goals = {...UI.goals, phase: 'start'};
         const response = await fetch('/api/proof/start', {method: 'POST', headers: {...API, 'Content-Type': 'application/json'}, body: JSON.stringify({sha256})});
         trace = await response.json().catch(() => ({}));
@@ -185,16 +186,17 @@
     return `<section class="proof-progress"><div class="check-progress-copy"><span class="check-progress-indicator" aria-hidden="true"></span><div><div role="status"><strong class="proof-progress-title">${run.trace.status === 'saving' ? 'Saving proof observation' : traceChecking(run.trace) ? 'Comparing proof inputs' : run.refreshing ? 'Refreshing proof goals' : 'Recording proof goals'}</strong><div class="proof-progress-stage goal-state">${esc(traceChecking(run.trace) ? run.trace.freshness.message || 'Comparing captured inputs' : run.trace.message || 'Preparing the saved proof')}…</div></div><div class="small muted proof-progress-time">${seconds}s elapsed</div></div></div><button type="button" class="secondary" data-act="goal-cancel"${run.trace.status === 'saving' ? ' disabled' : ''}>${run.trace.status === 'saving' ? 'Finishing' : traceChecking(run.trace) || !run.starting && !run.owned ? 'Stop following' : 'Cancel'}</button></section>`;
   }
   function proofGoalsHTML(c, range = c.project, renderSteps = goalStepsHTML, renderHeader) {
-    const head = `<h5>Proof steps ${helpHTML('proof-goals', 'About proof goals', 'See what Lean still needs to prove before and after each tactic. Run Check to update the proof status.')}</h5>`;
+    const head = HOST?.capabilities?.runLean === false ? '<h5>Proof steps</h5>' : `<h5>Proof steps ${helpHTML('proof-goals', 'About proof goals', 'See what Lean still needs to prove before and after each tactic. Run Check to update the proof status.')}</h5>`;
     const section = (content, action = '', refresh = false) => renderHeader
       ? renderHeader(action) + content
       : `<div class="insp-section goal-section"><div class="goal-heading">${head}${refresh ? action : ''}</div>${content}${refresh ? '' : action}</div>`;
     const unavailable = content => renderHeader ? renderHeader('') + content : `<div class="insp-section goal-section">${head}${content}</div>`;
+    if (HOST?.capabilities?.recording === false) return unavailable('<p class="small muted">No proof steps saved for this source. Read the proof in Source.</p>');
     if (linkedPath()) return unavailable('<p class="small muted">Open this notebook in its own preview to inspect its proof goals.</p>');
     if (leanOff() || walkthroughUnchecked()) return unavailable(`<p class="small muted">${esc(walkthroughUnchecked() ? walkthroughMessage() : UI.data.preview?.lean?.message || `Proof steps need Lean ${leanVersion(UI.data.preview.lean.toolchain)}.`)} The saved proof stays readable.</p>`);
     const goals = UI.goals, trace = goals?.trace;
     const dirty = document.body.classList.contains('unsaved-lean');
-    const button = refresh => `<button type="button" class="${renderHeader && !refresh ? 'primary' : 'secondary'}" data-act="goal" data-id="${esc(c.name)}"${refresh ? ' data-refresh="true" aria-label="Refresh proof steps"' : ''}${dirty || checkBusy() ? ' disabled title="Wait for the current run to finish, or save any edits, before starting another run."' : ''}>${refresh ? icon('replay') + 'Refresh' : 'Show proof steps'}</button>`;
+    const button = refresh => refresh && HOST?.capabilities?.runLean === false ? '' : `<button type="button" class="${renderHeader && !refresh ? 'primary' : 'secondary'}" data-act="goal" data-id="${esc(c.name)}"${refresh ? ' data-refresh="true" aria-label="Refresh proof steps"' : ''}${dirty || checkBusy() ? ' disabled title="Wait for the current run to finish, or save any edits, before starting another run."' : ''}>${refresh ? icon('replay') + 'Refresh' : 'Show proof steps'}</button>`;
     const note = (tone, text) => `<div class="note-line goal-note" data-tone="${tone}">${icon(tone === 'red' ? 'x' : 'branch')}<span>${text}</span></div>`;
     let message = '', display = null;
     let refresh = false;
@@ -269,7 +271,7 @@
     const {start, end} = node.range;
     const cell = HOST && trace === UI.goals?.trace && reusable(trace, UI.data.sha256)
       && UI.data.cells.find(c => c.start <= start.line && end.line <= c.end);
-    const edit = cell ? `<button type="button" class="source-edit" data-act="goal-edit" data-index="${cell.index}" data-trace="${esc(trace.id)}" data-node="${node.id}" aria-label="Edit tactic in VS Code" title="Edit tactic in VS Code"${document.body.classList.contains('unsaved-lean') ? ' disabled' : ''}>${icon('edit')}</button>` : '';
+    const edit = cell && HOST?.capabilities?.edit !== false ? `<button type="button" class="source-edit" data-act="goal-edit" data-index="${cell.index}" data-trace="${esc(trace.id)}" data-node="${node.id}" aria-label="Edit tactic in VS Code" title="Edit tactic in VS Code"${document.body.classList.contains('unsaved-lean') ? ' disabled' : ''}>${icon('edit')}</button>` : '';
     return `<span class="source-controls">${lineLinkHTML(start.line, end.line, false)}${edit}</span>`;
   }
   function goalInferences(nodes) {

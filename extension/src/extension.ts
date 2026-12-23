@@ -25,6 +25,7 @@ import {projectRoot, RecheckPlan} from './project-claims';
 import {Discussion, Receipt, requestDiscussion} from './discussion';
 import {readSaved} from './project-claims';
 import {projectInbox} from './inbox';
+import {downloadClaim, projectSite} from './claim-link';
 import {shareNotebook} from './share-notebook';
 import {runChecks} from './project-recheck';
 import {GitHistory} from './git-history';
@@ -101,7 +102,7 @@ export function activate(context: vscode.ExtensionContext) {
   const inboxes = new Set<vscode.WebviewPanel>();
   const pickers = new Set<vscode.CancellationTokenSource>();
   const restore = new AbortController();
-  let restoreStarted = false;
+  let restoring:Promise<void>|undefined;
   context.subscriptions.push({dispose:()=>restore.abort()});
   function receiptKey(preview:Preview, session:NonNullable<GimleWindow['current']>) {
     return 'discussion.v1.'+createHash('sha256').update(JSON.stringify([
@@ -125,7 +126,7 @@ export function activate(context: vscode.ExtensionContext) {
     const token = same ? previous.token : randomUUID();
     preview.discussion = same ? previous : {sha,project,revision,names,session,token};
     if (shared) void context.workspaceState.update(key,{sha,project,revision,names});
-    void preview.panel.webview.postMessage({type:'sharedRevision',sha,revision,names,project,token,login:session.account.login});
+    void preview.panel.webview.postMessage({type:'sharedRevision',site:projectSite(session.origin),sha,revision,names,project,token,login:session.account.login});
   }
   function announceLogin() {
     if (!gimle.current || !vscode.workspace.isTrusted) return;
@@ -135,10 +136,9 @@ export function activate(context: vscode.ExtensionContext) {
     }
   }
   function restoreAccount() {
-    if (restoreStarted || restore.signal.aborted || context.extensionMode !== vscode.ExtensionMode.Production) return;
-    restoreStarted = true;
+    if (restoring || restore.signal.aborted || context.extensionMode !== vscode.ExtensionMode.Production) return restoring;
     const signal = AbortSignal.any([restore.signal,AbortSignal.timeout(15000)]);
-    void restoreGimle(context.secrets,signal).then(session=>{
+    return restoring = restoreGimle(context.secrets,signal).then(session=>{
       if (!session || signal.aborted || !vscode.workspace.isTrusted || gimle.current || gimle.signingIn) return;
       gimle.current = session;
       announceLogin();
@@ -853,9 +853,11 @@ export function activate(context: vscode.ExtensionContext) {
       try { await searchProject(active, command === 'showClaimImpact'); }
       catch (error) { void vscode.window.showErrorMessage(String(error)); }
     })),
-    vscode.commands.registerCommand('glitnir.projectDiscussions',async()=>{
+    ...['glitnir.openSharedClaim','glitnir.projectDiscussions'].map(command=>vscode.commands.registerCommand(command,async()=>{
       try {
         if (!vscode.workspace.isTrusted) throw new Error();
+        if (!gimle.current) await restoreAccount();
+        if (!vscode.workspace.isTrusted) return;
         if (!gimle.current) {
           const preview = [...previews.values()].find(item=>item.panel.active);
           if (!preview) {
@@ -866,11 +868,27 @@ export function activate(context: vscode.ExtensionContext) {
           await preview.odin.handle('signIn',path.dirname(file),file,dirty);
           announceLogin();
         }
-        await projectInbox(gimle,inboxes,pickers);
+        if (command === 'glitnir.projectDiscussions') {
+          await projectInbox(gimle,inboxes,pickers);
+          return;
+        }
+        const session = gimle.current;
+        if (!session) return;
+        const link = await vscode.window.showInputBox({title:'Open shared claim · '+session.account.login, prompt:'Paste a Gimle claim link to read its saved revision.'});
+        if (!link || gimle.current !== session) return;
+        const saved = await downloadClaim(session,link.trim());
+        if (gimle.current !== session || !vscode.workspace.isTrusted) return;
+        const panel = vscode.window.createWebviewPanel('glitnir.sharedClaim','Shared · '+saved.name,vscode.ViewColumn.Active,
+          {enableScripts:true,localResourceRoots:[media]});
+        inboxes.add(panel);
+        panel.onDidDispose(()=>inboxes.delete(panel));
+        panel.webview.html = previewHtml(panel.webview,media,'',[],false,saved);
       } catch {
-        void vscode.window.showErrorMessage('Could not open project discussions. Check workspace trust, sign-in and server availability.');
+        void vscode.window.showErrorMessage(command === 'glitnir.openSharedClaim'
+          ? 'Could not open this shared claim. Check the link, signed-in server and revision access.'
+          : 'Could not open project discussions. Check workspace trust, sign-in and server availability.');
       }
-    }),
+    })),
     vscode.commands.registerCommand('glitnir.shareNotebook', async () => {
       const active = [...previews.values()].find(preview => preview.panel.active);
       try { await shareNotebook(active, gimle, dirty, announceLogin, target => { if (active) bindDiscussion(active,target); }); }

@@ -4332,6 +4332,35 @@ test('Explore explains a saved result whose declaration is gone', async () => {
   } finally { window.close(); }
 });
 
+test('graph relation pages let readers select a claim outside the drawing limit', async () => {
+  const snapshot = projectNotebook();
+  for (let i = 0; i < 257; i++) {
+    snapshot.project_claims.push({...snapshot.project_claims[0], name: 'user' + i, uses: [{name: 'Demo.k_pos', module: 'Demo', in_notebook: true}]});
+  }
+  const window = await renderSnapshot(snapshot);
+  try {
+    const d = window.document;
+    window.HTMLElement.prototype.scrollIntoView = () => {};
+    d.querySelector('[data-mode="graph"]').click();
+    for (const scope of ['graph-full', 'graph-focus']) {
+      const picker = d.querySelector('[data-act="graph-detail-picker"]');
+      picker.value = 'local:Demo.k_pos';
+      picker.dispatchEvent(new window.Event('change', {bubbles: true}));
+      d.querySelector(`[data-act="${scope}"]`).click();
+      const range = d.querySelector('#graph-detail [data-act="graph-range"]');
+      range.focus();
+      range.value = '240';
+      range.dispatchEvent(new window.Event('change', {bubbles: true}));
+      assert.equal(d.activeElement, range);
+      const last = d.querySelector('#graph-detail [data-graph-id="local:user256"]');
+      assert.equal(last.textContent, 'user256');
+      last.click();
+      assert.equal(d.querySelector('#graph-detail h3').textContent, 'user256');
+      assert.equal(d.activeElement, d.querySelector('#graph-detail h3'));
+    }
+  } finally { window.close(); }
+});
+
 test('graph selection and polling retain inspection position and focus', async () => {
   const window = await renderSnapshot(projectNotebook());
   try {
@@ -4437,6 +4466,25 @@ test('the Graph view bounds dense input and preserves cyclic saved relationships
 
     const lateClaims = Array.from({length: 241}, (_, index) => claim(`late${index}`, index === 240 ? ['late239', 'Other:support'] : []));
     const late = {...dense, claims: lateClaims};
+    const full = JSDOM.fragment(window.glitnirWorkbench.proofGraphHTML(late, {selected: 'local:late240'}));
+    assert.deepEqual([...full.querySelectorAll('#graph-detail dd:first-of-type .graph-relation')].map(b => b.dataset.graphId),
+      ['local:late239', 'import:Other:support']);
+    assert.equal(full.querySelectorAll('.proof-node').length, 240);
+
+    const competing = lateClaims.slice(0, 239);
+    competing[0] = claim('first', ['Other:first']);
+    competing[238] = claim('last', ['Other:last']);
+    const limited = window.glitnirWorkbench.claimGraphModel({...late, claims: competing}, 'last');
+    assert.ok(limited.byId.has('import:Other:last'));
+
+    const fanout = {...dense, claims: [claim('root'), ...Array.from({length: 257}, (_, i) => claim('user' + i, ['root', 'root']))]};
+    for (const focused of [false, true]) {
+      const detail = JSDOM.fragment(window.glitnirWorkbench.proofGraphHTML(fanout, {selected: 'local:root', focused}))
+        .querySelector('#graph-detail dd:last-of-type');
+      assert.match(detail.textContent, /257 recorded · 239 on graph/);
+      assert.equal(detail.querySelectorAll('.graph-relation').length, 20);
+      assert.equal(detail.querySelector('select').lastElementChild.textContent, '241–257');
+    }
     const focused = new JSDOM(window.glitnirWorkbench.proofGraphHTML(late, {selected: 'local:late240', focused: true, fit: true}));
     try {
       const d = focused.window.document;
@@ -9317,5 +9365,26 @@ test('slow Review reads show progress until the comparison arrives',async()=>{
     finish({current,pins:[],reviewed:[]});
     await new Promise(resolve=>setTimeout(resolve,50));
     assert.equal(d.querySelector('#review-progress').textContent,'');
+  } finally {w.close();}
+});
+
+test('a saved reader offers source and safe image placeholders without live controls',async()=>{
+  const snapshot = projectNotebook();
+  snapshot.preview.recorded = true;
+  let loads = 0;
+  const w = await renderSnapshot(snapshot,{browser:true,onWindow:page=>{
+    page.glitnirHost = {
+      capabilities:{edit:false, runLean:false, localAssets:false, recording:false},
+      fetch:page.fetch,asset:async()=>{loads++;},
+    };
+  }});
+  try {
+    const wb=w.glitnirWorkbench;
+    wb.select(snapshot.project_claims[0].name,true,true);
+    assert.equal(w.document.getElementById('notebook-view-options').hidden,true);
+    assert.equal(w.document.querySelector('[data-act="goal"],.source-edit'),null);
+    assert.match(w.document.getElementById('insp').textContent,/No proof steps saved/);
+    assert.match(wb.markdown('![Example](assets/example.png)'),/not included/);
+    assert.equal(loads,0);
   } finally {w.close();}
 });

@@ -28,6 +28,7 @@ class ReaderTests(unittest.TestCase):
             page = (target / "index.html").read_text()
             self.assertNotIn("<script>alert(1)", page)
             self.assertNotIn("fonts.googleapis", page)
+            self.assertLess(page.index("./app.css"), page.index("./reader.css"))
             data = json.loads(page.split('id="revision">')[1].split("</script>")[0])
             self.assertTrue(data["snapshot"]["preview"]["recorded"])
             self.assertNotIn(folder, page)

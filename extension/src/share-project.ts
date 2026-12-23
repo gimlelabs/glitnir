@@ -1,5 +1,6 @@
 /** Upload only the reviewed, immutable bytes to the signed-in Gimle account. */
 import {createHash} from 'node:crypto';
+import {projectSite} from './claim-link';
 
 type Account = {origin:string; key:string};
 const projectId = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
@@ -28,6 +29,6 @@ export async function uploadRevision(session:Account, project:string, body:strin
   const saved = await response.json();
   if (saved?.revision !== revision) throw new Error('Gimle returned a different revision. Check the project before retrying.');
   if (Number.isSafeInteger(saved.carried)) report?.(saved.carried);
-  const web = session.origin === 'https://api.gimlelabs.com' ? 'https://app.gimlelabs.com' : session.origin;
+  const web = projectSite(session.origin);
   return web+'/account/odin/projects/'+project+'/notebooks/'+revision;
 }

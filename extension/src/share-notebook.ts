@@ -6,6 +6,7 @@ import {basename, dirname, join} from 'node:path';
 import {promisify} from 'node:util';
 import * as vscode from 'vscode';
 
+import {projectSite, revisionSource} from './claim-link';
 import type {Discussion} from './discussion';
 import type {GimleWindow, OdinSession} from './odin-session';
 import {readSaved} from './project-claims';
@@ -28,7 +29,7 @@ export async function shareNotebook(preview:Notebook|undefined, gimle:GimleWindo
   if (!items.length) {
     const action = 'Open projects';
     if (await vscode.window.showInformationMessage('Create a private Gimle project, then share again.', action) === action) {
-      const web = session.origin === 'https://api.gimlelabs.com' ? 'https://app.gimlelabs.com' : session.origin;
+      const web = projectSite(session.origin);
       await vscode.env.openExternal(vscode.Uri.parse(web + '/account/odin/projects'));
     }
     return;
@@ -38,12 +39,16 @@ export async function shareNotebook(preview:Notebook|undefined, gimle:GimleWindo
 
   const source = await readSaved(file,limit);
   const digest = createHash('sha256').update(source.toString('utf8').replaceAll('\r\n','\n')).digest('hex');
-  const {stdout:body} = await promisify(execFile)(preview.python,[
+  const {stdout:raw} = await promisify(execFile)(preview.python,[
     '-I','-B',join(__dirname,'reader.py'),'--revision',file,
   ],{timeout:30000,maxBuffer:limit,encoding:'utf8'}).catch(()=>{
     throw new Error('Could not prepare this notebook. Check the backend and the 4 MiB snapshot limit.');
   });
-  const {snapshot,trace} = JSON.parse(body);
+  const payload = JSON.parse(raw);
+  const {snapshot,trace} = payload;
+  const repository = await revisionSource(file,source);
+  const body = repository ? JSON.stringify({...payload,repository}) : raw;
+  if (Buffer.byteLength(body)>limit) throw new Error('This snapshot exceeds 4 MiB.');
   if (snapshot.sha256 !== digest || snapshot.preview.recorded !== true) throw new Error('The saved notebook changed. Try again.');
   const receipt = preview.discussion;
   const previous = receipt?.session===session && receipt.project===project.id ? receipt.revision : undefined;
@@ -51,6 +56,7 @@ export async function shareNotebook(preview:Notebook|undefined, gimle:GimleWindo
   const choice = await vscode.window.showWarningMessage('Share '+basename(file)+' with '+project.label+'?',{
     modal:true,
     detail:'Private to '+session.account.login+' · '+session.origin+'\nProject '+project.id+'\n\nSend the complete saved source, prose, saved results'+(trace?' and recorded proof goals':'')+
+      (repository ? '. Include Git commit '+repository.commit+' and path '+repository.path : '. Snapshot only. No matching Git commit')+
       (previous ? '. Match checked claims against '+previous.slice(0,12)+' by unique name and canonical Lean statement. Access and assignments stay with the original revision' : '')+
       '. The project keeps this snapshot even after you edit the file.\n\nSource '+digest.slice(0,12)+' · '+Math.ceil(Buffer.byteLength(body)/1024)+' KiB',
   },confirm);

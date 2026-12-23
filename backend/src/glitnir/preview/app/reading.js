@@ -79,7 +79,7 @@
   }
   function lineLinkHTML(start, end, editable = true, inspectName = '', staticPage = false) {
     const cell = UI.data.cells.find(c => c.start <= start && end <= c.end);
-    const edit = editable && HOST && cell && !linkedPath() ? `<button type="button" class="source-edit" data-act="source" data-index="${cell.index}" data-start="${start}" data-end="${end}" data-sha="${esc(UI.data.sha256)}" title="Edit in editor" aria-label="Edit in editor">${icon('edit')}</button>` : '';
+    const edit = editable && HOST && HOST.capabilities?.edit !== false && cell && !linkedPath() ? `<button type="button" class="source-edit" data-act="source" data-index="${cell.index}" data-start="${start}" data-end="${end}" data-sha="${esc(UI.data.sha256)}" title="Edit in editor" aria-label="Edit in editor">${icon('edit')}</button>` : '';
     const scope = inspectName && !staticPage && !linkedPath() ? ` data-proof-claim="${esc(inspectName)}" data-index="${cell?.index}" data-start="${start}" data-end="${end}" data-sha="${esc(UI.data.sha256)}"` : '';
     return `<span class="source-controls"${scope}><a class="lines source-link" href="#source-L${start}" data-act="source-lines" data-sha="${esc(UI.data.sha256)}" data-start="${start}" data-end="${end}" aria-label="Show lines ${start}–${end} in Source" title="Show in Source">L${start}–${end}</a>${edit}</span>`;
   }
