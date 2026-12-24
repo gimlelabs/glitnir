@@ -1,8 +1,8 @@
 # Local browser reader
 
-Glitnir 2.2 experiment. Open a saved Lean notebook in a browser using the same renderer as VS Code. Only the build machine needs the Glitnir wheel. The reader needs no server, account or Lean installation.
+Open a saved Lean notebook in a browser using the same renderer as VS Code. Only the build machine needs the Glitnir wheel. The reader needs no server, account or Lean installation.
 
-From the repository root with the 2.1.0 backend installed as described in [Development](../DEVELOPMENT.md), run
+From the repository root with the 2.2.0 backend installed as described in [Development](../DEVELOPMENT.md), run
 
 ```sh
 .venv/bin/python -m unittest discover -s web
@@ -38,7 +38,7 @@ The reader can display recorded goals and source lines. It cannot run Lean, star
 
 In Projects, choose **Manage access** on the revision and enter the collaborator’s Gimle account ID. **Grant read access** lets them read the notebook and discussions. **Grant view and comment access** lets them reply from **Shared with me**.
 
-Select a claim in either host and choose **Discuss claim** in the inspector. Click a comment count on the notebook or claim graph to open an existing thread. Blue badges show your unread count. Visible pages check for updates every five seconds. **Refresh** checks immediately. The browser opens a separate authenticated page. **Back to notebook** returns to the claim. All current and future readers of the revision can see comments.
+Select a claim in the browser or the local VS Code preview that shared the revision and choose **Discuss claim** in the inspector. Click a comment count on the notebook or claim graph to open an existing thread. Blue badges show your unread count. Visible pages check for updates every five seconds. **Refresh** checks immediately. The browser opens a separate authenticated page. **Back to notebook** returns to the claim. All current and future readers of the revision can see comments.
 
 Anyone with comment access can **Resolve discussion** or **Reopen discussion**. A new reply reopens a resolved thread. Resolution never changes proof status.
 
