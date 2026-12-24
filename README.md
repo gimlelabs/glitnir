@@ -23,6 +23,12 @@ or **Open a notebook** to use an existing Lean file.
 - **Review** highlights changes and flags proofs that depend on `sorry`. Protect a theorem before an edit or [review a proof proposed by Odin](https://github.com/gimlelabs/glitnir/blob/main/docs/guide.md#review-and-apply-an-odin-proof).
 - **More → Export HTML** saves an offline copy you can share.
 
+## Review together
+
+On a Gimle server with sharing enabled, run **Glitnir: Share Notebook to Gimle…**.
+A collaborator can [open a claim](https://github.com/gimlelabs/glitnir/blob/main/docs/guide.md#share-a-notebook)
+in VS Code or discuss it in a browser without installing Lean.
+
 ## Work with Odin
 
 Glitnir recognises your existing Gimle login. Otherwise choose **Sign in with Gimle**

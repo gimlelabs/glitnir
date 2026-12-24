@@ -247,6 +247,17 @@ simulations leave proof verdicts unchanged. In a Lake project, matching inputs
 still show an **Unverified** note. If evidence or a decision says **Not compared**,
 check the saved file and run it again.
 
+## Share a notebook
+
+1. Save your changes. In the rendered notebook, press **F1** and run **Glitnir: Share Notebook to Gimle…**. Sign in and choose a project on a server with sharing enabled.
+2. Review the upload before confirming. It includes the complete saved source, prose, results and any matching recorded goals. If the file matches Git, it also includes the commit and relative path. Later edits stay local until you share again.
+3. In Gimle **Projects**, choose **Manage access** on that revision. Enter the reader’s Gimle account ID and grant read or comment access.
+4. Select a claim and choose **Claim link**. The reader can open it in a browser or paste it into **Glitnir: Open Shared Claim…** in a trusted VS Code window. For first-time sign-in, open a Glitnir notebook preview first. The link alone grants no access.
+
+In the browser, choose **Discuss claim** in the inspector to start a conversation. **Glitnir: Project Discussions…** lists unread threads, mentions and assignments across notebooks. All readers of a revision can see its comments.
+
+The shared view shows saved results. Run a fresh check on the local project in VS Code. See [discussion history and access across revisions](../web/README.md#project-discussions).
+
 ## Export and history
 
 **More → Export HTML** writes a self-contained snapshot with its saved Lean
