@@ -36,7 +36,7 @@ The reader can display recorded goals and source lines. It cannot run Lean, star
 
 ## Discuss a claim
 
-In Projects, choose **Manage access** on the revision and enter the collaborator’s Gimle account ID. **Grant read access** lets them read the notebook and discussions. **Grant view and comment access** lets them reply from **Shared with me**.
+In Projects, choose **Manage access** on the revision and enter the collaborator’s GitHub username. If they use Google sign-in only, choose **Share by Gimle account ID instead** and ask them to copy their ID from Projects. **Grant read access** lets them read the notebook and discussions. **Grant view and comment access** lets them reply from **Shared with me**.
 
 Select a claim in the browser or the local VS Code preview that shared the revision and choose **Discuss claim** in the inspector. Click a comment count on the notebook or claim graph to open an existing thread. Blue badges show your unread count. Visible pages check for updates every five seconds. **Refresh** checks immediately. The browser opens a separate authenticated page. **Back to notebook** returns to the claim. All current and future readers of the revision can see comments.
 

@@ -251,7 +251,7 @@ check the saved file and run it again.
 
 1. Save your changes. In the rendered notebook, press **F1** and run **Glitnir: Share Notebook to Gimle…**. Sign in and choose a project on a server with sharing enabled.
 2. Review the upload before confirming. It includes the complete saved source, prose, results and any matching recorded goals. If the file matches Git, it also includes the commit and relative path. Later edits stay local until you share again.
-3. In Gimle **Projects**, choose **Manage access** on that revision. Enter the reader’s Gimle account ID and grant read or comment access.
+3. In Gimle **Projects**, choose **Manage access** on that revision. Enter the reader’s GitHub username with or without `@` and grant read or comment access. They need to have signed in to Gimle with GitHub.
 4. Select a claim and choose **Claim link**. The reader can open it in a browser or paste it into **Glitnir: Open Shared Claim…** in a trusted VS Code window. For first-time sign-in, open a Glitnir notebook preview first. The link alone grants no access.
 
 In the browser, choose **Discuss claim** in the inspector to start a conversation. **Glitnir: Project Discussions…** lists unread threads, mentions and assignments across notebooks. All readers of a revision can see its comments.
