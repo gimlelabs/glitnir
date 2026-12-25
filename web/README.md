@@ -2,7 +2,7 @@
 
 Open a saved Lean notebook in a browser using the same renderer as VS Code. Only the build machine needs the Glitnir wheel. The reader needs no server, account or Lean installation.
 
-From the repository root with the 2.2.0 backend installed as described in [Development](../DEVELOPMENT.md), run
+From the repository root with the 2.2.1 backend installed as described in [Development](../DEVELOPMENT.md), run
 
 ```sh
 .venv/bin/python -m unittest discover -s web
