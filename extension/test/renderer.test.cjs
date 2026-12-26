@@ -4348,16 +4348,70 @@ test('graph relation pages let readers select a claim outside the drawing limit'
       picker.dispatchEvent(new window.Event('change', {bubbles: true}));
       d.querySelector(`[data-act="${scope}"]`).click();
       const range = d.querySelector('#graph-detail [data-act="graph-range"]');
+      assert.equal(range.value, '0', 'changing claims starts on the first page');
       range.focus();
       range.value = '240';
       range.dispatchEvent(new window.Event('change', {bubbles: true}));
       assert.equal(d.activeElement, range);
-      const last = d.querySelector('#graph-detail [data-graph-id="local:user256"]');
-      assert.equal(last.textContent, 'user256');
-      last.click();
+      await window.glitnirPoll();
+      const restored = d.querySelector('#graph-detail [data-act="graph-range"]');
+      assert.equal(restored.value, '240', 'polling preserves the page');
+      assert.equal(d.activeElement, restored);
+      const last = () => d.querySelector('#graph-detail [data-graph-id="local:user256"]');
+      assert.equal(last().textContent, 'user256');
+      last().focus();
+      await window.glitnirPoll();
+      assert.equal(d.activeElement, last(), 'polling keeps the selected relation focused');
+      last().click();
       assert.equal(d.querySelector('#graph-detail h3').textContent, 'user256');
       assert.equal(d.activeElement, d.querySelector('#graph-detail h3'));
     }
+  } finally { window.close(); }
+});
+
+test('polling preserves independent relation pages and clamps shrinking lists', async () => {
+  const snapshot = projectNotebook();
+  const root = snapshot.project_claims[0];
+  const ref = name => ({name, module: 'Demo', in_notebook: true});
+  root.uses = [];
+  const other = {...root, name: 'other'};
+  snapshot.project_claims.push(other);
+  for (let i = 0; i < 50; i++) {
+    root.uses.push(ref('dep' + i));
+    snapshot.project_claims.push({...root, name: 'dep' + i, uses: []});
+    snapshot.project_claims.push({...root, name: 'reader' + i, uses: [ref(root.name), ref(other.name)]});
+  }
+  const window = await renderSnapshot(snapshot);
+  try {
+    const d = window.document;
+    d.querySelector('[data-mode="graph"]').click();
+    const picker = d.querySelector('[data-act="graph-detail-picker"]');
+    const change = (control, value) => {
+      control.focus();
+      control.value = value;
+      control.dispatchEvent(new window.Event('change', {bubbles: true}));
+    };
+    change(picker, 'local:' + root.name);
+    const range = key => d.querySelector(`#graph-detail [data-act="graph-range"][data-key="${key}"]`);
+    change(range('uses'), '20');
+    change(range('usedBy'), '40');
+    await window.glitnirPoll();
+    assert.equal(range('uses').value, '20');
+    assert.equal(range('usedBy').value, '40');
+    assert.equal(d.activeElement, range('usedBy'));
+    d.querySelector('#graph-detail [data-graph-id="local:reader49"]').focus();
+    snapshot.project_claims.splice(-40);
+    await window.glitnirPoll();
+    assert.equal(range('usedBy').value, '20');
+    assert.ok(d.querySelector('#graph-detail [data-graph-id="local:reader29"]'));
+    assert.equal(d.activeElement, range('usedBy'), 'removed relation returns focus to its range');
+    change(d.querySelector('[data-act="graph-detail-picker"]'), 'local:other');
+    assert.equal(range('usedBy').value, '0', 'a different claim has its own list');
+    range('usedBy').focus();
+    snapshot.project_claims.splice(-40);
+    await window.glitnirPoll();
+    assert.equal(range('usedBy'), null);
+    assert.equal(d.activeElement, d.querySelector('#graph-detail h3'));
   } finally { window.close(); }
 });
 

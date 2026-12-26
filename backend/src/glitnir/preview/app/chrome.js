@@ -788,6 +788,7 @@
     const sourceControl = UI.mode === 'source' && document.activeElement?.matches('#source [data-act]') ? {...document.activeElement.dataset} : null;
     const sourceFocus = UI.mode === 'source' && document.activeElement?.hasAttribute('data-source-line') ? document.activeElement.id : null;
     const activeGraphControl = UI.mode === 'graph' ? document.activeElement?.closest?.('#graph-view [data-act]') : null;
+    const graphRelation = activeGraphControl?.closest('[data-relation]')?.dataset.relation;
     const graphFocus = activeGraphControl ? { ...activeGraphControl.dataset, directory: !!activeGraphControl.closest('.claim-directory'), value: activeGraphControl.value} : null;
     const graphHeading = UI.mode === 'graph' && document.activeElement?.matches('#graph-detail h3');
     const graphLink = UI.mode === 'graph' && document.activeElement?.matches('#graph-detail a[href]') ? document.activeElement.getAttribute('href') : null;
@@ -846,9 +847,11 @@
       if (atlasFocus.search && control) control.setSelectionRange(...atlasFocus.selection);
     }
     if (graphFocus && UI.mode === 'graph') {
-      const control = [...$('graph-view').querySelectorAll('[data-act]')].find(el => !!el.closest('.claim-directory') === graphFocus.directory && el.dataset.act === graphFocus.act && el.dataset.graphId === graphFocus.graphId && el.dataset.graphDetail === graphFocus.graphDetail && el.dataset.id === graphFocus.id && (graphFocus.act !== 'derivation-step' || el.value === graphFocus.value));
+      const control = [...$('graph-view').querySelectorAll('[data-act]')].find(el => !!el.closest('.claim-directory') === graphFocus.directory && el.dataset.act === graphFocus.act && el.dataset.graphId === graphFocus.graphId && el.dataset.graphDetail === graphFocus.graphDetail && el.dataset.id === graphFocus.id &&
+        el.closest('[data-relation]')?.dataset.relation === graphRelation && (graphFocus.act !== 'derivation-step' || el.value === graphFocus.value));
       const cancel = UI.exploreDerivation && graphFocus.act === 'goal' ? $('proof-run-activity').querySelector('[data-act="goal-cancel"]') : null;
-      (control || cancel)?.focus({preventScroll: true});
+      const fallback = graphRelation && ($('graph-detail')?.querySelector(`[data-act="graph-range"][data-key="${graphRelation}"]`) || $('graph-detail')?.querySelector('h3'));
+      (control || cancel || fallback)?.focus({preventScroll: true});
     }
     if (UI.mode === 'graph') {
       if (graphHeading) $('graph-detail')?.querySelector('h3')?.focus({preventScroll: true});
@@ -1450,7 +1453,7 @@
     if (map[e.key]) { e.preventDefault(); map[e.key](); }
   });
 
-  Object.assign(workbench, {exportHTML, refreshLeanJobs, render, renderChrome, renderConnection, select, showSourceLines});
+  Object.assign(workbench, {exportHTML, readingNotebookKey, refreshLeanJobs, render, renderChrome, renderConnection, select, showSourceLines});
 
   load();
 })();

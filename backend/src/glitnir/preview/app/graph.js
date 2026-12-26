@@ -767,15 +767,21 @@
       <div class="graph-relations">${nodeList(ids.slice(0, relationPageSize), model, false)}</div>`;
   }
 
-  function setupRelationPages(root, model) {
+  function setupRelationPages(root, model, previousDetail) {
     const node = model.byId.get(UI.graphSelected);
     for (const picker of root.querySelectorAll('#graph-detail [data-act="graph-range"]')) {
-      const ids = relationIds(node, model, picker.dataset.key);
+      const key = picker.dataset.key;
+      const ids = relationIds(node, model, key);
       const list = picker.closest('dd').querySelector('.graph-relations');
       picker.onchange = () => {
         const start = Number(picker.value);
         list.innerHTML = nodeList(ids.slice(start, start + relationPageSize), model, false);
       };
+      const previous = previousDetail?.querySelector(`[data-act="graph-range"][data-key="${key}"]`);
+      if (previous?.selectedIndex > 0) {
+        picker.selectedIndex = Math.min(previous.selectedIndex, picker.options.length - 1);
+        picker.onchange();
+      }
     }
   }
 
@@ -821,7 +827,7 @@
     const origin = loaded ? `<p class="small muted">${esc(node.path)} · Not rechecked</p>` : '';
     const feedback = request?.error ? `<p role="alert" class="small warn-text">${esc(request.error)}</p>` : '';
     return `<h3 tabindex="-1">${esc(staticPage ? node.fullLabel || node.name : node?.compactLabel || node.label)}</h3>${origin}${actions}${showImpact}${feedback}${graphStatusHTML(node, staticPage)}
-      <dl><dt>Uses</dt><dd>${uses}</dd><dt>Used by</dt><dd>${usedBy}</dd></dl>${truncated}${malformed}${unavailable}`;
+      <dl><dt>Uses</dt><dd data-relation="uses">${uses}</dd><dt>Used by</dt><dd data-relation="usedBy">${usedBy}</dd></dl>${truncated}${malformed}${unavailable}`;
   }
 
   // Both maps live inside the editor webview. Keep expanded mode inside
@@ -1100,13 +1106,17 @@
     }
     const readingSidebarScroll = root.querySelector('.atlas-sidebar')?.scrollTop || 0;
     const graphContent = (UI.data.walkthrough?.atlas ? workbench.atlasViewControls('graph') : '') + proofGraphHTML(UI.data, {selected: UI.graphSelected, zoom: UI.graphZoom || 1, fit: UI.graphFit === true, focused: UI.graphFocused}, model);
-    const previous = root.dataset.impact === (impact?.map.token || '') ? root.querySelector('.claim-directory') : null;
+    const sameGraph = root.dataset.impact === (impact?.map.token || '');
+    const previous = sameGraph ? root.querySelector('.claim-directory') : null;
+    const selection = JSON.stringify([workbench.readingNotebookKey(), UI.graphSelected]);
+    const previousDetail = sameGraph && root.dataset.selection === selection ? root.querySelector('#graph-detail') : null;
+    root.dataset.selection = selection;
     root.dataset.impact = impact?.map.token || '';
     const previousInput = previous?.querySelector('input');
     const focusedInput = previousInput && previousInput === document.activeElement;
     root.innerHTML = UI.data.walkthrough?.atlas ? workbench.atlasShell(UI.data, graphContent) : graphContent;
     setupGraphMap();
-    setupRelationPages(root, model);
+    setupRelationPages(root, model, previousDetail);
     const directory = root.querySelector('.claim-directory');
     if (directory) {
       const input = directory.querySelector('input');
