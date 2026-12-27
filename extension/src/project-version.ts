@@ -85,3 +85,45 @@ export async function projectRequest(session: Session, id: string, version = '',
   if (body && result.id !== digest(body)) throw Error('Unexpected upload receipt.');
   return result;
 }
+
+/** Fetch only projects with explicit revision invitations. */
+export async function invitations(session: Session) {
+  const response = await fetch(session.origin + '/v1/odin/shared-versions', {
+    headers: { Authorization: 'Bearer ' + session.key },
+    redirect: 'error',
+    signal: AbortSignal.timeout(10000),
+  });
+  if (response.status === 404) return [];
+  if (!response.ok) throw Error('Could not load shared revisions.');
+  const rows: { id: string; name: string }[] = await response.json();
+  return rows
+    .filter(
+      (r) =>
+        /^[a-f0-9-]{36}$/.test(r.id) &&
+        typeof r.name === 'string' &&
+        !/[\x00-\x1f\u202a-\u202e\u2066-\u2069]/.test(r.name),
+    )
+    .map((r) => ({ id: r.id, label: r.name.replaceAll('$', '＄'), description: 'Shared with me · ' + r.id }));
+}
+
+/** Send a bounded revision action without exposing the client key to the webview. */
+export async function collaborate(
+  session: Session,
+  id: string,
+  version: string,
+  action: Record<string, string>,
+) {
+  if (!/^[a-f0-9-]{36}$/.test(id) || !/^[a-f0-9]{64}$/.test(version)) throw Error('Invalid revision');
+  const response = await fetch(
+    session.origin + '/v1/odin/projects/' + id + '/versions/' + version + '/collaboration',
+    {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + session.key, 'Content-Type': 'application/json' },
+      body: JSON.stringify(action),
+      redirect: 'error',
+      signal: AbortSignal.timeout(12000),
+    },
+  );
+  if (!response.ok) throw Error('Check revision access.');
+  return response.json();
+}

@@ -61,3 +61,73 @@ test('partial evidence and a transitive admission remain visible together', () =
   assert.deepEqual(m.warnings, ['B.lean']);
   assert.equal(compare(graph(a), m)[0].risk, true);
 });
+test('collaboration requests are scoped to a complete revision and never follow redirects', async (t) => {
+  const { collaborate } = require('../../dist/project-version');
+  const session = { origin: 'https://test.invalid', key: 'test' },
+    project = 'a'.repeat(36),
+    version = 'b'.repeat(64);
+  t.mock.method(global, 'fetch', async (url, options) => {
+    assert.equal(
+      url,
+      session.origin + '/v1/odin/projects/' + project + '/versions/' + version + '/collaboration',
+    );
+    assert.equal(options.redirect, 'error');
+    assert.deepEqual(JSON.parse(options.body), { op: 'read' });
+    return Response.json({ notes: [] });
+  });
+  await assert.rejects(collaborate(session, project, '../other', { op: 'read' }));
+  assert.deepEqual(await collaborate(session, project, version, { op: 'read' }), { notes: [] });
+});
+
+test('revision dialogs remain scoped during slow refresh and permission changes', async (t) => {
+  const { JSDOM } = require('jsdom');
+  const { readFileSync } = require('node:fs');
+  const { window } = new JSDOM('<div id="project-workspace"></div>', { runScripts: 'outside-only' });
+  t.after(() => window.close());
+  window.HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  window.HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+  };
+  window.glitnirProject = { graph, compare };
+  const version = { id: 'a'.repeat(64), state: 'current', title: 'First', num: 1 };
+  const snapshot = {
+    config: { 'lean-toolchain': 'v4', 'lake-manifest.json': '{"packages":[]}' },
+    files: [{ path: 'A.lean', source: 'rfl', claims: [claim('a', 1)] }],
+  };
+  const history = { owner: true, name: 'Demo', head: version.id, versions: [version] };
+  const response = (data) => ({ ok: true, json: async () => data });
+  window.fetch = async (url) =>
+    response(
+      url.endsWith('collaboration')
+        ? { role: 'owner', notes: [], readers: [] }
+        : url.endsWith('data')
+          ? history
+          : snapshot,
+    );
+  window.eval(readFileSync(require.resolve('../media/project-workspace.js'), 'utf8'));
+  const tick = () => new Promise((resolve) => setImmediate(resolve));
+  await tick();
+  const root = window.document.querySelector('div').shadowRoot;
+  const get = (selector) => root.querySelector(selector);
+  get('[data-action=access]').click();
+  const errors = [];
+  window.addEventListener('error', (e) => errors.push(e.message));
+  get('#role').dispatchEvent(new window.Event('change', { bubbles: true }));
+  assert.deepEqual(errors, []);
+  assert.equal(get('dialog').dataset.revision, version.id);
+  let resolve;
+  window.fetch = () =>
+    new Promise((done) => {
+      resolve = done;
+    });
+  get('[data-action=reload]').click();
+  assert.equal(get('main').inert, true);
+  assert.equal(get('dialog').open, false);
+  resolve({ ok: false });
+  await tick();
+  assert.equal(get('main').inert, false);
+  assert.equal(get('#role'), null);
+  assert.match(get('main').textContent, /unavailable/);
+});

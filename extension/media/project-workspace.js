@@ -61,26 +61,33 @@
       if (data.error) task.reject(Error());
       else task.resolve(data.value);
     });
-  async function load(version = '') {
+  async function load(version = '', action) {
     if (vscode)
       return new Promise((resolve, reject) => {
         const id = ++seq;
         pending.set(id, { resolve, reject });
-        vscode.postMessage({ seq: id, version });
+        vscode.postMessage({ seq: id, version, action });
         setTimeout(() => {
           if (pending.delete(id)) reject(Error());
         }, 35000);
       });
-    const result = await fetch(location.pathname + '/data' + (version ? '/' + version : ''), {
-      redirect: 'error',
-      cache: 'no-store',
-    });
+    const result = action
+      ? await fetch(location.pathname + '/' + version + '/collaboration', {
+          method: 'POST',
+          redirect: 'error',
+          cache: 'no-store',
+          body: new URLSearchParams({ ...action, csrf: host.dataset.csrf }),
+        })
+      : await fetch(location.pathname + '/data' + (version ? '/' + version : ''), {
+          redirect: 'error',
+          cache: 'no-store',
+        });
     if (!result.ok) throw Error();
     return result.json();
   }
   const cache = new Map();
   async function model(r) {
-    if (cache.has(r.id)) return cache.get(r.id);
+    if (history.owner && cache.has(r.id)) return cache.get(r.id);
     const m = graph(await load(r.id));
     if (cache.size >= 4) cache.delete(cache.keys().next().value);
     cache.set(r.id, m);
@@ -151,7 +158,7 @@
     <div><b>${m.affected.size}</b><small>Admission impact</small></div></div>
     <div class="between divide top"><small>Imported records · No independent verification</small>${btn('tab:1', 'History ' + icon('arrow'))}</div></section>
     <section class="card"><div class="head between"><h2>Files · R${r.num}</h2>${search('find', 'Find a claim')}</div>
-    <div class="list" id="list">${files(m)}</div></section></div>
+    <div class="list" id="list">${files(m)}</div></section>${revisionNotes(info, r)}</div>
     <div class="stack">${proposals
       .map(
         (
@@ -162,7 +169,7 @@
       )
       .join('')}
     ${environment(m)}<section class="card pad"><h3>${vscode ? 'Local files stay private' : 'Read only'}</h3>
-    <p>${vscode ? 'Use Glitnir: Share Lake Project Revision… to send saved files. Reviewing a revision never changes your checkout.' : 'Use Glitnir in VS Code to share saved Lake revisions. Only the project owner sees this history.'}</p></section></div></div>`;
+    <p>${vscode ? 'Use Glitnir: Share Lake Project Revision… to send saved files. Reviewing a revision never changes your checkout.' : 'Use Glitnir in VS Code to share saved Lake revisions. Access is granted separately for each revision.'}</p></section></div></div>`;
   }
   function timeline() {
     return (
@@ -170,7 +177,7 @@
       versions
         .map(
           (r) => `<div class="point"><section class="card pad">
-   <div class="between">${badge(r)}<small>${parent(r) ? 'Based on R' + parent(r).num : 'Initial snapshot'} · ${r.id.slice(0, 12)}</small></div>
+   <div class="between">${badge(r)}<small>${parent(r) ? 'Based on R' + parent(r).num : r.hidden_base ? 'Base not shared' : 'Initial snapshot'} · ${r.id.slice(0, 12)}</small></div>
    <h2>${esc(r.title)}</h2><p>${new Date(r.created * 1000).toLocaleString()}</p>
    <div class="between divide">${btn('open:' + r.num, 'Browse files')}${parent(r) || (current && r !== current) ? btn('review:' + r.num, 'Compare ' + icon('arrow')) : ''}</div>
    </section></div>`,
@@ -302,6 +309,7 @@
     );
   }
   function modal(title, body) {
+    dialog.dataset.revision = selected.id;
     dialog.innerHTML =
       '<div class="head between"><h2>' +
       esc(title) +
@@ -348,26 +356,123 @@
     input.oninput = () => (dialog.querySelector('.body').innerHTML = results(items, input.value));
     input.focus();
   }
+  function revisionNotes(info, r) {
+    if (!info) return '';
+    return `<section class="card pad"><div class="between"><h2>Research notes · R${r.num}</h2>${info.role === 'owner' ? btn('access', 'Manage access') : pill(info.role === 'note' ? 'Can add notes' : 'Read only')}</div>
+    ${
+      info.notes.length
+        ? info.notes
+            .slice()
+            .reverse()
+            .map((n, i) =>
+              btn(
+                'jump:' + (info.notes.length - 1 - i),
+                '<span><code>' +
+                  esc(n.claim) +
+                  '</code><small>' +
+                  esc(n.kind) +
+                  ' · ' +
+                  esc(n.author || 'Contributor') +
+                  '</small><span class="note-text">' +
+                  esc(n.text) +
+                  '</span></span>',
+                'file',
+              ),
+            )
+            .join('')
+        : '<p>Find a claim above to see its source and research notes.</p>'
+    }
+    </section>`;
+  }
+  function access() {
+    modal(
+      'Share R' + selected.num,
+      `<div class="pad stack"><p>Share all files, configuration and linked notes in this revision only. Readers can copy source and see the parent revision ID. Future revisions stay private.</p>
+   <label>GitHub username<input id="login" placeholder="@username" autocomplete="off"></label>
+   <select aria-label="Permission" id="role"><option value="read">Read only</option><option value="note">Can add notes</option></select>
+   ${btn('grant', 'Share revision', 'btn primary')}
+   ${info.readers.map((r, i) => '<div class="between"><b>' + esc(r.login || r.id) + '</b>' + esc(r.role === 'note' ? 'Can add notes' : 'Read only') + btn('revoke:' + i, 'Revoke') + '</div>').join('')}
+   <small role="alert"></small></div>`,
+    );
+  }
+  let info,
+    activeClaim,
+    privateNotes = [];
   function show(c) {
+    activeClaim = c;
+    privateNotes = [];
+    const r = right.claims.get(c.id) === c ? selected : base;
+    const here = r === selected && info;
+    const notes = here ? info.notes.filter((n) => n.path === c.path && n.claim === c.name) : [];
     modal(
       c.name,
-      '<div class="pad"><small>' +
-        esc(c.path) +
-        ' · L' +
-        c.start +
-        ' · Recorded ' +
-        esc(c.status) +
-        '</small><pre>' +
-        esc(c.text) +
-        '</pre></div>',
+      `<div class="pad stack"><small>R${r.num} · ${esc(c.path)} · L${c.start} · Recorded ${esc(c.status)}</small><pre>${esc(c.text)}</pre>
+    ${
+      here
+        ? `<h3>Research notes · ${notes.length}</h3>
+    ${notes.map((n) => '<article><small>' + esc(n.author || 'Contributor') + ' · ' + esc(n.kind) + '</small><p class="note-text">' + esc(n.text) + '</p></article>').join('')}
+    ${
+      info.role === 'read'
+        ? '<small>Read only</small>'
+        : `<small>Visible to everyone with access to R${r.num}. Notes stay on this revision.</small>
+    <select aria-label="Note type" id="kind">${['note', 'question', 'conjecture', 'counterexample', 'dead_end', 'reference'].map((k) => '<option value="' + k + '">' + k.replace('_', ' ') + '</option>').join('')}</select>
+    <textarea id="note" aria-label="Research note" rows="3" maxlength="600" placeholder="Add a research note…"></textarea>
+    <div class="between">${btn('note', 'Add note', 'btn primary')}${info.role === 'owner' ? btn('private', 'Link existing note') : ''}</div><div id="private"></div>`
+    }`
+        : '<small>Browse this revision to see its notes.</small>'
+    }<small role="alert"></small></div>`,
     );
+  }
+  async function act(key, i) {
+    if (!dialog.open || root.inert || dialog.dataset.revision !== selected.id) return;
+    const val = (id) => dialog.querySelector('#' + id).value.trim();
+    const r = selected,
+      target = activeClaim;
+    let action = { op: key };
+    if (key === 'grant') Object.assign(action, { login: val('login'), role: val('role') });
+    if (key === 'revoke') action.reader = info.readers[i].id;
+    if (key === 'link' || key === 'note') {
+      Object.assign(action, { claim: target.name, path: target.path });
+      if (key === 'note') Object.assign(action, { text: val('note'), kind: val('kind') });
+      else action.note_id = privateNotes[i].id;
+    }
+    const alert = dialog.querySelector('[role=alert]');
+    const controls = dialog.querySelectorAll('input,textarea,select,button:not([data-action=close])');
+    for (const control of controls) control.disabled = true;
+    alert.textContent = key === 'private' ? 'Loading…' : 'Saving…';
+    try {
+      const data = await load(r.id, action);
+      if (r !== selected || !alert.isConnected || !dialog.open) return;
+      if (key === 'private') {
+        privateNotes = data.private;
+        dialog.querySelector('#private').innerHTML = privateNotes.length
+          ? '<p>Linking shares this note with everyone on this revision.</p>' +
+            privateNotes
+              .map((n, j) => btn('link:' + j, 'Share ' + esc(n.kind) + ' · ' + esc(n.text), 'file'))
+              .join('')
+          : 'No private project notes found.';
+        return;
+      }
+      info = data;
+      render();
+      if (key === 'grant' || key === 'revoke') access();
+      else show(target);
+    } catch {
+      alert.textContent =
+        key === 'grant'
+          ? 'Check the GitHub username and linked Gimle account.'
+          : 'Could not save or load. Check your input and revision access.';
+    } finally {
+      for (const control of controls) control.disabled = false;
+      if (alert.textContent === 'Loading…') alert.textContent = '';
+    }
   }
   function render() {
     const nav = ['Workspace', 'History', 'Compare']
       .map((t, i) => btn('tab:' + i, icon(['folder', 'clock', 'compare'][i]) + t, tab === i ? 'on' : ''))
       .join('');
     root.innerHTML = `<div class="between crumb"><div class="row"><strong>∀</strong><b>Glitnir</b> / Projects</div>${btn('reload', 'Refresh')}</div>
-  <div class="between title"><div><h1>${esc(history.name)}</h1><p>${current ? 'Shared revision R' + current.num : 'No current revision'} · ${vscode ? 'VS Code' : 'Browser'} · Recorded results only</p></div>${badge(selected)}</div>
+  <div class="between title"><div><h1>${esc(history.name)}</h1><p>${current ? 'Shared revision R' + current.num : history.owner ? 'No current revision' : 'Shared with me'} · ${vscode ? 'VS Code' : 'Browser'} · Recorded results only</p></div>${badge(selected)}</div>
   <div class="tabs">${nav}</div>${tab === 2 ? comparison() : tab === 1 ? timeline() : warning(right) + workspace()}`;
     const input = root.querySelector('#find');
     if (input)
@@ -377,6 +482,10 @@
           : files(right));
   }
   function fail() {
+    cache.clear();
+    root.inert = false;
+    dialog.close();
+    dialog.replaceChildren();
     root.innerHTML =
       '<section class="card pad">Project unavailable. Check your sign-in and project access. ' +
       btn('reload', 'Retry') +
@@ -397,9 +506,18 @@
       );
       return;
     }
+    root.inert = true;
+    dialog.close();
+    dialog.replaceChildren();
     try {
-      const [target, origin] = await Promise.all([model(r), next === 2 ? model(b) : null]);
+      const [target, origin, details] = await Promise.all([
+        model(r),
+        next === 2 ? model(b) : null,
+        history.owner === undefined ? null : load(r.id, { op: 'read' }),
+      ]);
       if (token !== generation) return;
+      root.inert = false;
+      info = details;
       tab = next;
       selected = r;
       right = target;
@@ -414,14 +532,19 @@
   }
   async function init() {
     const token = ++generation;
+    root.inert = true;
+    dialog.close();
+    dialog.replaceChildren();
+    const keep = selected !== current ? selected?.id : null;
     try {
       const data = await load();
       if (token !== generation) return;
       cache.clear();
       history = data;
-      versions = data.versions.map((x, i) => ({ ...x, num: data.versions.length - i }));
+      versions = data.versions.map((x, i) => ({ ...x, num: x.num ?? data.versions.length - i }));
       current = versions.find((x) => x.id === data.head);
       if (!versions.length) {
+        root.inert = false;
         root.innerHTML =
           '<section class="card pad"><h1>' +
           esc(data.name) +
@@ -432,15 +555,15 @@
       }
       const focus = versions.find((x) => x.id === host.dataset.version);
       delete host.dataset.version;
-      selected = focus || current || versions[0];
-      base = selected.state.endsWith('conflict') ? current : parent(selected);
-      await go(focus && base ? 2 : 0);
+      const dest = focus || versions.find((r) => r.id === keep) || current || versions[0];
+      const origin = dest.state.endsWith('conflict') ? current : parent(dest);
+      await go(focus && origin ? 2 : 0, dest, origin || null);
     } catch {
       if (token === generation) fail();
     }
   }
   shadow.addEventListener('change', (e) => {
-    if (e.target.tagName === 'SELECT') {
+    if (e.target.id === 'From' || e.target.id === 'To') {
       const find = (id) => versions.find((x) => x.num === Number(root.querySelector('#' + id).value));
       go(2, find('To'), find('From'));
     }
@@ -452,6 +575,12 @@
       i = Number(value),
       c = changes[pick];
     const r = versions?.find((x) => x.num === i);
+    if (key === 'access') return access();
+    if (key === 'jump') {
+      const note = info.notes[i];
+      return show([...right.claims.values()].find((c) => c.name === note.claim && c.path === note.path));
+    }
+    if (['note', 'link', 'private', 'grant', 'revoke'].includes(key)) return act(key, i);
     if (key === 'reload') return init();
     if (key === 'close') return dialog.close();
     if (key === 'tab') return i === 0 ? go(0, current || versions[0], null) : go(i);

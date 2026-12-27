@@ -3,7 +3,7 @@ import * as vscode from 'vscode';
 
 import type { GimleWindow } from './odin-session';
 import { projectRoot } from './project-claims';
-import { captureProject, digest, projectRequest } from './project-version';
+import { captureProject, collaborate, invitations, digest, projectRequest } from './project-version';
 import { projects } from './share-project';
 
 export async function openWorkspace(
@@ -18,6 +18,7 @@ export async function openWorkspace(
   if (!session) return;
   const connected = () => session === gimle.current && vscode.workspace.isTrusted;
   const available = await projects(session);
+  if (!share) available.push(...(await invitations(session)));
   if (!available.length) throw Error('Create a project in Gimle first.');
   const project = await vscode.window.showQuickPick(available, {
     title: (share ? 'Share Lake project' : 'Open project workspace') + ' · ' + session.account.login,
@@ -131,7 +132,9 @@ export async function openWorkspace(
   web.onDidReceiveMessage(async (message) => {
     if (!connected() || typeof message?.version !== 'string' || !Number.isSafeInteger(message.seq)) return;
     try {
-      const value = await load(message.version);
+      const value = message.action
+        ? await collaborate(session, project.id, message.version, message.action)
+        : await load(message.version);
       if (connected() && panels.has(panel)) await web.postMessage({ seq: message.seq, value });
     } catch {
       if (panels.has(panel)) void web.postMessage({ seq: message.seq, error: true });
