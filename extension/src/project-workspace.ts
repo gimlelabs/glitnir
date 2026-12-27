@@ -1,0 +1,143 @@
+/** Shared project UI. Only native VS Code commands may read and upload local files. */
+import * as vscode from 'vscode';
+
+import type { GimleWindow } from './odin-session';
+import { projectRoot } from './project-claims';
+import { captureProject, digest, projectRequest } from './project-version';
+import { projects } from './share-project';
+
+export async function openWorkspace(
+  context: vscode.ExtensionContext,
+  gimle: GimleWindow,
+  panels: Set<vscode.WebviewPanel>,
+  media: vscode.Uri,
+  active: vscode.Uri | undefined,
+  share: boolean,
+) {
+  const session = gimle.current;
+  if (!session) return;
+  const connected = () => session === gimle.current && vscode.workspace.isTrusted;
+  const available = await projects(session);
+  if (!available.length) throw Error('Create a project in Gimle first.');
+  const project = await vscode.window.showQuickPick(available, {
+    title: (share ? 'Share Lake project' : 'Open project workspace') + ' · ' + session.account.login,
+    placeHolder: 'Choose a private Gimle project',
+  });
+  if (!project || !connected()) return;
+  const load = (id = '') => projectRequest(session, project.id, id);
+  const history = await load();
+  if (!connected()) return;
+  let focus = '';
+  if (share) {
+    const folder =
+      (active && vscode.workspace.getWorkspaceFolder(active)) ??
+      (vscode.workspace.workspaceFolders?.length === 1 ? vscode.workspace.workspaceFolders[0] : undefined);
+    if (!folder || folder.uri.scheme !== 'file')
+      throw Error('Open the Lake project folder and select a Lean file first.');
+    const root = await projectRoot(
+      folder.uri.fsPath,
+      active?.scheme === 'file' && active.fsPath.endsWith('.lean') ? active.fsPath : undefined,
+    );
+    const key = 'glitnir.projectBase.' + digest(JSON.stringify([root, session.origin, project.id]));
+    let base = context.workspaceState.get<string>(key) ?? null;
+    if (base !== history.head && history.head) {
+      const selection = await vscode.window.showQuickPick<vscode.QuickPickItem & { id: string }>(
+        history.versions
+          .map((r: { id: string; title: string }) => ({
+            label:
+              r.id.slice(0, 12) +
+              (base === r.id ? ' · Previous base' : r.id === history.head ? ' · Current' : ''),
+            description: r.title,
+            id: r.id,
+          }))
+          .sort((a: { id: string }, b: { id: string }) => Number(b.id === base) - Number(a.id === base)),
+        {
+          title: 'Which revision did these files start from?',
+          placeHolder: 'Choose the actual base or cancel to keep your work private.',
+        },
+      );
+      if (!selection || typeof selection === 'string') return;
+      base = selection.id;
+    }
+    const clean = () =>
+      connected() &&
+      !vscode.workspace.textDocuments.some(
+        (d) =>
+          d.isDirty && /(?:\.lean|lakefile\.toml|lean-toolchain|lake-manifest\.json)$/.test(d.uri.fsPath),
+      );
+    if (!clean()) throw Error('Save project edits before sharing.');
+    const snapshot = await captureProject(root);
+    const title = (
+      await vscode.window.showInputBox({
+        title: 'Describe this revision',
+        placeHolder: 'What changed?',
+        validateInput: (v) =>
+          !v.trim() || v.length > 120 ? 'Enter a title of 1–120 characters.' : undefined,
+      })
+    )?.trim();
+    if (!title || !clean()) return;
+    const stale = base !== history.head;
+    const action = stale ? 'Keep separate revision' : 'Share as current';
+    const options = stale ? [action] : [action, 'Save proposal'];
+    const choice = await vscode.window.showWarningMessage(
+      'Share ' + snapshot.files.length + ' Lean files with ' + project.label + '?',
+      {
+        modal: true,
+        detail:
+          session.account.login +
+          ' · ' +
+          session.origin +
+          '\nProject ' +
+          project.id +
+          '\n' +
+          root +
+          '\n\nSend saved Lean source, recorded claim checks, dependency names and Lake configuration. Inspect for private data first. No local files will change.' +
+          '\nBase ' +
+          (base?.slice(0, 12) ?? 'none') +
+          ' · Current ' +
+          (history.head?.slice(0, 12) ?? 'none') +
+          (stale
+            ? '\nThe shared project moved. Both revisions will be retained.'
+            : '\nIncomplete records and admissions stay separate.') +
+          '\n\n' +
+          [...Object.keys(snapshot.config), ...snapshot.files.map((f) => f.path)].join('\n'),
+      },
+      ...options,
+    );
+    if (!choice || !clean()) return;
+    const body = JSON.stringify({ ...snapshot, title, base, proposal: choice !== action });
+    if (JSON.stringify(snapshot) !== JSON.stringify(await captureProject(root)) || !clean())
+      throw Error('Saved project changed. Review it again.');
+    const receipt = await projectRequest(session, project.id, '', body);
+    if (!connected()) return;
+    focus = receipt.id;
+    if (receipt.head === focus) await context.workspaceState.update(key, focus);
+    else
+      void vscode.window.showInformationMessage(
+        'Saved separately · ' + receipt.state + '. The shared revision is unchanged.',
+      );
+  }
+  if (!connected()) return;
+  const panel = vscode.window.createWebviewPanel(
+    'glitnir.projectWorkspace',
+    'Glitnir · ' + project.label,
+    vscode.ViewColumn.Active,
+    { enableScripts: true, localResourceRoots: [media], retainContextWhenHidden: true },
+  );
+  panels.add(panel);
+  panel.onDidDispose(() => panels.delete(panel));
+  const web = panel.webview;
+  const asset = (name: string) => web.asWebviewUri(vscode.Uri.joinPath(media, name)).toString();
+  web.onDidReceiveMessage(async (message) => {
+    if (!connected() || typeof message?.version !== 'string' || !Number.isSafeInteger(message.seq)) return;
+    try {
+      const value = await load(message.version);
+      if (connected() && panels.has(panel)) await web.postMessage({ seq: message.seq, value });
+    } catch {
+      if (panels.has(panel)) void web.postMessage({ seq: message.seq, error: true });
+    }
+  });
+  web.html = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src ${web.cspSource}; style-src ${web.cspSource};">
+    <div id="project-workspace" data-version="${focus}" data-css="${asset('project-workspace.css')}">Loading project…</div>
+    <script src="${asset('project-model.js')}"></script><script src="${asset('project-workspace.js')}"></script>`;
+}

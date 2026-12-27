@@ -77,6 +77,16 @@
         "category": "Glitnir"
       },
       {
+        "command": "glitnir.projectWorkspace",
+        "title": "Open Project Workspace…",
+        "category": "Glitnir"
+      },
+      {
+        "command": "glitnir.shareProject",
+        "title": "Share Lake Project Revision…",
+        "category": "Glitnir"
+      },
+      {
         "command": "glitnir.shareNotebook",
         "title": "Share Notebook to Gimle…",
         "category": "Glitnir"

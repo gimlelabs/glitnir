@@ -26,6 +26,7 @@ import {Discussion, Receipt, requestDiscussion} from './discussion';
 import {readSaved} from './project-claims';
 import {projectInbox} from './inbox';
 import {downloadClaim, projectSite} from './claim-link';
+import {openWorkspace} from './project-workspace';
 import {shareNotebook} from './share-notebook';
 import {runChecks} from './project-recheck';
 import {GitHistory} from './git-history';
@@ -853,7 +854,7 @@ export function activate(context: vscode.ExtensionContext) {
       try { await searchProject(active, command === 'showClaimImpact'); }
       catch (error) { void vscode.window.showErrorMessage(String(error)); }
     })),
-    ...['glitnir.openSharedClaim','glitnir.projectDiscussions'].map(command=>vscode.commands.registerCommand(command,async()=>{
+    ...['glitnir.openSharedClaim','glitnir.projectDiscussions','glitnir.projectWorkspace','glitnir.shareProject'].map(command=>vscode.commands.registerCommand(command,async()=>{
       try {
         if (!vscode.workspace.isTrusted) throw new Error();
         if (!gimle.current) await restoreAccount();
@@ -867,6 +868,12 @@ export function activate(context: vscode.ExtensionContext) {
           const file = preview.uri.fsPath;
           await preview.odin.handle('signIn',path.dirname(file),file,dirty);
           announceLogin();
+        }
+        if (command === 'glitnir.projectWorkspace' || command === 'glitnir.shareProject') {
+          const active = [...previews.values()].find(item=>item.panel.active)?.uri ?? vscode.window.activeTextEditor?.document.uri;
+          try { await openWorkspace(context,gimle,inboxes,media,active,command==='glitnir.shareProject'); }
+          catch (error) { void vscode.window.showErrorMessage(error instanceof Error ? error.message : 'Project unavailable.'); }
+          return;
         }
         if (command === 'glitnir.projectDiscussions') {
           await projectInbox(gimle,inboxes,pickers);
