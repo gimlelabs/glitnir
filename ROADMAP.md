@@ -25,9 +25,9 @@ The first fixture asks whether a continuous bounded function on the half-open un
 
 Connect each research project to versioned Lake sources, toolchains and resolved dependencies. Link questions, notes, failed attempts, counterexamples and decisions to the relevant claims. Keep local drafts and personal review state separate. Demonstrate a colleague sharing a new proof and the browser reopening it without copying code. Preserve both changes if the shared head moves.
 
-- [x] Share saved Lake projects from VS Code with explicit confirmation. Browse files, claims and configuration in both hosts. Project history remains private to its owner.
+- [x] Share saved Lake projects from VS Code with explicit confirmation. Browse files, claims and configuration in both hosts. By default only the owner can see project history.
 - [x] Compare immutable revisions, surface recorded admissions and trace downstream claims. Preserve concurrent edits separately without writing to the local checkout.
-- [ ] Extend project access to collaborators separately from existing single-notebook permissions. Connect research notes to these revisions.
+- [x] Grant read or note-writing access to individual project revisions separately from single-notebook permissions. Link research notes to a recorded claim by revision, file and declaration. Keep private notes separate until explicitly linked.
 
 ## 2.4 · Odin edits and Glitnir Verify
 

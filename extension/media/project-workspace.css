@@ -679,3 +679,23 @@ pre {
 main {
   padding-bottom: 32px;
 }
+dialog label input,
+textarea {
+  display: block;
+  width: 100%;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--ink);
+  background: white;
+  font: inherit;
+}
+.note-text {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin-top: 6px;
+}
+[role='alert'] {
+  color: var(--red);
+}
