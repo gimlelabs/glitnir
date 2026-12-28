@@ -208,7 +208,12 @@
     let alerts = '';
     if (n)
       alerts += `<div class="alert bad">${icon('warn')}<div><b>Admission affects ${n} recorded claims</b><div>${m.direct.size} with explicit admission text · ${n - m.direct.size} additional claims at risk</div></div>${btn('affected', 'View impact ' + icon('arrow'))}</div>`;
-    if (m.partial)
+    if (m.missingStatements)
+      alerts += '<div class="alert bad">Missing statement fingerprints · ' + m.missingStatements + '</div>';
+    if (m.unexpected.size)
+      alerts +=
+        '<div class="alert bad">Nonstandard axioms · ' + [...m.unexpected].map(esc).join(', ') + '</div>';
+    if (m.incompleteRecords)
       alerts += '<div class="alert bad">Incomplete or stale claim records. Impact may be incomplete.</div>';
     const known = new Set([...m.direct].map((id) => m.claims.get(id).path));
     const suspect = m.warnings.filter((path) => !known.has(path));
@@ -264,6 +269,40 @@
     if (last) html += line(next[next.length - last], next.length - last + startB, '', '');
     return '<div class="diff">' + html + '</div>';
   }
+  function additions(before, after) {
+    const known = new Set(before);
+    return after.filter((name) => !known.has(name));
+  }
+
+  function dependencyDelta(c) {
+    if (!c.a || !c.b) return '';
+    const added = additions(c.a.uses, c.b.uses);
+    const removed = additions(c.b.uses, c.a.uses);
+    return (
+      (added.length ? '<br>Added dependencies · ' + added.map(esc).join(', ') : '') +
+      (removed.length ? '<br>Removed dependencies · ' + removed.map(esc).join(', ') : '')
+    );
+  }
+
+  function newAssumptions() {
+    const names = new Set();
+    let count = 0;
+    for (const { a, b } of changes) {
+      if (!a || !b) continue;
+      const added = additions(a.axioms, b.axioms).filter((name) => name !== 'sorryAx');
+      if (added.length) count++;
+      for (const name of added) names.add(name);
+    }
+    return count
+      ? '<p class="assumptions"><strong>Newly recorded axioms</strong> · ' +
+          [...names].map(esc).join(', ') +
+          ' across ' +
+          count +
+          (count === 1 ? ' claim' : ' claims') +
+          '</p>'
+      : '';
+  }
+
   function comparison() {
     const m = right,
       c = changes[pick];
@@ -274,7 +313,7 @@
       ...new Set([...Object.keys(left.snapshot.config), ...Object.keys(m.snapshot.config)]),
     ].filter((k) => left.snapshot.config[k] !== m.snapshot.config[k]);
     const conflict = selected.state.endsWith('conflict');
-    const filters = `<div class="between"><div class="row">${choose('From', base)} → ${choose('To', selected)}</div>
+    const filters = `<div class="between"><div class="row revisions">${choose('From', base)} → ${choose('To', selected)}</div>
    <span class="muted">${changedFiles.length} changed file${changedFiles.length === 1 ? '' : 's'} · ${config.length ? 'Lake inputs changed' : 'Lake inputs unchanged'}</span></div>
    <div class="top"></div>${conflict ? '<div class="alert bad">Conflict · R' + selected.num + ' was saved separately. Your checkout and the shared head are intact.' + (parent(selected) ? btn('parent', 'Compare with base') : '') + '</div>' : ''}${warning(m)}
    ${config.length ? '<div class="alert bad">' + btn('config', 'Review changed inputs · ' + config.map(esc).join(', ')) + '</div>' : ''}`;
@@ -290,9 +329,9 @@
           : diff(from, to, c.a?.start, c.b?.start);
       const info = (x) =>
         x ? esc(x.status) + ' · ' + (x.axioms.map(esc).join(', ') || 'No recorded axioms') : 'No record';
-      details = `<section class="card"><div class="head between"><h2>${esc(item.name)}</h2>${pill(c.same ? 'Same recorded statement' : c.kind, c.risk ? 'bad' : '')}</div>
-    ${content}<div class="head divide"><small>R${base.num} · ${info(c.a)}<br>R${selected.num} · ${info(c.b)}</small></div>
-    <div class="head between"><span>${esc(item.path)} · L${item.start}</span>${btn('source', 'View source ' + icon('arrow'))}</div></section>
+      details = `<section class="card" tabindex="-1" id="change-detail" aria-label="Selected change"><div class="head between"><h2>${esc(item.name)}</h2>${pill(c.risk ? (m.direct.has(c.id) ? 'Admission' : 'Admission risk') : c.same ? 'Same recorded statement' : c.kind, c.risk ? 'bad' : '')}</div>
+    ${content}<div class="head divide"><small>R${base.num} · ${info(c.a)}<br>R${selected.num} · ${info(c.b)}${dependencyDelta(c)}</small></div>
+    <div class="head between">${btn('back-to-changes', 'Back to changes')}<span>${esc(item.path)} · L${item.start}</span>${btn('source', 'View source ' + icon('arrow'))}</div></section>
     <section class="card pad"><div class="between"><h2>Dependency impact</h2>${btn('impact', 'Inspect ' + affected.length + ' ' + icon('arrow'))}</div>
     <p>${affected.length} other ${affected.length === 1 ? 'claim depends' : 'claims depend'} on this declaration in R${c.b ? selected.num : base.num}.</p>
     <div class="row path">${affected
@@ -300,11 +339,12 @@
       .map((x, i) => btn('related:' + i, esc(x.name), 'pill'))
       .join('')}</div></section>`;
     }
+    const edited = changes.filter((change) => change.a?.text !== change.b?.text).length;
     return (
       filters +
       reviewBox() +
       `<div class="grid comp"><div class="stack"><section class="card">
-   <div class="head"><h3>Changes · ${changes.length}</h3><small>${changes.filter((x) => x.a?.text !== x.b?.text).length} with source changes</small></div>
+   <div class="head"><h3>Changes · ${changes.length}</h3><small>Source edits · ${edited}</small>${c ? btn('selected-change', 'View selected change') : ''}</div>
    <div class="scroll">${changes.map((x, i) => btn('pick:' + i, icon(x.risk ? 'warn' : 'edit') + '<span><code>' + esc((x.b || x.a).name) + '</code><small>' + x.kind + (x.risk && !m.direct.has(x.id) ? ' · Admission risk' : '') + '</small></span>', 'entry ' + (pick === i ? 'active ' : '') + (x.risk ? 'warn' : ''))).join('')}</div></section>
    <section class="card"><div class="head"><h3>Changed files</h3></div><div class="scroll">${changedFiles.map((name, i) => btn('diff:' + i, esc(name), 'file')).join('')}</div></section></div>
    <div class="stack">${details || '<div class="card pad">No changed claim records. Review any source or Lake changes separately.</div>'}</div></div>`
@@ -320,6 +360,7 @@
       '</button></div>' +
       body;
     if (!dialog.open) dialog.showModal();
+    else dialog.querySelector('[data-action="close"]').focus();
   }
   function results(items, q, inside = true) {
     const matches = items.filter((c) =>
@@ -372,7 +413,7 @@
                 '<span><code>' +
                   esc(n.claim) +
                   '</code><small>' +
-                  esc(n.kind) +
+                  esc(kinds[n.kind] || n.kind) +
                   ' · ' +
                   esc(n.author || 'Contributor') +
                   '</small><span class="note-text">' +
@@ -412,12 +453,12 @@
     ${
       here
         ? `<h3>Research notes · ${notes.length}</h3>
-    ${notes.map((n) => '<article><small>' + esc(n.author || 'Contributor') + ' · ' + esc(n.kind) + '</small><p class="note-text">' + esc(n.text) + '</p></article>').join('')}
+    ${notes.map((n) => '<article><small>' + esc(n.author || 'Contributor') + ' · ' + esc(kinds[n.kind] || n.kind) + '</small><p class="note-text">' + esc(n.text) + '</p></article>').join('')}
     ${
       ['read', 'submitted'].includes(info.role)
         ? '<small>Read only</small>'
         : `<small>Visible to everyone with access to R${r.num}. Notes stay on this revision.</small>
-    <select aria-label="Note type" id="kind">${['note', 'question', 'conjecture', 'counterexample', 'dead_end', 'reference'].map((k) => '<option value="' + k + '">' + k.replace('_', ' ') + '</option>').join('')}</select>
+    <select aria-label="Note type" id="kind">${['note', 'question', 'conjecture', 'counterexample', 'dead_end', 'reference'].map((k) => '<option value="' + k + '">' + kinds[k] + '</option>').join('')}</select>
     <textarea id="note" aria-label="Research note" rows="3" maxlength="600" placeholder="Add a research note…"></textarea>
     <div class="between">${btn('note', 'Add note', 'btn primary')}${info.role === 'owner' ? btn('private', 'Link existing note') : ''}</div><div id="private"></div>`
     }`
@@ -463,7 +504,9 @@
         dialog.querySelector('#private').innerHTML = privateNotes.length
           ? '<p>Linking shares this note with everyone on this revision.</p>' +
             privateNotes
-              .map((n, j) => btn('link:' + j, 'Share ' + esc(n.kind) + ' · ' + esc(n.text), 'file'))
+              .map((n, j) =>
+                btn('link:' + j, 'Share ' + esc(kinds[n.kind] || n.kind) + ' · ' + esc(n.text), 'file'),
+              )
               .join('')
           : 'No private project notes found.';
         return;
@@ -541,7 +584,9 @@
     if (!s) return '';
     const claim = changes[pick]?.b;
     const reviewing = parent(selected) === base && claim?.path === s.path && claim?.name === s.claim;
-    const canAccept = selected.state === 'proposal' && parent(selected) === current && current === base;
+    const safe = !right.partial && !right.affected.size && !right.warnings.length;
+    const canAccept =
+      safe && selected.state === 'proposal' && parent(selected) === current && current === base;
     const actions = s.decision
       ? pill(s.decision === 'accept' ? 'Accepted' : 'Declined')
       : history.owner && !reviewing && parent(selected)
@@ -551,13 +596,13 @@
             (canAccept ? btn('approve', 'Accept proof', 'btn primary') : '')
           : '';
     return `<section class="card pad review-box"><div class="between"><div><small>Proof proposal · ${esc(s.author || 'Contributor')}</small><h2>${esc(s.claim)}</h2></div><div class="row">${actions}</div></div>
-    <p>${s.decision ? esc(s.reason) : selected.state === 'proposal' ? 'Review the proof and recorded assumptions. ' + (changes.length > 1 ? 'Other changed records · ' + (changes.length - 1) + '. ' : '') + 'No independent verification.' : 'This proposal cannot advance the shared revision.'}</p></section>`;
+    <p>${s.decision ? esc(s.reason) : safe && selected.state === 'proposal' ? 'Review the proof and assumptions. ' + (changes.length > 1 ? 'Other changed records · ' + (changes.length - 1) + '. ' : '') + 'No independent verification.' : 'This proposal cannot advance the shared revision.'}</p>${parent(selected) === base ? newAssumptions() : ''}</section>`;
   }
   function decision(accept) {
     const label = accept ? 'Accept proof' : 'Decline proposal';
     modal(
       label + ' · R' + selected.num,
-      `<div class="pad stack"><strong>${esc(selected.submission.claim)}</strong>
+      `<div class="pad stack"><strong>${esc(selected.submission.claim)}</strong>${accept ? newAssumptions() : ''}
       <p>${accept ? 'This makes R' + selected.num + ' current for the whole project. It does not update local files or independently verify the proof.' : 'The proposal will remain in history.'} Your reason will be visible with this proposal.</p>
       <textarea id="reason" aria-label="Decision reason" maxlength="600" placeholder="Why are you making this decision?" rows="3"></textarea>
       ${btn(accept ? 'accept' : 'reject', label, 'btn primary')}<small role="alert"></small></div>`,
@@ -570,8 +615,10 @@
       )
       .join('');
     root.innerHTML = `<div class="between crumb"><div class="row"><strong>∀</strong><b>Glitnir</b> / Projects</div>${btn('reload', 'Refresh')}</div>
-  <div class="between title"><div><h1>${esc(history.name)}</h1><p>${current ? 'Shared revision R' + current.num : history.owner ? 'No current revision' : 'Shared with me'} · ${vscode ? 'VS Code' : 'Browser'} · Recorded results only</p></div>${badge(selected)}</div>
+  <div class="between title"><div><h1>${esc(history.name)}</h1><p>${current ? 'Shared revision R' + current.num : history.owner ? 'No current revision' : 'Shared with me'} · ${vscode ? 'VS Code' : 'Browser'} · Recorded results only</p></div>${tab === 0 || tab === 2 ? badge(selected) : ''}</div>
   <div class="tabs">${nav}</div>${tab === 3 ? memoryPage() : tab === 2 ? comparison() : tab === 1 ? timeline() : warning(right) + workspace()}`;
+    root.querySelector('.tabs .on').setAttribute('aria-current', 'page');
+    root.querySelector('.entry.active')?.setAttribute('aria-current', 'true');
     if (tab === 3) {
       const search = root.querySelector('#memorySearch'),
         filter = root.querySelector('#memoryKind');
@@ -604,7 +651,7 @@
       btn('reload', 'Retry') +
       '</section>';
   }
-  async function go(next, r = selected, b = base) {
+  async function go(next, r = selected, b = base, focus = '.tabs .on') {
     const token = ++generation;
     if (next === 2 && b === r) {
       modal('Compare revisions', '<p class="pad">Choose two different revisions.</p>');
@@ -644,6 +691,7 @@
         ),
       );
       render();
+      if (focus) root.querySelector(focus)?.focus();
     } catch {
       if (token === generation) fail();
     }
@@ -653,6 +701,7 @@
     root.inert = true;
     dialog.close();
     dialog.replaceChildren();
+    const restoreFocus = !!selected;
     const keep = selected !== current ? selected?.id : null;
     try {
       const data = await load();
@@ -675,7 +724,7 @@
       delete host.dataset.version;
       const dest = focus || versions.find((r) => r.id === keep) || current || versions[0];
       const origin = dest.state.endsWith('conflict') ? current : parent(dest);
-      await go(focus && origin ? 2 : nextTab, dest, origin || null);
+      await go(focus && origin ? 2 : nextTab, dest, origin || null, restoreFocus ? '.tabs .on' : null);
     } catch {
       if (token === generation) fail();
     }
@@ -683,7 +732,7 @@
   shadow.addEventListener('change', (e) => {
     if (e.target.id === 'From' || e.target.id === 'To') {
       const find = (id) => versions.find((x) => x.num === Number(root.querySelector('#' + id).value));
-      go(2, find('To'), find('From'));
+      go(2, find('To'), find('From'), '#' + e.target.id);
     }
   });
   shadow.addEventListener('click', (e) => {
@@ -709,12 +758,14 @@
     if (key === 'open') return go(0, r, parent(r) || null);
     if (key === 'review') return go(2, r, r.state.endsWith('conflict') ? current : parent(r) || null);
     if (key === 'parent') return go(2, selected, parent(selected));
+    if (key === 'back-to-changes') return root.querySelector('.entry.active').focus();
+    if (key === 'selected-change') return root.querySelector('#change-detail').focus();
     if (key === 'pick') {
       const pos = root.querySelector('.scroll').scrollTop;
       pick = i;
       render();
       root.querySelector('.scroll').scrollTop = pos;
-      root.querySelector('.active').focus({ preventScroll: true });
+      root.querySelector('#change-detail').focus();
       return;
     }
     if (key === 'file') {

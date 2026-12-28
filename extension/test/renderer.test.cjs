@@ -9442,3 +9442,36 @@ test('a saved reader offers source and safe image placeholders without live cont
     assert.equal(loads,0);
   } finally {w.close();}
 });
+
+test('Review keeps theorem search focus through freshness updates and explains an empty queue', async () => {
+  const current = projectNotebook();
+  current.project_claims[1].status = 'checked';
+  current.project_claims[1].axioms = [];
+  current.cells[4].text = current.cells[4].text.replace('sorry', 'positivity');
+  const w = await renderSnapshot(current), d = w.document;
+  const tick = () => new Promise(resolve => setTimeout(resolve, 20));
+  try {
+    w.glitnirHost.reviewPoint = async () => ({current, token:'same'});
+    d.querySelector('[data-mode=review]').click();
+    await tick();
+    const tab = d.querySelector('#review-tab'), input = tab.querySelector('input');
+    input.focus();
+    input.value = 'k_pos';
+    input.setSelectionRange(1, 3);
+    input.dispatchEvent(new w.Event('input'));
+    w.glitnirWorkbench.UI.data.preview.freshness = {status:'checking'};
+    w.glitnirWorkbench.renderReview(true);
+    await tick();
+    const refreshed = tab.querySelector('input');
+    assert.equal(d.activeElement, refreshed);
+    assert.deepEqual([refreshed.value, refreshed.selectionStart, refreshed.selectionEnd], ['k_pos',1,3]);
+    assert.match(tab.querySelector('.review-list').textContent, /Demo.k_pos/);
+    refreshed.value = '';
+    refreshed.dispatchEvent(new w.Event('input'));
+    assert.doesNotMatch(tab.textContent, /0 of 0 reviewed/);
+    assert.match(tab.querySelector('.review-list').textContent, /Set baseline/);
+    refreshed.value = 'absent';
+    refreshed.dispatchEvent(new w.Event('input'));
+    assert.match(tab.querySelector('.review-list').textContent, /No matching theorems/);
+  } finally { w.close(); }
+});

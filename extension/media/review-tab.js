@@ -255,7 +255,10 @@
       populate();
       list.append(group);
     });
-    if (!entries.length) list.textContent = 'No matching changes';
+    if (!entries.length) {
+      list.textContent = query ? 'No matching theorems or changes.' :
+        model.hasBaseline ? 'No changes to review.' : 'Choose Review options → Set baseline to compare future edits.';
+    }
     list.scrollTop = scroll;
     const active = list.querySelector('[aria-current=true]');
     if (active && (active.offsetTop < scroll || active.offsetTop + active.offsetHeight > scroll + list.clientHeight)) {
@@ -272,7 +275,9 @@
       next.disabled = !unread;
       next.onclick = () => select(unread.name);
     }
-    find('.progress-count').textContent = reviewed.size + ' of ' + model.ordered.length + ' reviewed';
+    const count = find('.progress-count');
+    count.hidden = !model.ordered.length;
+    count.textContent = count.hidden ? '' : reviewed.size + ' of ' + model.ordered.length + ' reviewed';
   }
 
   // Keep notes in this preview only. Require confirmation after an evidence change.
@@ -1192,6 +1197,9 @@
     const id = ++request;
     const optionFocus = ['.review-options summary','[data-save]','[data-export-review]']
       .find(selector=>document.activeElement === find(selector));
+    const search = find('.review-layout input[type=search]');
+    const selection = action === 'read' && search && document.activeElement === search &&
+      [search.selectionStart, search.selectionEnd, search.selectionDirection];
     const editing = find('[data-note]');
     const restoreNote = editing && document.activeElement === editing && action === 'read';
     const openNote = editing && !find('.feedback-panel').hidden && action === 'read';
@@ -1247,6 +1255,10 @@
           find('article').prepend(note);
         }
         (find('[data-impact]') || find('article h2') || find('input')).focus();
+      } else if (selection && !tab.hidden && !dirty && document.activeElement === document.body) {
+        const input = find('.review-layout input[type=search]');
+        input.focus({preventScroll:true});
+        input.setSelectionRange(...selection);
       } else if (optionFocus && !tab.hidden && document.activeElement === document.body) {
         (find(optionFocus + ':enabled') || find('.review-options summary')).focus({preventScroll:true});
       } else if (name && !writingGoal) find('[data-pin]')?.focus();
