@@ -8966,6 +8966,11 @@ test('cancel only a pending review, retry and show the verified saved result',as
     await click('[data-mode=review]');
     await click('[data-odin-open]');
     await click('[data-review-proof]');
+    let completeRead;
+    const read = w.glitnirHost.reviewPoint;
+    w.glitnirHost.reviewPoint = () => new Promise(resolve => { completeRead = resolve; });
+    w.glitnirWorkbench.UI.data.preview.freshness = {status:'checking'};
+    w.glitnirWorkbench.renderReview(true);
     await click('[data-proof=cancel]');
     const panel=d.querySelector('.odin-run');
     assert.equal(panel.querySelector("[data-proof=cancel]"),null);
@@ -8973,8 +8978,19 @@ test('cancel only a pending review, retry and show the verified saved result',as
     await new Promise(resolve=>setTimeout(resolve,45));
     assert.match(panel.textContent,/Review cancelled/);
     assert.equal(panel.querySelector('[data-proof=apply]'),null);
+    w.glitnirHost.reviewPoint = read;
+    completeRead(await read());
+    await new Promise(resolve=>setTimeout(resolve,30));
     await click('[data-proof=review]');
     assert.equal(panel.querySelector('[data-proof=cancel]'),null);
+    w.glitnirHost.reviewPoint = () => new Promise(resolve => { completeRead = resolve; });
+    w.glitnirWorkbench.UI.data.preview.freshness = {status:'unknown'};
+    w.glitnirWorkbench.renderReview(true);
+    assert.equal(d.querySelector('[data-proof=apply]').disabled, true);
+    w.glitnirHost.reviewPoint = read;
+    completeRead(await read());
+    await new Promise(resolve=>setTimeout(resolve,30));
+    assert.equal(d.querySelector('[data-proof=apply]').disabled, false);
     await click('[data-proof=apply]');
     assert.match(d.querySelector('.odin-run').textContent,/263 claims checked.*1 admission removed.*1 protected theorem preserved/);
     assert.ok(d.querySelector('[data-proof=undo]'));
@@ -9473,5 +9489,93 @@ test('Review keeps theorem search focus through freshness updates and explains a
     refreshed.value = 'absent';
     refreshed.dispatchEvent(new w.Event('input'));
     assert.match(tab.querySelector('.review-list').textContent, /No matching theorems/);
+  } finally { w.close(); }
+});
+
+test('Review stays navigable while a slow refresh guards evidence changes', async () => {
+  const current = projectNotebook(), w = await renderSnapshot(current), d = w.document;
+  const tab = d.querySelector('#review-tab'), wb = w.glitnirWorkbench;
+  const tick = () => new Promise(resolve => setTimeout(resolve, 20));
+  const pending = [], writes = [];
+  const data = {current, token:'same', comparisonId:'same'};
+  try {
+    w.glitnirHost.reviewPoint = async () => data;
+    d.querySelector('[data-mode=review]').click();
+    await tick();
+    w.glitnirHost.reviewPoint = action => {
+      if (action !== 'read') writes.push(action);
+      return new Promise(resolve => pending.push(resolve));
+    };
+    const refresh = status => {
+      wb.UI.data.preview.freshness = {status};
+      wb.renderReview(true);
+    };
+    const input = tab.querySelector('input[type=search]');
+    input.focus();
+    refresh('checking');
+    assert.equal(tab.inert, false);
+    input.value = 'k_pos';
+    input.dispatchEvent(new w.Event('input'));
+    tab.querySelector('.review-row').click();
+    assert.match(tab.querySelector('article h2').textContent, /Demo.k_pos/);
+    assert.ok(!tab.querySelector('[data-jump]').disabled);
+    tab.querySelector('[data-save]').click();
+    assert.deepEqual(writes, []);
+    refresh('unknown');
+    pending.shift()(data);
+    await tick();
+    assert.equal(tab.inert, false);
+    tab.querySelector('[data-save]').click();
+    assert.deepEqual(writes, []);
+    input.focus();
+    input.setSelectionRange(2, 4);
+    pending.shift()(data);
+    await tick();
+    const refreshed = tab.querySelector('input[type=search]');
+    assert.equal(d.activeElement, refreshed);
+    assert.deepEqual([refreshed.value, refreshed.selectionStart, refreshed.selectionEnd], ['k_pos',2,4]);
+    assert.match(tab.querySelector('article h2').textContent, /Demo.k_pos/);
+    assert.equal(tab.querySelector('[data-save]').disabled, false);
+    wb.UI.data.sha256 = 'b'.repeat(64);
+    refresh('checking');
+    assert.equal(tab.inert, true);
+    w.dispatchEvent(new w.MessageEvent('message', {data:{type:'editorState',dirty:true}}));
+    pending.shift()(data);
+    await tick();
+    assert.equal(tab.inert, true);
+  } finally { w.close(); }
+});
+
+test('Review keeps unfiltered navigation and pending impact across freshness changes', async () => {
+  const current = projectNotebook(), w = await renderSnapshot(current), d = w.document;
+  const tab = d.querySelector('#review-tab'), wb = w.glitnirWorkbench;
+  const tick = () => new Promise(resolve => setTimeout(resolve, 20));
+  const data = {current, pins:[{name:'Demo.k_pos'}], comparisonId:'initial'};
+  let finish, impact;
+  try {
+    w.glitnirHost.reviewPoint = async () => data;
+    d.querySelector('[data-mode=review]').click();
+    await tick();
+    w.glitnirHost.reviewPoint = () => new Promise(resolve => { finish = resolve; });
+    w.glitnirHost.projectImpact = () => new Promise(resolve => { impact = resolve; });
+    const row = () => tab.querySelector('.review-row[data-claim="Demo.k_pos"]');
+    wb.UI.data.preview.freshness = {status:'checking'};
+    wb.renderReview(true);
+    row().click();
+    row().focus();
+    tab.querySelector('.review-list').scrollTop = 42;
+    finish({...data,comparisonId:'checking'});
+    await tick();
+    assert.equal(d.activeElement, row());
+    assert.equal(tab.querySelector('.review-list').scrollTop, 42);
+    assert.match(tab.querySelector('article h2').textContent, /Demo.k_pos/);
+    wb.UI.data.preview.freshness = {status:'unknown'};
+    wb.renderReview(true);
+    tab.querySelector('[data-impact]').click();
+    finish({...data,comparisonId:'unverified'});
+    await tick();
+    impact({token:'test', direct:0, indirect:0, edges:[], nodes:[{name:'Demo.k_pos',file:'Demo.lean',distance:0,line:11}]});
+    await tick();
+    assert.match(d.querySelector('.impact-summary').textContent, /Demo.k_pos.*Back to Review/s);
   } finally { w.close(); }
 });
