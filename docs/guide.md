@@ -258,6 +258,17 @@ In the browser, choose **Discuss claim** in the inspector to start a conversatio
 
 The shared view shows saved results. Run a fresh check on the local project in VS Code. See [discussion history and access across revisions](../web/README.md#project-discussions).
 
+## Propose and review a proof
+
+1. The owner runs **Glitnir: Share Lake Project Revision…** in VS Code. In the workspace, choose **Manage access**, enter a GitHub username and select **Can propose proofs and add notes**.
+2. Starting with a local copy of that revision, edit one theorem or lemma with a `by` proof. Keep the statement, other declarations and Lake inputs unchanged. Save and check the project.
+3. Run **Glitnir: Share Lake Project Revision…**, choose the shared project and the revision you started from. Review the file list before choosing **Submit proof proposal**. This sends the whole saved snapshot.
+4. The owner opens **Glitnir: Open Project Workspace…** or the project in Gimle. Choose **Review revision** and inspect the proof, assumptions and dependent claims. **Accept proof** updates the shared revision. **Decline** preserves the proposal in history. Both decisions require a reason. Neither changes local files or independently verifies the proof.
+
+If the shared project has moved, compare both versions and submit your edit against the new base. Blocked proposals need a new check and a fresh submission.
+
+Open **Memory** to search questions, failed attempts, counterexamples and decisions across revisions you can access. Select an entry to revisit its claim or proof comparison. Decision reasons are shared with the proposer. Notes stay on the revision where they were added.
+
 ## Export and history
 
 **More → Export HTML** writes a self-contained snapshot with its saved Lean

@@ -699,3 +699,21 @@ textarea {
 [role='alert'] {
   color: var(--red);
 }
+.review-box {
+  margin-bottom: 16px;
+}
+#records button {
+  text-align: left;
+}
+#records code {
+  margin-left: 8px;
+}
+#records small {
+  display: block;
+  margin-top: 5px;
+}
+.tabs,
+.head.between,
+.review-box .between {
+  flex-wrap: wrap;
+}

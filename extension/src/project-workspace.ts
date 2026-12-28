@@ -18,7 +18,7 @@ export async function openWorkspace(
   if (!session) return;
   const connected = () => session === gimle.current && vscode.workspace.isTrusted;
   const available = await projects(session);
-  if (!share) available.push(...(await invitations(session)));
+  available.push(...(await invitations(session)));
   if (!available.length) throw Error('Create a project in Gimle first.');
   const project = await vscode.window.showQuickPick(available, {
     title: (share ? 'Share Lake project' : 'Open project workspace') + ' · ' + session.account.login,
@@ -41,7 +41,23 @@ export async function openWorkspace(
     );
     const key = 'glitnir.projectBase.' + digest(JSON.stringify([root, session.origin, project.id]));
     let base = context.workspaceState.get<string>(key) ?? null;
-    if (base !== history.head && history.head) {
+    const proposing = history.owner === false;
+    if (proposing) {
+      const choices = history.versions
+        .filter((v: { role: string }) => v.role === 'propose')
+        .map((v: { id: string; title: string; num: number }) => ({
+          label: 'R' + v.num + ' · ' + v.title,
+          description: v.id.slice(0, 12),
+          id: v.id,
+        }));
+      if (!choices.length) throw Error('Ask the project owner for permission to propose proofs.');
+      const selected = await vscode.window.showQuickPick<vscode.QuickPickItem & { id: string }>(choices, {
+        title: 'Which revision did you edit?',
+        placeHolder: 'Choose the base of your proof proposal',
+      });
+      if (!selected || typeof selected === 'string') return;
+      base = selected.id;
+    } else if (base !== history.head && history.head) {
       const selection = await vscode.window.showQuickPick<vscode.QuickPickItem & { id: string }>(
         history.versions
           .map((r: { id: string; title: string }) => ({
@@ -78,8 +94,12 @@ export async function openWorkspace(
     )?.trim();
     if (!title || !clean()) return;
     const stale = base !== history.head;
-    const action = stale ? 'Keep separate revision' : 'Share as current';
-    const options = stale ? [action] : [action, 'Save proposal'];
+    const action = proposing
+      ? 'Submit proof proposal'
+      : stale
+        ? 'Keep separate revision'
+        : 'Share as current';
+    const options = proposing || stale ? [action] : [action, 'Save proposal'];
     const choice = await vscode.window.showWarningMessage(
       'Share ' + snapshot.files.length + ' Lean files with ' + project.label + '?',
       {
@@ -97,23 +117,25 @@ export async function openWorkspace(
           (base?.slice(0, 12) ?? 'none') +
           ' · Current ' +
           (history.head?.slice(0, 12) ?? 'none') +
-          (stale
-            ? '\nThe shared project moved. Both revisions will be retained.'
-            : '\nIncomplete records and admissions stay separate.') +
+          (proposing
+            ? '\nOnly one tactic proof may change. The owner will review the entire snapshot.'
+            : stale
+              ? '\nThe shared project moved. Both revisions will be retained.'
+              : '\nIncomplete records and admissions stay separate.') +
           '\n\n' +
           [...Object.keys(snapshot.config), ...snapshot.files.map((f) => f.path)].join('\n'),
       },
       ...options,
     );
     if (!choice || !clean()) return;
-    const body = JSON.stringify({ ...snapshot, title, base, proposal: choice !== action });
+    const body = JSON.stringify({ ...snapshot, title, base, proposal: proposing || choice !== action });
     if (JSON.stringify(snapshot) !== JSON.stringify(await captureProject(root)) || !clean())
       throw Error('Saved project changed. Review it again.');
     const receipt = await projectRequest(session, project.id, '', body);
     if (!connected()) return;
     focus = receipt.id;
     if (receipt.head === focus) await context.workspaceState.update(key, focus);
-    else
+    else if (!proposing)
       void vscode.window.showInformationMessage(
         'Saved separately · ' + receipt.state + '. The shared revision is unchanged.',
       );

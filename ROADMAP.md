@@ -28,6 +28,9 @@ Connect each research project to versioned Lake sources, toolchains and resolved
 - [x] Share saved Lake projects from VS Code with explicit confirmation. Browse files, claims and configuration in both hosts. By default only the owner can see project history.
 - [x] Compare immutable revisions, surface recorded admissions and trace downstream claims. Preserve concurrent edits separately without writing to the local checkout.
 - [x] Grant read or note-writing access to individual project revisions separately from single-notebook permissions. Link research notes to a recorded claim by revision, file and declaration. Keep private notes separate until explicitly linked.
+- [x] Propose one checked tactic proof from a shared base. Review the saved source and recorded assumptions in either host. Preserve competing edits and require an owner decision.
+- [x] Search accessible research notes and decisions across revisions. Reopen the original claim or proof comparison.
+- [ ] Validate the matching browser build on staging with two real GitHub identities and a reader without Lean installed.
 
 ## 2.4 · Odin edits and Glitnir Verify
 

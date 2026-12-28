@@ -75,6 +75,10 @@ export async function projectRequest(session: Session, id: string, version = '',
       redirect: 'error',
     },
   );
+  if (response.status === 422 && body)
+    throw Error(
+      'Check the saved project and claim records. For a proof proposal, change one existing tactic proof and keep statements and Lake inputs unchanged.',
+    );
   if (!response.ok)
     throw Error(
       'Cannot access project versions (' + response.status + '). Check your account and project inputs.',
