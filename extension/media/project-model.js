@@ -7,6 +7,8 @@
     return found;
   }
 
+  const standardAxioms = new Set(['propext', 'Classical.choice', 'Quot.sound']);
+
   function graph(snapshot) {
     const claims = new Map(),
       users = new Map(),
@@ -14,7 +16,9 @@
       reported = new Set();
     const files = new Map(),
       warnings = [];
-    let partial = false;
+    let partial = false,
+      missingStatements = 0;
+    const unexpected = new Set();
     for (const file of snapshot.files) {
       files.set(file.path, file);
       const module = file.path.slice(0, -5).replaceAll('/', '.');
@@ -27,6 +31,9 @@
         const text = lines.slice(c.start - 1, c.end).join('\n');
         if (claims.has(id)) throw Error('Ambiguous claim names in project.');
         claims.set(id, { ...c, id, path: file.path, text });
+        if (!c.canonical) missingStatements++;
+        for (const name of c.axioms)
+          if (name !== 'sorryAx' && !standardAxioms.has(name)) unexpected.add(name);
         if (c.axioms.includes('sorryAx') || c.status === 'admitted') {
           reported.add(id);
           if (suspect.test(text)) direct.add(id);
@@ -43,7 +50,19 @@
       result.delete(id);
       return [...result].map((key) => claims.get(key));
     }
-    return { snapshot, claims, files, partial, direct, affected, warnings, impact };
+    return {
+      snapshot,
+      claims,
+      files,
+      incompleteRecords: partial,
+      partial: partial || missingStatements > 0 || unexpected.size > 0,
+      missingStatements,
+      unexpected,
+      direct,
+      affected,
+      warnings,
+      impact,
+    };
   }
 
   function compare(before, after) {
@@ -59,6 +78,7 @@
       else if (!b) kind = after.files.get(a.path)?.partial ? 'Record unavailable' : 'Removed';
       else if (!a) kind = 'Added';
       else if (a.canonical && b.canonical && !same) kind = 'Statement changed';
+      else if (!!a.canonical !== !!b.canonical) kind = 'Statement comparison unavailable';
       else if (a.text !== b.text) kind = same ? 'Proof or prose changed' : 'Source changed';
       else if (
         a.status !== b.status ||
@@ -77,7 +97,7 @@
         same,
         priority: admission
           ? 0
-          : kind === 'Statement changed' || kind === 'Removed'
+          : kind === 'Statement comparison unavailable' || kind === 'Statement changed' || kind === 'Removed'
             ? 1
             : a?.text !== b?.text
               ? 2

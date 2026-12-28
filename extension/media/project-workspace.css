@@ -717,3 +717,52 @@ textarea {
 .review-box .between {
   flex-wrap: wrap;
 }
+.assumptions {
+  border-left: 3px solid var(--blue);
+  padding-left: 10px;
+}
+#change-detail:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+[data-action='selected-change'] {
+  display: block;
+  margin-top: 6px;
+}
+
+@media (max-width: 500px) {
+  .revisions {
+    width: 100%;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    gap: 5px;
+  }
+  .revisions select {
+    min-width: 0;
+    padding-inline: 5px;
+  }
+  .tabs {
+    gap: 4px;
+    justify-content: space-between;
+  }
+  .tabs button {
+    flex-direction: column;
+    gap: 4px;
+    font-size: 13px;
+    padding-inline: 0;
+  }
+  .line {
+    white-space: pre-wrap;
+    min-width: 0;
+    align-items: baseline;
+    line-height: 1.65;
+    padding: 4px 8px;
+  }
+  .line span {
+    flex: 0 0 32px;
+    margin-right: 6px;
+  }
+  .line i {
+    flex: 0 0 14px;
+  }
+}
