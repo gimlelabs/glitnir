@@ -25,6 +25,10 @@ The first fixture asks whether a continuous bounded function on the half-open un
 
 Connect each research project to versioned Lake sources, toolchains and resolved dependencies. Link questions, notes, failed attempts, counterexamples and decisions to the relevant claims. Keep local drafts and personal review state separate. Demonstrate a colleague sharing a new proof and the browser reopening it without copying code. Preserve both changes if the shared head moves.
 
+- [x] Share saved Lake projects from VS Code with explicit confirmation. Browse files, claims and configuration in both hosts. Project history remains private to its owner.
+- [x] Compare immutable revisions, surface recorded admissions and trace downstream claims. Preserve concurrent edits separately without writing to the local checkout.
+- [ ] Extend project access to collaborators separately from existing single-notebook permissions. Connect research notes to these revisions.
+
 ## 2.4 · Odin edits and Glitnir Verify
 
 Start with one explicit proof request. Present the exact proposed edit, canonical statement, assumptions and effect on protected theorems. Require a separate worker to check the resulting revision, including imported inputs. An accepted edit creates a revision. Acceptance alone confers no verification status. Reject stale proposals, hidden admissions and altered statements. Extend to helpers and multi-file edits only after the single-proof path is reliable.

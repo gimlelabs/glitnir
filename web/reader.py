@@ -99,6 +99,8 @@ def shell(destination: Path, payload: str = "__GLITNIR_REVISION__") -> None:
         shutil.copyfile(Path(__file__).with_name(asset), destination / asset)
     if payload == "__GLITNIR_REVISION__":
         shared = Path(__file__).resolve().parents[1] / "extension/media/activity.js"
+        for name in ("project-model.js", "project-workspace.js", "project-workspace.css"):
+            shutil.copyfile(shared.parent / name, destination / name)
         with (destination / "bridge.js").open("a", encoding="utf-8") as bridge:
             bridge.write(shared.read_text(encoding="utf-8"))
 

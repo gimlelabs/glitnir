@@ -1,0 +1,87 @@
+/** Snapshot only the saved Lake inputs. Never evaluate a Lake file to discover sources. */
+import { createHash } from 'node:crypto';
+import { join } from 'node:path';
+import { indexProject, readSaved } from './project-claims';
+
+export const digest = (s: string) => createHash('sha256').update(s).digest('hex');
+const limit = 16 * 1024 * 1024;
+type Session = { origin: string; key: string };
+
+export async function captureProject(root: string) {
+  const index = await indexProject(root, () => false, true);
+  if (index.limited || !index.coverage.size || index.coverage.size > 256)
+    throw Error('Choose a Lake project with 1–256 Lean files within the project scan limits.');
+  let remaining = limit;
+  async function text(file: string, optional = false) {
+    try {
+      const bytes = await readSaved(join(root, file), remaining);
+      remaining -= bytes.length;
+      return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+    } catch (error) {
+      if (optional && (error as NodeJS.ErrnoException).code === 'ENOENT') return '';
+      throw Error('Cannot read ' + file + '. Check saved files, links and the 16 MiB limit.');
+    }
+  }
+  const config: Record<string, string> = {};
+  config['lean-toolchain'] = await text('lean-toolchain');
+  config['lake-manifest.json'] = await text('lake-manifest.json');
+  const lake = await text('lakefile.toml', true);
+  if (lake) config['lakefile.toml'] = lake;
+  else config['lakefile.lean'] = await text('lakefile.lean');
+  const files = [];
+  for (const path of [...index.coverage.keys()].sort()) {
+    const source = (await text(path)).replaceAll('\r\n', '\n');
+    const hash = digest(source);
+    const saved = JSON.parse((await text(path.slice(0, -5) + '.glitnir.json', true)) || 'null');
+    const matched =
+      saved?.format === 'glitnir.project-checks/v2' &&
+      saved.source_sha256 === hash &&
+      Array.isArray(saved.claims);
+    const claims = matched
+      ? saved.claims.map((c: any) => ({
+          name: c.name,
+          start: c.start_line,
+          end: c.end_line,
+          status: c.status,
+          canonical: c.canonical_type_sha256 ?? null,
+          uses: (c.uses ?? []).map((u: any) => {
+            const local = u.in_notebook ? path : index.modules.get(u.module);
+            return (local ? local.slice(0, -5).replaceAll('/', '.') : u.module) + ':' + u.name;
+          }),
+          axioms: (c.axioms ?? []).map((a: any) => a.name),
+        }))
+      : [];
+    const partial =
+      index.changedInputs.has(path) ||
+      !matched ||
+      !!saved.withheld ||
+      saved.claims.some((c: any) => c.uses_truncated || c.fingerprint || !Array.isArray(c.uses));
+    files.push({ path, source, digest: hash, claims, partial });
+  }
+  return { files, config };
+}
+
+export async function projectRequest(session: Session, id: string, version = '', body?: string) {
+  if (!/^[a-f0-9-]{36}$/.test(id) || (version && !/^[a-f0-9]{64}$/.test(version)))
+    throw Error('Invalid project revision.');
+  if (body && Buffer.byteLength(body) > limit) throw Error('Project exceeds 16 MiB.');
+  const response = await fetch(
+    session.origin + '/v1/odin/projects/' + id + '/versions' + (version ? '/' + version : ''),
+    {
+      method: body ? 'POST' : 'GET',
+      headers: { Authorization: 'Bearer ' + session.key, 'Content-Type': 'application/json' },
+      body,
+      signal: AbortSignal.timeout(30000),
+      redirect: 'error',
+    },
+  );
+  if (!response.ok)
+    throw Error(
+      'Cannot access project versions (' + response.status + '). Check your account and project inputs.',
+    );
+  const raw = await response.text();
+  if (version && digest(raw) !== version) throw Error('Revision digest mismatch.');
+  const result = JSON.parse(raw);
+  if (body && result.id !== digest(body)) throw Error('Unexpected upload receipt.');
+  return result;
+}

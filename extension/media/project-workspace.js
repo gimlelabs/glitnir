@@ -1,0 +1,511 @@
+/* The same read-only UI runs in an authenticated browser and in a VS Code webview. */
+(() => {
+  'use strict';
+  const paths = {
+    folder: 'M2 5h8l2 3h10v12H2z',
+    file: 'M5 2h9l5 5v15H5z M14 2v6h5 M9 12h6 M9 16h6',
+    clock: 'M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l4 2',
+    compare: 'M6 3v18 M18 3v18 M2 7l4-4 4 4 M14 17l4 4 4-4',
+    arrow: 'M4 12h16m-6-6 6 6-6 6',
+    chev: 'M9 5l7 7-7 7',
+    search: 'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6',
+    warn: 'M12 3 2 21h20L12 3z M12 9v5m0 3v.2',
+    tick: 'M3 12l6 6L21 6',
+    branch: 'M6 3v12m12-6c0 5-12 2-12 7 M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0M21 6a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
+    close: 'M5 5l14 14M19 5 5 19',
+    edit: 'M3 21l5-1L21 7l-4-4L4 16zM14 6l4 4',
+  };
+  const icon = (k) =>
+    '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="' +
+    paths[k] +
+    '"/></svg>';
+  const pill = (s, c = '', i = '') => '<span class="pill ' + c + '">' + (i ? icon(i) : '') + s + '</span>';
+  const host = document.getElementById('project-workspace');
+  const vscode = typeof acquireVsCodeApi === 'function' ? acquireVsCodeApi() : null;
+  const shadow = host.attachShadow({ mode: 'open' });
+  const style = document.createElement('link');
+  style.rel = 'stylesheet';
+  style.href = host.dataset.css || '/glitnir-reader/project-workspace.css';
+  const root = document.createElement('main'),
+    dialog = document.createElement('dialog');
+  if (vscode) root.className = 'desktop';
+  shadow.append(style, root, dialog);
+  const { graph, compare } = window.glitnirProject;
+  const esc = (s) =>
+    String(s)
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;');
+  const btn = (a, t, c = '') => '<button class="' + c + '" data-action="' + a + '">' + t + '</button>';
+  const pending = new Map();
+  let seq = 0,
+    generation = 0,
+    history,
+    versions,
+    current,
+    selected,
+    base,
+    left,
+    right,
+    tab = 0,
+    pick = 0,
+    changes = [],
+    rows = [],
+    dialogRows = [];
+  if (vscode)
+    window.addEventListener('message', ({ data }) => {
+      const task = pending.get(data.seq);
+      if (!task) return;
+      pending.delete(data.seq);
+      if (data.error) task.reject(Error());
+      else task.resolve(data.value);
+    });
+  async function load(version = '') {
+    if (vscode)
+      return new Promise((resolve, reject) => {
+        const id = ++seq;
+        pending.set(id, { resolve, reject });
+        vscode.postMessage({ seq: id, version });
+        setTimeout(() => {
+          if (pending.delete(id)) reject(Error());
+        }, 35000);
+      });
+    const result = await fetch(location.pathname + '/data' + (version ? '/' + version : ''), {
+      redirect: 'error',
+      cache: 'no-store',
+    });
+    if (!result.ok) throw Error();
+    return result.json();
+  }
+  const cache = new Map();
+  async function model(r) {
+    if (cache.has(r.id)) return cache.get(r.id);
+    const m = graph(await load(r.id));
+    if (cache.size >= 4) cache.delete(cache.keys().next().value);
+    cache.set(r.id, m);
+    return m;
+  }
+  const names = {
+    blocked_conflict: 'Blocked · Conflict',
+    current: 'Shared',
+    conflict: 'Conflict',
+    proposal: 'Proposal',
+    blocked: 'Blocked',
+  };
+  const label = (r) => 'R' + r.num + ' · ' + (r === current ? 'Current' : names[r.state]);
+  const badge = (r) =>
+    pill(
+      label(r),
+      ['blocked', 'conflict', 'blocked_conflict'].includes(r.state) ? 'bad' : '',
+      r.state === 'current' ? 'branch' : 'warn',
+    );
+  const parent = (r) => versions.find((x) => x.id === r.base);
+  const search = (id, ph) =>
+    '<label class="input">' +
+    icon('search') +
+    '<input autocomplete="off" type="search" id="' +
+    id +
+    '" aria-label="' +
+    ph +
+    '" placeholder="' +
+    ph +
+    '"></label>';
+  const tools = (m) => esc(m.snapshot.config['lean-toolchain'].trim().split(':').pop());
+  function environment(m) {
+    const cfg = m.snapshot.config;
+    const count = JSON.parse(cfg['lake-manifest.json']).packages.length;
+    return `<section class="card pad"><h2>Lean environment</h2>
+    <div class="kv"><span>Toolchain</span><b>Lean ${tools(m)}</b></div>
+    <div class="kv"><span>Build system</span><b>Lake</b></div>
+    <div class="kv"><span>External packages</span><b>${count}</b></div>
+    <div class="top">${btn('config', 'View configuration ' + icon('arrow'))}</div></section>`;
+  }
+  function files(m) {
+    return [...m.files.values()]
+      .map((f, i) =>
+        btn(
+          'file:' + i,
+          icon('file') +
+            '<strong>' +
+            esc(f.path) +
+            '</strong><span class="right">' +
+            f.claims.length +
+            ' claim' +
+            (f.claims.length === 1 ? '' : 's') +
+            (f.partial ? ' · Partial' : '') +
+            '</span>' +
+            icon('chev'),
+          'file',
+        ),
+      )
+      .join('');
+  }
+  function workspace() {
+    const m = right,
+      r = selected,
+      proposals = versions.filter((x) => x !== r && x.state !== 'current').slice(0, 3);
+    return `<div class="grid"><div class="stack"><section class="card pad">
+    <div class="between"><h2>${esc(r.title)}</h2></div>
+    <div class="metric"><div><b>${m.files.size}</b><small>Lean files</small></div><div><b>${m.claims.size}</b><small>Recorded claims</small></div>
+    <div><b>${m.affected.size}</b><small>Admission impact</small></div></div>
+    <div class="between divide top"><small>Imported records · No independent verification</small>${btn('tab:1', 'History ' + icon('arrow'))}</div></section>
+    <section class="card"><div class="head between"><h2>Files · R${r.num}</h2>${search('find', 'Find a claim')}</div>
+    <div class="list" id="list">${files(m)}</div></section></div>
+    <div class="stack">${proposals
+      .map(
+        (
+          proposal,
+        ) => `<section class="card pad ${proposal.state === 'proposal' ? 'note' : 'risk'}">${badge(proposal)}
+    <h2>${esc(proposal.title)}</h2><p>${proposal.state.endsWith('conflict') ? 'The shared revision moved. Both versions are preserved.' : proposal.state === 'blocked' ? 'The saved checks report an admission.' : 'Saved separately for review.'}</p>
+    ${btn('review:' + proposal.num, 'Review revision ' + icon('arrow'), 'btn primary')}</section>`,
+      )
+      .join('')}
+    ${environment(m)}<section class="card pad"><h3>${vscode ? 'Local files stay private' : 'Read only'}</h3>
+    <p>${vscode ? 'Use Glitnir: Share Lake Project Revision… to send saved files. Reviewing a revision never changes your checkout.' : 'Use Glitnir in VS Code to share saved Lake revisions. Only the project owner sees this history.'}</p></section></div></div>`;
+  }
+  function timeline() {
+    return (
+      '<div class="grid"><div class="timeline">' +
+      versions
+        .map(
+          (r) => `<div class="point"><section class="card pad">
+   <div class="between">${badge(r)}<small>${parent(r) ? 'Based on R' + parent(r).num : 'Initial snapshot'} · ${r.id.slice(0, 12)}</small></div>
+   <h2>${esc(r.title)}</h2><p>${new Date(r.created * 1000).toLocaleString()}</p>
+   <div class="between divide">${btn('open:' + r.num, 'Browse files')}${parent(r) || (current && r !== current) ? btn('review:' + r.num, 'Compare ' + icon('arrow')) : ''}</div>
+   </section></div>`,
+        )
+        .join('') +
+      '</div><div class="stack"><section class="card pad note"><h2>Compare revisions</h2><p>Choose any two saved revisions. Conflicting edits stay separate from the current revision.</p>' +
+      btn('tab:2', 'Choose revisions ' + icon('arrow'), 'btn primary') +
+      '</section>' +
+      environment(right) +
+      '</div></div>'
+    );
+  }
+  const choose = (id, r) =>
+    '<select aria-label="' +
+    id +
+    '" id="' +
+    id +
+    '">' +
+    versions
+      .map(
+        (x) => '<option value="' + x.num + '" ' + (r === x ? 'selected' : '') + '>' + label(x) + '</option>',
+      )
+      .join('') +
+    '</select>';
+  function warning(m) {
+    const n = m.affected.size;
+    let alerts = '';
+    if (n)
+      alerts += `<div class="alert bad">${icon('warn')}<div><b>Admission affects ${n} recorded claims</b><div>${m.direct.size} with explicit admission text · ${n - m.direct.size} additional claims at risk</div></div>${btn('affected', 'View impact ' + icon('arrow'))}</div>`;
+    if (m.partial)
+      alerts += '<div class="alert bad">Incomplete or stale claim records. Impact may be incomplete.</div>';
+    const known = new Set([...m.direct].map((id) => m.claims.get(id).path));
+    const suspect = m.warnings.filter((path) => !known.has(path));
+    if (suspect.length)
+      alerts +=
+        '<div class="alert bad">' +
+        icon('warn') +
+        'Review required · ' +
+        'Possible admission in ' +
+        suspect.map(esc).join(', ') +
+        '</div>';
+    return alerts;
+  }
+  function diff(a, b, startA = 1, startB = 1, hunk = false) {
+    const old = a === undefined ? [] : a.split('\n'),
+      next = b === undefined ? [] : b.split('\n');
+    if (!hunk && old.length === next.length && old.length > 12) {
+      const hunks = [];
+      for (let i = 0; i < old.length; i++) {
+        if (old[i] === next[i]) continue;
+        const start = i;
+        while (i + 1 < old.length && old[i + 1] !== next[i + 1]) i++;
+        hunks.push(
+          '<div class="head">L' +
+            (startA + start) +
+            '</div>' +
+            diff(
+              old.slice(start, i + 1).join('\n'),
+              next.slice(start, i + 1).join('\n'),
+              startA + start,
+              startB + start,
+              true,
+            ),
+        );
+      }
+      return hunks.join('');
+    }
+    let first = 0,
+      last = 0;
+    while (first < old.length && old[first] === next[first]) first++;
+    while (
+      last < Math.min(old.length, next.length) - first &&
+      old[old.length - 1 - last] === next[next.length - 1 - last]
+    )
+      last++;
+    const line = (t, i, s, c) =>
+      '<div class="line ' + c + '"><span>' + i + '</span><i>' + s + '</i>' + esc(t) + '</div>';
+    let html = '';
+    if (first > 0) html += line(old[first - 1], startA + first - 1, '', '');
+    for (let i = first; i < old.length - last; i++) html += line(old[i], i + startA, '−', 'minus');
+    for (let i = first; i < next.length - last; i++)
+      html += line(next[i], i + startB, '+', /\b(sorry|admit|sorryAx)\b/.test(next[i]) ? 'extra' : 'plus');
+    if (last) html += line(next[next.length - last], next.length - last + startB, '', '');
+    return '<div class="diff">' + html + '</div>';
+  }
+  function comparison() {
+    const m = right,
+      c = changes[pick];
+    const changedFiles = [...new Set([...left.files.keys(), ...m.files.keys()])].filter(
+      (k) => left.files.get(k)?.digest !== m.files.get(k)?.digest,
+    );
+    const config = [
+      ...new Set([...Object.keys(left.snapshot.config), ...Object.keys(m.snapshot.config)]),
+    ].filter((k) => left.snapshot.config[k] !== m.snapshot.config[k]);
+    const conflict = selected.state.endsWith('conflict');
+    const filters = `<div class="between"><div class="row">${choose('From', base)} → ${choose('To', selected)}</div>
+   <span class="muted">${changedFiles.length} changed file${changedFiles.length === 1 ? '' : 's'} · ${config.length ? 'Lake inputs changed' : 'Lake inputs unchanged'}</span></div>
+   <div class="top"></div>${conflict ? '<div class="alert bad">Conflict · R' + selected.num + ' was saved separately. Your checkout and the shared head are intact.' + (parent(selected) ? btn('parent', 'Compare with base') : '') + '</div>' : ''}${warning(m)}
+   ${config.length ? '<div class="alert bad">' + btn('config', 'Review changed inputs · ' + config.map(esc).join(', ')) + '</div>' : ''}`;
+    let details = '';
+    if (c) {
+      const item = c.b || c.a,
+        affected = (c.b ? m : left).impact(c.id);
+      const from = c.a?.text,
+        to = c.b?.text;
+      const content =
+        from === to
+          ? '<div class="pad">Source unchanged · Recorded evidence changed</div>'
+          : diff(from, to, c.a?.start, c.b?.start);
+      const info = (x) =>
+        x ? esc(x.status) + ' · ' + (x.axioms.map(esc).join(', ') || 'No recorded axioms') : 'No record';
+      details = `<section class="card"><div class="head between"><h2>${esc(item.name)}</h2>${pill(c.same ? 'Same recorded statement' : c.kind, c.risk ? 'bad' : '')}</div>
+    ${content}<div class="head divide"><small>R${base.num} · ${info(c.a)}<br>R${selected.num} · ${info(c.b)}</small></div>
+    <div class="head between"><span>${esc(item.path)} · L${item.start}</span>${btn('source', 'View source ' + icon('arrow'))}</div></section>
+    <section class="card pad"><div class="between"><h2>Dependency impact</h2>${btn('impact', 'Inspect ' + affected.length + ' ' + icon('arrow'))}</div>
+    <p>${affected.length} other ${affected.length === 1 ? 'claim depends' : 'claims depend'} on this declaration in R${c.b ? selected.num : base.num}.</p>
+    <div class="row path">${affected
+      .slice(0, 4)
+      .map((x, i) => btn('related:' + i, esc(x.name), 'pill'))
+      .join('')}</div></section>`;
+    }
+    return (
+      filters +
+      `<div class="grid comp"><div class="stack"><section class="card">
+   <div class="head"><h3>Changes · ${changes.length}</h3><small>${changes.filter((x) => x.a?.text !== x.b?.text).length} with source changes</small></div>
+   <div class="scroll">${changes.map((x, i) => btn('pick:' + i, icon(x.risk ? 'warn' : 'edit') + '<span><code>' + esc((x.b || x.a).name) + '</code><small>' + x.kind + (x.risk && !m.direct.has(x.id) ? ' · Admission risk' : '') + '</small></span>', 'entry ' + (pick === i ? 'active ' : '') + (x.risk ? 'warn' : ''))).join('')}</div></section>
+   <section class="card"><div class="head"><h3>Changed files</h3></div><div class="scroll">${changedFiles.map((name, i) => btn('diff:' + i, esc(name), 'file')).join('')}</div></section></div>
+   <div class="stack">${details || '<div class="card pad">No changed claim records. Review any source or Lake changes separately.</div>'}</div></div>`
+    );
+  }
+  function modal(title, body) {
+    dialog.innerHTML =
+      '<div class="head between"><h2>' +
+      esc(title) +
+      '</h2><button aria-label="Close" data-action="close">' +
+      icon('close') +
+      '</button></div>' +
+      body;
+    if (!dialog.open) dialog.showModal();
+  }
+  function results(items, q, inside = true) {
+    const matches = items.filter((c) =>
+      (c.name + ' ' + c.path).toLowerCase().includes(q.toLowerCase().trim()),
+    );
+    if (inside) dialogRows = matches;
+    else rows = matches;
+    return (
+      matches
+        .map((c, i) =>
+          btn(
+            (inside ? 'dialogClaim:' : 'claim:') + i,
+            '<code>' +
+              esc(c.name) +
+              '</code><small class="right">' +
+              esc(c.path) +
+              ' · L' +
+              c.start +
+              '</small>',
+            'file',
+          ),
+        )
+        .join('') || '<p class="pad">No matching recorded claims</p>'
+    );
+  }
+  function browse(title, items) {
+    modal(
+      title + ' · ' + items.length,
+      '<div class="head">' +
+        search('query', 'Filter claims') +
+        '</div><div class="body">' +
+        results(items, '') +
+        '</div>',
+    );
+    const input = dialog.querySelector('input');
+    input.oninput = () => (dialog.querySelector('.body').innerHTML = results(items, input.value));
+    input.focus();
+  }
+  function show(c) {
+    modal(
+      c.name,
+      '<div class="pad"><small>' +
+        esc(c.path) +
+        ' · L' +
+        c.start +
+        ' · Recorded ' +
+        esc(c.status) +
+        '</small><pre>' +
+        esc(c.text) +
+        '</pre></div>',
+    );
+  }
+  function render() {
+    const nav = ['Workspace', 'History', 'Compare']
+      .map((t, i) => btn('tab:' + i, icon(['folder', 'clock', 'compare'][i]) + t, tab === i ? 'on' : ''))
+      .join('');
+    root.innerHTML = `<div class="between crumb"><div class="row"><strong>∀</strong><b>Glitnir</b> / Projects</div>${btn('reload', 'Refresh')}</div>
+  <div class="between title"><div><h1>${esc(history.name)}</h1><p>${current ? 'Shared revision R' + current.num : 'No current revision'} · ${vscode ? 'VS Code' : 'Browser'} · Recorded results only</p></div>${badge(selected)}</div>
+  <div class="tabs">${nav}</div>${tab === 2 ? comparison() : tab === 1 ? timeline() : warning(right) + workspace()}`;
+    const input = root.querySelector('#find');
+    if (input)
+      input.oninput = () =>
+        (root.querySelector('#list').innerHTML = input.value
+          ? results([...right.claims.values()], input.value, false)
+          : files(right));
+  }
+  function fail() {
+    root.innerHTML =
+      '<section class="card pad">Project unavailable. Check your sign-in and project access. ' +
+      btn('reload', 'Retry') +
+      '</section>';
+  }
+  async function go(next, r = selected, b = base) {
+    const token = ++generation;
+    if (next === 2 && b === r) {
+      modal('Compare revisions', '<p class="pad">Choose two different revisions.</p>');
+      render();
+      return;
+    }
+    if (next === 2 && !b) b = parent(r) || versions.find((x) => x !== r);
+    if (next === 2 && !b) {
+      modal(
+        'Compare revisions',
+        '<p class="pad">Share a second revision from VS Code to compare changes.</p>',
+      );
+      return;
+    }
+    try {
+      const [target, origin] = await Promise.all([model(r), next === 2 ? model(b) : null]);
+      if (token !== generation) return;
+      tab = next;
+      selected = r;
+      right = target;
+      left = origin;
+      base = b;
+      pick = 0;
+      changes = left ? compare(left, right) : [];
+      render();
+    } catch {
+      if (token === generation) fail();
+    }
+  }
+  async function init() {
+    const token = ++generation;
+    try {
+      const data = await load();
+      if (token !== generation) return;
+      cache.clear();
+      history = data;
+      versions = data.versions.map((x, i) => ({ ...x, num: data.versions.length - i }));
+      current = versions.find((x) => x.id === data.head);
+      if (!versions.length) {
+        root.innerHTML =
+          '<section class="card pad"><h1>' +
+          esc(data.name) +
+          '</h1><p>No Lake revisions yet. Open the project in VS Code and run Glitnir: Share Lake Project Revision…</p><div class="top">' +
+          btn('reload', 'Refresh') +
+          '</div></section>';
+        return;
+      }
+      const focus = versions.find((x) => x.id === host.dataset.version);
+      delete host.dataset.version;
+      selected = focus || current || versions[0];
+      base = selected.state.endsWith('conflict') ? current : parent(selected);
+      await go(focus && base ? 2 : 0);
+    } catch {
+      if (token === generation) fail();
+    }
+  }
+  shadow.addEventListener('change', (e) => {
+    if (e.target.tagName === 'SELECT') {
+      const find = (id) => versions.find((x) => x.num === Number(root.querySelector('#' + id).value));
+      go(2, find('To'), find('From'));
+    }
+  });
+  shadow.addEventListener('click', (e) => {
+    const action = e.target.closest('button')?.dataset.action;
+    if (!action) return;
+    const [key, value] = action.split(':'),
+      i = Number(value),
+      c = changes[pick];
+    const r = versions?.find((x) => x.num === i);
+    if (key === 'reload') return init();
+    if (key === 'close') return dialog.close();
+    if (key === 'tab') return i === 0 ? go(0, current || versions[0], null) : go(i);
+    if (key === 'open') return go(0, r, parent(r) || null);
+    if (key === 'review') return go(2, r, r.state.endsWith('conflict') ? current : parent(r) || null);
+    if (key === 'parent') return go(2, selected, parent(selected));
+    if (key === 'pick') {
+      const pos = root.querySelector('.scroll').scrollTop;
+      pick = i;
+      render();
+      root.querySelector('.scroll').scrollTop = pos;
+      root.querySelector('.active').focus({ preventScroll: true });
+      return;
+    }
+    if (key === 'file') {
+      const f = [...right.files.values()][i];
+      return modal(f.path, '<div class="pad"><pre>' + esc(f.source) + '</pre></div>');
+    }
+    if (key === 'config') {
+      const cfg = right.snapshot.config,
+        old = left?.snapshot.config || {};
+      return modal(
+        'Lake inputs',
+        [...new Set([...Object.keys(old), ...Object.keys(cfg)])]
+          .map(
+            (k) =>
+              '<div class="head">' +
+              esc(k) +
+              '</div>' +
+              (left && old[k] !== cfg[k]
+                ? diff(old[k], cfg[k])
+                : '<pre class="pad">' + esc(cfg[k]) + '</pre>'),
+          )
+          .join(''),
+      );
+    }
+    if (key === 'dialogClaim') return show(dialogRows[i]);
+    if (key === 'claim') return show(rows[i]);
+    if (key === 'source') return show(c.b || c.a);
+    if (key === 'affected')
+      return browse(
+        'Admission impact',
+        [...right.affected].map((k) => right.claims.get(k)),
+      );
+    if (key === 'impact' || key === 'related') {
+      const items = (c.b ? right : left).impact(c.id);
+      return key === 'impact' ? browse('Dependent claims', items) : show(items[i]);
+    }
+    if (key === 'diff') {
+      const path = [...new Set([...left.files.keys(), ...right.files.keys()])].filter(
+        (k) => left.files.get(k)?.digest !== right.files.get(k)?.digest,
+      )[i];
+      modal(path, diff(left.files.get(path)?.source, right.files.get(path)?.source));
+    }
+  });
+  init();
+})();
