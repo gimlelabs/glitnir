@@ -410,9 +410,8 @@
     if (impact) {
       const control = find('[data-impact]');
       control.onclick = () => {
-        const version = request;
         void workbench().traceChange(control, name, after.sha,
-          () => version === request && control.isConnected && !tab.hidden && !dirty,
+          () => control.isConnected && !tab.inert && !tab.hidden && !dirty,
           (map, show) => show(map, () => { restoreImpact = true; }));
       };
     }
@@ -492,18 +491,17 @@
         const seconds = panel.querySelector('[data-seconds]');
         const scope = panel.querySelector('[data-lake-context]');
         const consent = panel.querySelector('[data-share-lake]');
-        const send = panel.querySelector('[data-send-ask]');
         const isLake = ()=>goal.requiresLake || scope?.value==='lake';
         if (consent) {
           const syncScope = ()=>{
             panel.querySelector('[data-lake]').hidden=!isLake();
             panel.querySelector('[data-standalone]').hidden=isLake();
-            send.disabled=readingOdin || (isLake() && !consent.checked);
+            syncReviewControls();
           };
           if (scope) scope.onchange=()=>{consent.checked=false;syncScope();};
           consent.onchange=syncScope;
           syncScope();
-        }
+        } else syncReviewControls();
         if (assignment.planToken) panel.scrollIntoView?.({block:'center'});
         (scope || seconds).focus({preventScroll:true});
         panel.querySelector('[data-dismiss-ask]').onclick = () => {
@@ -561,13 +559,22 @@
       '</section>';
   }
 
-  let proposal;
+  let proposal, refreshing = false;
   function syncReviewControls() {
+    const locked = refreshing || proposal?.busy;
+    for (const control of tab.querySelectorAll('[data-proof=apply],[data-proof=retry],[data-proof=undo]')) {
+      control.disabled = refreshing;
+    }
+    const send = find('[data-send-ask]');
+    if (send) {
+      const consent = find('[data-share-lake]');
+      send.disabled = refreshing || readingOdin || Boolean(consent && !find('[data-lake]').hidden && !consent.checked);
+    }
     for (const button of tab.querySelectorAll('[data-save],[data-pin],[data-mark],[data-set-goal],[data-clear-goal],[data-export-review],[data-next-proof]')) {
-      if (proposal?.busy && !button.disabled) {
+      if (locked && !button.disabled) {
         button.disabled = true;
         button.dataset.proofLocked = '';
-      } else if (!proposal?.busy && button.hasAttribute('data-proof-locked')) {
+      } else if (!locked && button.hasAttribute('data-proof-locked')) {
         button.disabled = false;
         delete button.dataset.proofLocked;
       }
@@ -618,6 +625,7 @@
       '<div class="proof-issues">' + problems.map(reason=>'<p>'+esc(reason)+'</p>').join('') + '</div>' +
       '<div class="odin-line">' + controls + '</div></section></div>' + impact;
     panel.querySelectorAll('[data-proof]').forEach(button=>button.onclick=()=>proofAction(button.dataset.proof,p.checkId));
+    syncReviewControls();
   }
 
   function elapsed(p) {
@@ -783,7 +791,6 @@
     const panel = find('.odin-run'), open = find('[data-odin-open]');
     if (!panel || !open) return;
     if (panel.previousElementSibling !== notice) panel.before(notice);
-    syncReviewControls();
     const queue = find('.proof-queue');
     if (queue) {
       queue.hidden = Boolean(odin) || readingOdin;
@@ -811,6 +818,7 @@
         find('.odin-draft').hidden = true;
       }
     }
+    syncReviewControls();
     open.hidden = !login || Boolean(odin);
     open.disabled = readingOdin;
     open.onclick = () => readOdin('open');
@@ -1195,23 +1203,16 @@
     if (proposal?.busy && action !== 'read') return;
     writingGoal = action === 'goal' || action === 'clearGoal';
     const id = ++request;
-    const optionFocus = ['.review-options summary','[data-save]','[data-export-review]']
+    const focusedOption = () => ['.review-options summary','[data-save]','[data-export-review]']
       .find(selector=>document.activeElement === find(selector));
-    const search = find('.review-layout input[type=search]');
-    const selection = action === 'read' && search && document.activeElement === search &&
-      [search.selectionStart, search.selectionEnd, search.selectionDirection];
-    const editing = find('[data-note]');
-    const restoreNote = editing && document.activeElement === editing && action === 'read';
-    const openNote = editing && !find('.feedback-panel').hidden && action === 'read';
-    const draft = action === 'read' && find('.odin-draft:not([hidden])');
-    const askButton = draft && find('[data-ask]');
-    const draftFocus = draft && draft.contains(document.activeElement) && document.activeElement;
-    const origin = selected;
-    const results = find('.change-evidence details');
-    const keepResults = action === 'read' && results?.open;
-    const focusResults = keepResults && document.activeElement === results.querySelector('summary');
-    tab.inert = true;
-    const pending = setTimeout(()=>{
+    const priorOption = focusedOption();
+    refreshing = action === 'read' && !dirty && !tab.inert && !!find('.review-layout') &&
+      model.after.sha === workbench().UI.data.sha256;
+    // Keep the displayed source navigable while its evidence is refreshed.
+    tab.inert = !refreshing;
+    tab.setAttribute('aria-busy','true');
+    syncReviewControls();
+    const pending = refreshing ? undefined : setTimeout(()=>{
       if (id === request) progress.textContent = 'Comparing saved Lean results with current inputs…';
     },500);
     try {
@@ -1231,13 +1232,42 @@
       }
       const data = await host.reviewPoint('read');
       if (id !== request) return;
+      // Capture what the reader is doing now, including navigation during the read.
+      const optionFocus = refreshing ? focusedOption() : priorOption;
+      const rowName = refreshing && document.activeElement?.closest('#review-tab .review-row')?.dataset.claim;
+      const listScroll = refreshing ? find('.review-list').scrollTop : 0;
+      const impact = refreshing && !dirty && !tab.hidden && find('[data-impact][aria-disabled=true]');
+      const navigation = ['[data-impact]', '[data-jump]', '[data-compare]', '[data-next]', 'article h2']
+        .find(selector => document.activeElement === find(selector));
+      const search = find('.review-layout input[type=search]');
+      const selection = action === 'read' && search && document.activeElement === search &&
+        [search.selectionStart, search.selectionEnd, search.selectionDirection];
+      const editing = find('[data-note]');
+      const restoreNote = editing && document.activeElement === editing && action === 'read';
+      const openNote = editing && !find('.feedback-panel').hidden && action === 'read';
+      const draft = action === 'read' && find('.odin-draft:not([hidden])');
+      const askButton = draft && find('[data-ask]');
+      const draftFocus = draft && draft.contains(document.activeElement) && document.activeElement;
+      const origin = selected;
+      const results = find('.change-evidence details');
+      const keepResults = action === 'read' && results?.open;
+      const focusResults = keepResults && document.activeElement === results.querySelector('summary');
       const changed = comparisonId !== data.comparisonId;
       const keepDraft = draft && !odin && model.after.sha === data.current.sha256;
-      if (changed && !find('input')?.value && !proposal && !keepDraft && !restoreImpact && !openNote && !keepResults) selected = undefined;
+      if (changed && !refreshing && !find('input')?.value && !proposal && !keepDraft && !restoreImpact && !openNote && !keepResults) selected = undefined;
       reviewed = new Set(data.reviewed || []);
       comparisonId = data.comparisonId;
       identity = data.token;
+      const background = refreshing;
+      refreshing = false;
       draw(data, openNote ? origin : undefined);
+      if (background) find('.review-list').scrollTop = listScroll;
+      // traceChange owns the pending button and its adjacent status until it settles.
+      if (impact && origin === selected && find('[data-impact]')) {
+        const replacement = find('[data-impact]');
+        replacement.nextElementSibling.replaceWith(impact.nextElementSibling);
+        replacement.replaceWith(impact);
+      }
       if (keepDraft && origin === selected && find('[data-ask]')) {
         find('[data-ask]').replaceWith(askButton);
         find('.odin-draft').replaceWith(draft);
@@ -1259,6 +1289,11 @@
         const input = find('.review-layout input[type=search]');
         input.focus({preventScroll:true});
         input.setSelectionRange(...selection);
+      } else if (rowName && !tab.hidden && !dirty && document.activeElement === document.body) {
+        const row = Array.from(tab.querySelectorAll('.review-row')).find(item=>item.dataset.claim === rowName);
+        (row || find('input[type=search]')).focus({preventScroll:true});
+      } else if (navigation && origin === selected && !tab.hidden && !dirty && document.activeElement === document.body) {
+        find(navigation)?.focus({preventScroll:true});
       } else if (optionFocus && !tab.hidden && document.activeElement === document.body) {
         (find(optionFocus + ':enabled') || find('.review-options summary')).focus({preventScroll:true});
       } else if (name && !writingGoal) find('[data-pin]')?.focus();
@@ -1288,7 +1323,12 @@
         }
         find(action === 'goal' ? '[data-next-proof], [data-clear-goal]' : '[data-set-goal]')?.focus();
       }
-      if (id === request) tab.inert = dirty;
+      if (id === request) {
+        refreshing = false;
+        tab.removeAttribute('aria-busy');
+        tab.inert = dirty;
+        syncReviewControls();
+      }
     }
   }
 
