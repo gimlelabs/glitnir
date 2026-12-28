@@ -96,7 +96,23 @@ test('revision dialogs remain scoped during slow refresh and permission changes'
     config: { 'lean-toolchain': 'v4', 'lake-manifest.json': '{"packages":[]}' },
     files: [{ path: 'A.lean', source: 'rfl', claims: [claim('a', 1)] }],
   };
-  const history = { owner: true, name: 'Demo', head: version.id, versions: [version] };
+  const history = {
+    owner: true,
+    name: 'Demo',
+    head: version.id,
+    versions: [version],
+    memory: [
+      {
+        version: version.id,
+        path: 'A.lean',
+        claim: 'a',
+        text: 'Question <img>',
+        kind: 'question',
+        author: 'alice',
+        created: 1,
+      },
+    ],
+  };
   const response = (data) => ({ ok: true, json: async () => data });
   window.fetch = async (url) =>
     response(
@@ -111,6 +127,19 @@ test('revision dialogs remain scoped during slow refresh and permission changes'
   await tick();
   const root = window.document.querySelector('div').shadowRoot;
   const get = (selector) => root.querySelector(selector);
+  get('[data-action="tab:3"]').click();
+  await tick();
+  assert.match(get('main').textContent, /Question <img>/);
+  assert.equal(get('main img'), null);
+  get('#memorySearch').value = 'missing';
+  get('#memorySearch').dispatchEvent(new window.Event('input'));
+  assert.equal(get('[data-action="memory:0"]'), null);
+  get('#memorySearch').value = 'alice';
+  get('#memorySearch').dispatchEvent(new window.Event('input'));
+  get('[data-action="memory:0"]').click();
+  await tick();
+  assert.match(get('dialog').textContent, /A.lean/);
+  get('[data-action=close]').click();
   get('[data-action=access]').click();
   const errors = [];
   window.addEventListener('error', (e) => errors.push(e.message));
