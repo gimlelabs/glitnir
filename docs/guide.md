@@ -10,7 +10,12 @@ If you need help installing Glitnir or Lean, see [setup](../extension/media/setu
 ## Using the preview
 
 **Notebook** shows the explanation and the claims. Select a claim to inspect it.
-**Source** shows the saved file. Choose **Edit in VS Code** to change it.
+
+**Source** shows the saved Lean file. Search the outline for a theorem or choose **Fold proofs** to scan statements. Hover over a linked name or focus it with Tab to preview a local declaration. Follow the link to jump there, or select a line number to return to **Notebook**.
+
+Red marks flag `sorry` and `admit`. Look for **!** beside folded proofs. These are reading aids. Use **Check** to verify the proofs.
+
+Choose **Edit in VS Code** to change the file.
 Save to refresh the preview. Use **More → Follow live edits** to follow an agent’s work.
 
 ## Inspecting a proof

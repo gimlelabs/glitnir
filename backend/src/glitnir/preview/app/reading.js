@@ -5,7 +5,7 @@
   const {$, DECLARATION, HOST, UI, checking, claim, decisionHTML, directiveNotes, esc, evidenceHTML, icon,
     inlineHTML, leanCellHTML, leanHTML, linkedPath, markdown, needsDecider, needsProvider, nonClaimsHTML,
     projectCardsHTML, projectClaimHTML, projectEvidence, recorded, refresh, showNotebookAt, sourceDirectivesHTML,
-    statusOf, summariesOf, title, toneOf, useHTML, viewHTML, walkthroughMessage, walkthroughUnchecked, withheldBannerHTML} = workbench;
+    statusOf, summariesOf, title, useHTML, viewHTML, walkthroughMessage, walkthroughUnchecked, withheldBannerHTML} = workbench;
   // Defined by a later file and bound when it loads: nothing may call one while the page is still loading.
   const refutationHTML = (...a) => workbench.refutationHTML(...a);
   const render = (...a) => workbench.render(...a);
@@ -342,29 +342,33 @@
 
   // Remove comments only outside strings and quoted identifiers. Keeping
   // whitespace and offsets inside literals matters to the displayed meaning.
-  function presentationCode(text) {
+  function presentationCode(text, mask) {
+    // When requested, classify original UTF-16 offsets for the source highlighter.
+    // 1 = comment, 2 = literal or quoted identifier.
+    let start = 0;
     let out = '', quoted = '', block = 0, raw = false;
     for (let i = 0; i < text.length; i++) {
       const ch = text[i], pair = text.slice(i, i + 2);
       if (raw) {
-        if (text.startsWith(quoted, i)) { out += quoted; i += quoted.length - 1; quoted = ''; raw = false; }
+        if (text.startsWith(quoted, i)) { out += quoted; i += quoted.length - 1; mask?.fill(2, start, i + 1); quoted = ''; raw = false; }
         else out += ch;
       } else if (quoted) {
         out += ch;
         if (quoted === '"' && ch === '\\') { out += text[++i] || ''; continue; }
-        if (ch === quoted) quoted = '';
+        if (ch === quoted) { mask?.fill(2, start, i + 1); quoted = ''; }
       } else if (block) {
         if (pair === '/-') { block++; i++; }
-        else if (pair === '-/') { block--; i++; }
+        else if (pair === '-/') { block--; i++; if (!block) mask?.fill(1, start, i + 1); }
         else if (ch === '\n') out += '\n';
       } else if (ch === 'r' && !/[\p{L}\p{N}_'.`]/u.test(text[i - 1] || '') && /^r#*"/.test(text.slice(i))) {
         const opener = /^r(#*)"/.exec(text.slice(i))[0];
-        out += opener; i += opener.length - 1; quoted = '"' + opener.slice(1, -1); raw = true;
-      } else if (charLiteralLength(text, i)) { const length = charLiteralLength(text, i); out += text.slice(i, i + length); i += length - 1; }
-      else if (pair === '/-') { block++; i++; out += ' '; }
-      else if (pair === '--') { while (i < text.length && text[i] !== '\n') i++; out += '\n'; }
-      else { out += ch; if (ch === '"' || ch === '«') quoted = ch === '«' ? '»' : '"'; }
+        start = i; out += opener; i += opener.length - 1; quoted = '"' + opener.slice(1, -1); raw = true;
+      } else if (charLiteralLength(text, i)) { const length = charLiteralLength(text, i); mask?.fill(2, i, i + length); out += text.slice(i, i + length); i += length - 1; }
+      else if (pair === '/-') { start = i; block++; i++; out += ' '; }
+      else if (pair === '--') { start = i; while (i < text.length && text[i] !== '\n') i++; mask?.fill(1, start, i); out += '\n'; }
+      else { out += ch; start = i; if (ch === '"' || ch === '«') quoted = ch === '«' ? '»' : '"'; }
     }
+    if (quoted || block) mask?.fill(block ? 1 : 2, start);
     return out;
   }
 
@@ -728,118 +732,7 @@
     }
   }
 
-  const sourceLineLink = '[data-act="document-line"]';
-
-  function sourceToolbarHTML(sha) {
-    return `<div class="source-toolbar">
-      <label><input type="checkbox" id="source-hide-comments" data-act="source-comments" data-sha="${sha}"> Hide comments</label>
-      <form id="source-line-form" novalidate>
-        <label for="source-line-number">Go to line</label>
-        <input id="source-line-number" type="number" min="1" step="1" data-act="source-line-input" data-sha="${sha}" aria-describedby="source-line-message">
-        <button type="submit" class="ghost" data-act="source-line-submit" data-sha="${sha}">Go</button>
-      </form>
-      <span class="source-link-hint" id="source-line-hint">Line numbers link to Notebook. Use ↑ and ↓ to move between them and Enter to open.</span>
-    </div><p id="source-line-message" class="small muted" role="status"></p><div id="source-code"></div>`;
-  }
-
-  function sourceViewHTML(staticPage = false, currentLine) {
-    if (UI.sourceRange?.sha !== UI.data.sha256) UI.sourceRange = null;
-    const range = staticPage ? null : UI.sourceRange;
-    const rows = [];
-    UI.data.cells.forEach(cell => {
-      const c = cell.kind === 'claim' ? claim(cell.id) : cell.claim ? claim(cell.claim) : null;
-      cell.text.split('\n').slice(0, cell.end - cell.start + 1).forEach((line, i) => rows.push({n: cell.start + i, line, c, prose: cell.kind === 'prose'}));
-    });
-    const hide = !staticPage && Boolean(UI.hideSourceComments);
-    const uncommented = hide ? presentationCode(rows.map(r => r.line).join('\n')).split('\n') : null;
-    const shown = rows.flatMap((r, i) => {
-      if (!hide) return [r];
-      const line = uncommented[i] || '';
-      return line.trim() || (!r.line.trim() && !r.prose) ? [{...r, line, prose: false}] : [];
-    });
-    const activeLine = shown.find(row => row.n === currentLine)?.n ?? shown[0]?.n;
-    const sha = esc(UI.data.sha256);
-    return `${hide && !shown.length ? '<p class="small muted" role="status">No code remains with comments hidden.</p>' : ''}<div class="source" tabindex="0" role="region" aria-label="Lean source code"${staticPage ? '' : ' aria-describedby="source-line-hint"'}><table>${shown.map(r => {
-        const kind = r.prose ? (/^\s*#{1,6}\s/.test(r.line) ? 'source-doc-heading' : 'source-doc')
-          : /^\s*import\s/.test(r.line) ? 'source-import'
-          : /^\s*(?:(?:private|protected|noncomputable)\s+)*(?:theorem|lemma|def|abbrev|instance|structure|inductive|example|axiom)\b/.test(r.line) ? 'source-declaration' : '';
-        const code = r.prose ? esc(r.line) : leanHTML(r.line);
-        const documentHref = r.c ? `#cell-${esc(r.c.name)}` : '#document-view';
-        const lineLink = staticPage
-          ? `<a href="${documentHref}" aria-label="Show line ${r.n} in Notebook" title="Show this line in Notebook">${r.n}</a>`
-          : `<a href="#doc" tabindex="${r.n === activeLine ? 0 : -1}" data-act="document-line" data-line="${r.n}" data-sha="${sha}" aria-label="Show line ${r.n} in Notebook" title="Show this line in Notebook">${r.n}</a>`;
-        return `<tr class="${kind}" id="source-L${r.n}" tabindex="-1" data-source-line="${r.n}" data-line-target="${Boolean(range && r.n >= range.start && r.n <= range.end)}" ${r.c ? `data-claim="${esc(r.c.name)}" data-tone="${toneOf(r.c)}" data-selected="${UI.selected === r.c.name}"` : ''}><td class="gut"></td><td class="ln">${lineLink}</td><td class="code">${code || ' '}</td></tr>`;
-      }).join('')}</table></div>`;
-  }
-
-  let sourceIdentity;
-  const source = $('source');
-  source.addEventListener('focusin', event => {
-    const link = event.target.matches(sourceLineLink) ? event.target : event.target.closest('tr')?.querySelector(sourceLineLink);
-    if (!link) return;
-    const previous = source.querySelector(`${sourceLineLink}[tabindex="0"]`);
-    if (previous) previous.tabIndex = -1;
-    link.tabIndex = 0;
-  });
-  function focusSourceLink(link) {
-    link.focus({preventScroll: true});
-    link.scrollIntoView?.({block: 'nearest', inline: 'nearest'});
-  }
-  source.addEventListener('keydown', event => {
-    if (!event.target.matches(`${sourceLineLink}, tr[data-source-line]`) || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    const row = event.target.closest('tr');
-    let target;
-    switch (event.key) {
-      case 'ArrowUp': target = row.previousElementSibling; break;
-      case 'ArrowDown': target = row.nextElementSibling; break;
-      case 'Home': target = row.parentElement.firstElementChild; break;
-      case 'End': target = row.parentElement.lastElementChild; break;
-      default: return;
-    }
-    event.preventDefault();
-    const link = target?.querySelector(sourceLineLink);
-    if (link) focusSourceLink(link);
-  });
-  source.addEventListener('submit', event => {
-    if (event.target.id !== 'source-line-form') return;
-    event.preventDefault();
-    const input = $('source-line-number');
-    const line = Number(input.value);
-    const message = $('source-line-message');
-    const link = $(`source-L${line}`)?.querySelector(sourceLineLink);
-    if (!Number.isSafeInteger(line) || line < 1) {
-      message.textContent = 'Enter a positive line number.';
-    } else if (link) {
-      message.textContent = '';
-      focusSourceLink(link);
-    } else if (UI.hideSourceComments && UI.data.cells.some(cell => line >= cell.start && line <= cell.end)) {
-      message.textContent = `Line ${line} is hidden. Show comments to jump to it.`;
-    } else {
-      message.textContent = `Line ${line} is not in this file.`;
-    }
-  });
-
-  function renderSource() {
-    const identity = `${linkedPath() || ''}\n${UI.data.file}\n${UI.data.sha256}`;
-    const previous = source.querySelector('.source');
-    const same = sourceIdentity === identity && $('source-code');
-    const left = same ? previous?.scrollLeft || 0 : 0;
-    const focused = same && previous === document.activeElement;
-    const line = same ? Number(previous?.querySelector(`${sourceLineLink}[tabindex="0"]`)?.dataset.line) : undefined;
-    if (!same) source.innerHTML = sourceToolbarHTML(esc(UI.data.sha256));
-    const hide = Boolean(UI.hideSourceComments);
-    const filter = $('source-hide-comments');
-    if (filter.defaultChecked !== hide) $('source-line-message').textContent = '';
-    filter.defaultChecked = hide;
-    filter.checked = hide;
-    $('source-code').innerHTML = sourceViewHTML(false, line);
-    sourceIdentity = identity;
-    const pane = source.querySelector('.source');
-    pane.scrollLeft = left;
-    if (focused) pane.focus({preventScroll: true});
-  }
-
   Object.assign(workbench, {cellEntries, cellView, commands, declarationParts, docHTML, fieldHTML, leanOf,
     lineLinkHTML, namespaceHTML, namespaceScopes, openSource, plainComments, proofSections, renderDoc,
-    renderSource, revealSection, sourceClaimRanges, sourceFoldHTML, sourceViewHTML, textbookHTML, trimmed, unevenQuotes});
+    presentationCode, revealSection, sourceClaimRanges, sourceFoldHTML, textbookHTML, trimmed, unevenQuotes});
 })();
