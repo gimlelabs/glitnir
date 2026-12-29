@@ -9579,3 +9579,97 @@ test('Review keeps unfiltered navigation and pending impact across freshness cha
     assert.match(d.querySelector('.impact-summary').textContent, /Demo.k_pos.*Back to Review/s);
   } finally { w.close(); }
 });
+
+test('Source reader follows local proofs, previews statements and keeps the original lines', async () => {
+  const snapshot = projectNotebook();
+  snapshot.cells[4].text = '/-- Unproved. -/\ntheorem floor : 0 < k := by\n  exact k_pos -- sorry\n';
+  const w = await renderSnapshot(snapshot);
+  try {
+    const d = w.document;
+    d.querySelector('[data-mode="source"]').click();
+    const search = d.querySelector('#source-search');
+    assert.equal(d.querySelectorAll('#source-outline button').length, 2);
+    search.value = 'floor';
+    search.dispatchEvent(new w.Event('input', {bubbles:true}));
+    assert.equal(d.querySelector('#source-outline button:not([hidden])').textContent, 'Demo.floor');
+    const ref = d.querySelector('#source-L17 .source-ref');
+    assert.equal(ref.textContent, 'k_pos');
+    const tip = d.getElementById('source-preview');
+    ref.dispatchEvent(new w.MouseEvent('mouseover', {bubbles:true}));
+    assert.equal(tip.hidden, false);
+    assert.match(tip.textContent, /Demo.k_pos · L12/);
+    ref.dispatchEvent(new w.MouseEvent('mouseout', {bubbles:true}));
+    assert.equal(tip.hidden, true);
+    ref.focus();
+    assert.match(d.getElementById('source-preview').textContent, /theorem k_pos : 0 < k/);
+    assert.equal(d.querySelectorAll('#source mark').length, 0);
+    ref.click();
+    assert.equal(d.activeElement.id, 'source-L12');
+    assert.equal(d.querySelector('#source-L17 .code').textContent, '  exact k_pos -- sorry');
+    d.querySelector('#source-fold-all').click();
+    assert.equal(d.getElementById('source-L13').hidden, true);
+    d.getElementById('source-L12').dispatchEvent(new w.KeyboardEvent('keydown', {key:'ArrowDown', bubbles:true}));
+    assert.equal(d.activeElement.dataset.line, '15');
+    d.getElementById('source-line-number').value = '14';
+    d.getElementById('source-line-form').dispatchEvent(new w.Event('submit', {bubbles:true, cancelable:true}));
+    assert.equal(d.getElementById('source-L14').hidden, false);
+    await w.glitnirPoll();
+    assert.equal(d.getElementById('source-L17').hidden, true);
+  } finally { w.close(); }
+});
+
+test('Source warnings ignore nested comments, quoted names and strings and survive folding', async () => {
+  const snapshot = projectNotebook();
+  snapshot.cells[4].text = '/-- sorry /- admit -/ -/\ntheorem floor : True := by\n  admit\n';
+  snapshot.cells.push({index:6,kind:'source',start:19,end:22,text:
+    'def «sorry» := r#"admit"#\n/- sorry\n-/ def x := "sorry" -- admit\nexample : True := by sorry'});
+  const w = await renderSnapshot(snapshot);
+  try {
+    const d = w.document;
+    d.querySelector('[data-mode="source"]').click();
+    assert.deepEqual([...d.querySelectorAll('#source mark')].map(m=>m.textContent), ['admit','sorry']);
+    d.querySelector('#source-fold-all').click();
+    assert.ok(d.getElementById('source-L17').hidden);
+    assert.match(d.querySelector('#source-L16 .source-fold').getAttribute('aria-label'), /admit/);
+    assert.ok(d.querySelector('#source-outline .has-placeholder'));
+  } finally { w.close(); }
+});
+
+test('Source keeps binder defaults visible and ignores shadowed local names', async () => {
+  const snapshot = projectNotebook();
+  Object.assign(snapshot.cells[4], {end:19, text:
+    'theorem floor (k_pos : True := by\n  trivial) : True := by\n  have h := k_pos\n  exact h\n\n'});
+  snapshot.cells[5].start = snapshot.cells[5].end = 20;
+  const w = await renderSnapshot(snapshot);
+  try {
+    const d = w.document;
+    d.querySelector('[data-mode="source"]').click();
+    assert.equal(d.querySelector('#source-L17 .source-ref'), null);
+    d.querySelector('#source-fold-all').click();
+    assert.equal(d.getElementById('source-L16').hidden, false);
+    assert.equal(d.getElementById('source-L17').hidden, true);
+  } finally { w.close(); }
+});
+
+test('Source reveals a fresh range once, preserves manual folds and rebinds same-file checks', async () => {
+  const snapshot = projectNotebook();
+  const w = await renderSnapshot(snapshot);
+  try {
+    w.HTMLElement.prototype.scrollIntoView = () => {};
+    const d = w.document;
+    w.glitnirWorkbench.showSourceLines(13, 14);
+    d.querySelector('#source-L12 .source-fold').click();
+    const group = d.querySelector('#source-outline details');
+    group.open = false;
+    await w.glitnirPoll();
+    assert.equal(d.getElementById('source-L13').hidden, true);
+    assert.equal(group.open, false);
+    w.glitnirWorkbench.showSourceLines(13, 14);
+    assert.equal(d.getElementById('source-L13').hidden, false);
+    assert.equal(d.getElementById('source-fold-all').textContent, 'Fold proofs');
+    snapshot.project_claims = [];
+    delete snapshot.cells[3].claim;
+    await w.glitnirPoll();
+    assert.equal(d.getElementById('source-L12').dataset.tone, undefined);
+  } finally { w.close(); }
+});

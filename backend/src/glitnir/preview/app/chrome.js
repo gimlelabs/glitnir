@@ -834,7 +834,7 @@
     }
     if (readingFocusId) $(readingFocusId)?.focus({preventScroll: true});
     if (sourceFocus) $(sourceFocus)?.focus({preventScroll: true});
-    if (sourceControl?.sha === UI.data.sha256) {
+    if (!active.isConnected && sourceControl?.sha === UI.data.sha256) {
       const control = [...$('source').querySelectorAll('[data-act]')].find(el => el.dataset.act === sourceControl.act && el.dataset.line === sourceControl.line);
       control?.focus({preventScroll: true});
     }
