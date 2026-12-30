@@ -226,8 +226,10 @@ and its direct connections. **Full graph** returns to the notebook graph.
 
 In the inspector, **Saved result** describes the recorded check. Expand
 **Inputs** to see why a comparison is uncertain. **View proof steps**
-opens Derivation for the selected theorem. **Show in Notebook** takes
-you to its statement.
+opens the selected theorem in Derivation and loads any saved recording
+without starting a new recording. If none exists, choose **Record proof steps**
+to record it. Use **Refresh** to replace a stale recording.
+**Show in Notebook** takes you to the statement.
 
 In a local Lake project, choose **Impact** to follow **Affected proofs** or
 **Prerequisites** across files. To start from another notebook, click the

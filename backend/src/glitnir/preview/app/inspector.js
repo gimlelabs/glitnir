@@ -87,15 +87,21 @@
   // epoch is not a comparison with the current project bytes.
   const reusable = (trace, sha256) => traceFinished(trace) && trace.freshness?.status === 'matched'
     && trace.source_sha256 === sha256 && trace.id && traceSeen.get(trace.id) === environmentEpoch();
-  async function inspectGoals(refresh = false) {
+  async function inspectGoals(action) {
+    const refresh = action === 'refresh';
+    // Navigating from the graph can read a trace, never start or replace one.
+    const canRecord = (action === 'show' || refresh) && HOST?.capabilities?.runLean !== false;
+    if (action === 'view' && currentGoalTrace()) return;
     if (HOST?.capabilities?.recording === false || (refresh && HOST?.capabilities?.runLean === false)) return;
-    if (UI.checkRequested || UI.data?.preview?.check?.status === 'running' || UI.inspecting || UI.data?.preview?.inspection?.status === 'running' || !UI.data || linkedPath() || leanOff() || walkthroughUnchecked() || document.body.classList.contains('unsaved-lean') || UI.goals?.starting || traceRunning(UI.goals?.trace) || traceChecking(UI.goals?.trace)) return;
+    if (!UI.data || linkedPath() || leanOff() || walkthroughUnchecked() || document.body.classList.contains('unsaved-lean')) return;
+    if (UI.goals?.starting || traceRunning(UI.goals?.trace) || traceChecking(UI.goals?.trace)) return;
+    if (action !== 'view' && checkBusy()) return;
     const sha256 = UI.data.sha256, epoch = ++goalEpoch, environment = environmentEpoch();
     clearTimeout(goalTimer);
     const started = Date.now();
     // Withhold the earlier result until the server has compared its inputs.
     let previous = null;
-    UI.goals = {previous, starting: true, phase: 'read', started, refreshing: refresh, environment, trace: {status: 'running', source_sha256: sha256, message: 'Reading proof observation', nodes: []}};
+    UI.goals = {previous, starting: true, phase: 'read', viewing: action === 'view', started, refreshing: refresh, environment, trace: {status: 'running', source_sha256: sha256, message: 'Reading proof observation', nodes: []}};
     render();
     try {
       // Reuse a matching recording or follow a run already in progress.
@@ -110,7 +116,7 @@
         && trace.freshness.reason === 'recorder_changed' && trace.source_sha256 === sha256
         && UI.data?.sha256 === sha256 && environment === environmentEpoch()
         && !document.body.classList.contains('unsaved-lean');
-      if (HOST?.capabilities?.runLean !== false && !joined && (refresh || replaceRecorder || !traceFinished(trace))) {
+      if (canRecord && !joined && (refresh || replaceRecorder || !traceFinished(trace))) {
         UI.goals = {...UI.goals, phase: 'start'};
         const response = await fetch('/api/proof/start', {method: 'POST', headers: {...API, 'Content-Type': 'application/json'}, body: JSON.stringify({sha256})});
         trace = await response.json().catch(() => ({}));
@@ -225,7 +231,9 @@
   }
   function proofProgressHTML(run) {
     const seconds = progressSeconds(run);
-    return `<section class="proof-progress"><div class="check-progress-copy"><span class="check-progress-indicator" aria-hidden="true"></span><div><div role="status"><strong class="proof-progress-title">${run.trace.status === 'saving' ? 'Saving proof observation' : traceChecking(run.trace) ? 'Comparing proof inputs' : run.refreshing ? 'Refreshing proof goals' : 'Recording proof goals'}</strong><div class="proof-progress-stage goal-state">${esc(progressStage(run.trace))}…</div></div><div class="small muted proof-progress-time">${seconds}s elapsed</div></div></div><button type="button" class="secondary" data-act="goal-cancel"${run.trace.status === 'saving' ? ' disabled' : ''}>${run.trace.status === 'saving' ? 'Finishing' : traceChecking(run.trace) || !run.starting && !run.owned ? 'Stop following' : 'Cancel'}</button></section>`;
+    const title = run.viewing ? 'Opening saved proof steps' : run.trace.status === 'saving' ? 'Saving proof observation'
+      : traceChecking(run.trace) ? 'Comparing proof inputs' : run.refreshing ? 'Refreshing proof goals' : 'Recording proof goals';
+    return `<section class="proof-progress"><div class="check-progress-copy"><span class="check-progress-indicator" aria-hidden="true"></span><div><div role="status"><strong class="proof-progress-title">${title}</strong><div class="proof-progress-stage goal-state">${esc(progressStage(run.trace))}…</div></div><div class="small muted proof-progress-time">${seconds}s elapsed</div></div></div><button type="button" class="secondary" data-act="goal-cancel"${run.trace.status === 'saving' ? ' disabled' : ''}>${run.trace.status === 'saving' ? 'Finishing' : traceChecking(run.trace) || !run.starting && !run.owned ? 'Stop following' : 'Cancel'}</button></section>`;
   }
   function inspectorProgress(goals) {
     if (!traceRunning(goals?.trace)) return '';
@@ -250,11 +258,18 @@
     if (leanOff() || walkthroughUnchecked()) return unavailable(`<p class="small muted">${esc(walkthroughUnchecked() ? walkthroughMessage() : UI.data.preview?.lean?.message || `Proof steps need Lean ${leanVersion(UI.data.preview.lean.toolchain)}.`)} The saved proof stays readable.</p>`);
     const goals = UI.goals, trace = goals?.trace;
     const dirty = document.body.classList.contains('unsaved-lean');
-    const button = refresh => refresh && HOST?.capabilities?.runLean === false ? '' : `<button type="button" class="${renderHeader && !refresh ? 'primary' : 'secondary'}" data-act="goal" data-id="${esc(c.name)}"${refresh ? ' data-refresh="true" aria-label="Refresh proof steps"' : ''}${dirty || checkBusy() ? ' disabled title="Wait for the current run to finish, or save any edits, before starting another run."' : ''}>${refresh ? icon('replay') + 'Refresh' : 'Show proof steps'}</button>`;
+    const empty = trace?.status === 'idle';
+    const record = renderHeader && empty;
+    const button = refresh => (refresh || record) && HOST?.capabilities?.runLean === false ? '' : `<button type="button" class="${renderHeader && !refresh ? 'primary' : 'secondary'}" data-act="goal" data-id="${esc(c.name)}"${refresh ? ' data-refresh="true" aria-label="Refresh proof steps"' : ''}${dirty || checkBusy() ? ' disabled title="Wait for the current run to finish, or save any edits, before starting another run."' : ''}>${refresh ? icon('replay') + 'Refresh' : record ? 'Record proof steps' : 'Show proof steps'}</button>`;
     const note = (tone, text) => `<div class="note-line goal-note" data-tone="${tone}">${icon(tone === 'red' ? 'x' : 'branch')}<span>${text}</span></div>`;
     let message = '', display = null;
     let refresh = false;
-    if (trace && !traceRunning(trace)) {
+    if (renderHeader && dirty && !trace) {
+      message = note('muted', 'Save or revert your edits before opening saved proof steps.');
+    } else if (empty) {
+      message = note('muted', record && HOST?.capabilities?.runLean !== false
+        ? 'No saved proof steps. Recording runs Lean on the saved notebook.' : 'No saved proof steps for this notebook.');
+    } else if (trace && !traceRunning(trace)) {
       if (trace.source_sha256 !== UI.data.sha256) { message = note('amber', 'The saved source changed since these goals were recorded.'); refresh = true; }
       else if (goals.environment !== environmentEpoch()) { message = note('amber', 'The source or its dependencies changed since these goals were recorded.'); refresh = true; }
       else if (trace.status === 'detached') message = note('muted', 'Stopped following the recording. Lean is still running.');
@@ -290,6 +305,7 @@
     const results = display ? `<div class="goal-results" data-goal-key="${esc(key)}" tabindex="0" role="region" aria-label="Recorded proof goals">${renderSteps(c, display, key, range)}</div>` : '';
     const action = traceRunning(trace) || traceChecking(trace) ? '' : button(refresh);
     const saveError = trace?.save_error ? note('amber', `This observation could not be saved: ${esc(trace.save_error)}`) : '';
+    if (renderHeader && goals?.viewing) message = note('muted', 'Opening saved proof steps…');
     const content = saveError + message + (previous ? '<p class="small muted goal-previous-recording">Previous recording</p>' : '') + results;
     if (renderHeader) return renderHeader(action) + content;
     const stage = inspectorProgress(goals);
