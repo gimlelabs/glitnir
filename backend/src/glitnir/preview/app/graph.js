@@ -1,5 +1,5 @@
 // Recorded proof dependencies as a local, presentation-only graph.
-// Rechecking is an explicit host action confirmed in VS Code.
+// VS Code owns the recheck plan and confirms multi-notebook runs.
 (() => {
   'use strict';
   const workbench = window.glitnirWorkbench;
@@ -72,6 +72,10 @@
 
   // Project results are transient. Static exports always use the notebook.
   let impact = null, pendingImpact = null, impactError = '';
+  document.addEventListener('glitnir-recheck-progress', event => {
+    UI.impactProgress = event.detail;
+    render();
+  });
   document.addEventListener('glitnir-records-changed', () => {
     // A lookup started before this change may still return the old records.
     if (pendingImpact?.lookup) {
@@ -185,6 +189,22 @@
     });
   }
 
+  function impactCheck(map, target) {
+    const progress = UI.impactProgress;
+    if (progress && progress.token === map.token) {
+      const position = progress.total > 1 ? ` ${progress.current} of ${progress.total}` : '';
+      return `<div class="impact-running"><div role="status"><i class="check-progress-indicator" aria-hidden="true"></i>
+        <div>${progress.cancelling ? 'Cancelling…' : 'Rechecking' + position}<div class="muted">${esc(progress.file)}</div></div></div>
+        <button type="button" class="secondary" data-act="impact-cancel"${progress.cancelling ? ' aria-disabled="true"' : ''}>Cancel</button></div>`;
+    }
+    if (map.recheckError) return `<p class="warn-text">${esc(map.recheckError)}</p>`;
+    const count = map.recheckCount;
+    const label = count === 1 ? 'Recheck notebook' : count ? `Recheck ${count} notebooks` : 'Recheck affected proofs';
+    const title = count === 1 ? `Check all of ${map.nodes[0].file} using existing Lake builds. Rebuild changed imports first.` : 'Review the notebook order before starting.';
+    return `<button type="button" class="secondary" data-act="impact-recheck" title="${esc(title)}"${progress || workbench.checkBusy() ? ' disabled' : ''}>${icon('replay')}${label}${target ? ` <span>from <strong class="mono">${esc(target)}</strong></span>` : ''}</button>
+      ${map.partial ? '<p class="warn-text">Saved dependencies are incomplete. Other notebooks may be affected. Rebuild changed imports first.</p>' : ''}`;
+  }
+
   function impactDetail(node, model) {
     const links = ids => ids.length ? nodeList(ids, model, false, node.file) : 'None shown';
     const root = model.nodes[0];
@@ -203,8 +223,7 @@
       <div class="graph-detail-actions"><button type="button" class="secondary" data-act="impact-source">${icon('edit')}Open source</button></div>
       <dl><dt>Uses in this graph</dt><dd>${links(node.uses)}</dd>
       <dt>Used by in this graph</dt><dd>${links(node.usedBy)}</dd></dl>
-      ${historical || impact?.downstream ? '' : `<div class="impact-check">
-        <button type="button" class="secondary" data-act="impact-recheck" title="Recheck affected files, including proofs outside this view.">${icon('replay')}Recheck affected proofs${node.index ? ` <span>from <strong class="mono">${esc(target)}</strong></span>` : ''}</button></div>`}`;
+      ${historical || impact?.downstream ? '' : `<div class="impact-check">${impactCheck(model.impact, node.index ? target : '')}</div>`}`;
   }
 
   function projectControls(model) {

@@ -38,6 +38,8 @@
     } else if (message.type === 'revealCell') {
       window.glitnirHost.pendingReveal = message;
       if (window.glitnirHost.openSelectedSource) document.dispatchEvent(new CustomEvent('glitnir-reveal-cell', {detail: message}));
+    } else if (message.type === 'recheckProgress') {
+      document.dispatchEvent(new CustomEvent('glitnir-recheck-progress', {detail:message.progress}));
     } else if (message.type === 'recordsChanged') {
       document.dispatchEvent(new CustomEvent('glitnir-records-changed'));
       void window.glitnirWorkbench?.refresh?.();
@@ -80,6 +82,7 @@
       if (reply.status !== 200) throw new Error(reply.json?.error || 'Project health unavailable.');
       return reply.json;
     },
+    cancelRecheck(run) { vscode.postMessage({type:'cancelRecheck',run}); },
     async projectImpact(body) {
       const reply = await request('', {body}, 'projectImpact');
       if (reply.status !== 200) throw new Error(reply.json?.error || 'Project search unavailable.');

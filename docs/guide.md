@@ -237,12 +237,15 @@ search field and choose **Search project**.
 
 ### Rechecking affected proofs
 
-In **Impact → Affected proofs**, choose **Recheck affected proofs** in the inspector.
-This uses the starting claim even if you select another node. Review the file order
-and confirm in VS Code. Glitnir checks the whole starting notebook and each
-known downstream notebook once, using recorded dependencies. Partial graphs
-can miss uses. Save your Lean files and rebuild changed Lake imports first.
-Recheck uses existing compiled imports. It does not rebuild dependencies automatically.
+In **Impact → Affected proofs**, **Recheck notebook** checks the whole saved
+file immediately. For multiple files, **Recheck 3 notebooks** (for example)
+shows the order first. Choose **Recheck** to start or **Cancel** to go back.
+
+The starting claim determines which notebooks to check, even when you select
+another node. The count includes known dependents beyond the visible graph.
+Incomplete records can miss uses. Save your Lean files and rebuild changed Lake
+imports first. Glitnir uses the existing builds and stops at the first failure.
+You can cancel a running check in the inspector or the VS Code notification.
 
 ### Project health
 

@@ -10172,3 +10172,63 @@ test('Impact inspector discards a pending map when saved checks change', async (
     assert.equal(d.querySelector('[data-act=impact-recheck]'), null);
   } finally { w.close(); }
 });
+
+test('Impact shows the full recheck scope, progress and cancellation for the active plan', async () => {
+  const messages = [];
+  const w = await renderSnapshot(projectNotebook(), {onMessage:m=>messages.push(m)});
+  const d = w.document;
+  try {
+    const act = name => d.querySelector('[data-act="'+name+'"]');
+    const report = progress => w.dispatchEvent(new w.MessageEvent('message',
+      {data:{type:'recheckProgress',progress}}));
+    let count = 1;
+    w.glitnirHost.projectImpact = async () => ({token:'plan',recheckCount:count,partial:true,
+      direct:0,indirect:0,edges:[],nodes:[{name:'base',file:'A.lean',line:1,distance:0}]});
+    d.querySelector('[data-mode=graph]').click();
+    act('project-impact').click();
+    await new Promise(resolve=>setTimeout(resolve,30));
+    assert.match(act('impact-recheck').textContent,/Recheck notebook/);
+    assert.match(d.querySelector('.impact-check').textContent,/incomplete/i);
+    const progress = {token:'plan',run:'run1',current:1,total:1,file:'A.lean'};
+    act('impact-recheck').focus();
+    d.querySelector('#graph-detail').scrollTop = 90;
+    report(progress);
+    assert.equal(d.activeElement,act('impact-cancel'));
+    assert.equal(d.querySelector('#graph-detail').scrollTop,90);
+    assert.equal(act('impact-recheck'),null);
+    assert.match(d.querySelector('.impact-check [role=status]').textContent,/Rechecking.*A.lean/s);
+    act('impact-cancel').click();
+    assert.ok(messages.some(m=>m.type==='cancelRecheck' && m.run==='run1'));
+    report({...progress,cancelling:true});
+    assert.match(d.querySelector('.impact-check [role=status]').textContent,/Cancelling/);
+    assert.equal(act('impact-cancel').getAttribute('aria-disabled'),'true');
+    report(null);
+    assert.ok(act('impact-recheck'));
+    act('graph-full').click();
+    count = 3;
+    act('project-impact').click();
+    await new Promise(resolve=>setTimeout(resolve,30));
+    assert.match(act('impact-recheck').textContent,/Recheck 3 notebooks/);
+    report({...progress,current:2,total:3,file:'B.lean'});
+    assert.match(d.querySelector('.impact-check').textContent,/2 of 3.*B.lean/s);
+    report(null);
+    assert.ok(act('impact-recheck'));
+  } finally { w.close(); }
+});
+
+test('Impact progress replaces only its own duplicate Started elsewhere notice', async () => {
+  const snapshot = projectNotebook();
+  snapshot.lean_job = {kind:'check',file:'A.lean',same_process:false,impact_recheck:true};
+  const w = await renderSnapshot(snapshot);
+  try {
+    const d = w.document;
+    const activity = d.getElementById('shared-lean-activity');
+    d.dispatchEvent(new w.CustomEvent('glitnir-recheck-progress',{detail:{
+      token:'plan',run:'run1',current:1,total:2,file:'A.lean',
+    }}));
+    assert.equal(activity.textContent,'');
+    snapshot.lean_job = {kind:'check',file:'A.lean',same_process:false};
+    await w.glitnirPoll();
+    assert.match(activity.textContent,/Started elsewhere/);
+  } finally { w.close(); }
+});

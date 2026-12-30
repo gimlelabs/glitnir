@@ -602,7 +602,7 @@
       (holder.kind === 'proof' && showProof)
       || (holder.kind === 'check' && checkingNow && check.message !== 'Waiting for another Lean run to finish.')
     );
-    const showHolder = holder && !shownLocally;
+    const showHolder = holder && !shownLocally && !(holder.impact_recheck && UI.impactProgress);
     const holderStatus = $('shared-lean-activity');
     const stopShared = $('stop-shared-lean-job');
     const canStop = showHolder && HOST?.stopLeanJob && holder.can_stop && holder.id;
@@ -866,7 +866,8 @@
         el.closest('[data-relation]')?.dataset.relation === graphRelation && (graphFocus.act !== 'derivation-step' || el.value === graphFocus.value));
       const cancel = UI.exploreDerivation && graphFocus.act === 'goal' ? $('proof-run-activity').querySelector('[data-act="goal-cancel"]') : null;
       const fallback = graphRelation && ($('graph-detail')?.querySelector(`[data-act="graph-range"][data-key="${graphRelation}"]`) || $('graph-detail')?.querySelector('h3'));
-      (control || cancel || fallback)?.focus({preventScroll: true});
+      const impactCancel = graphFocus.act === 'impact-recheck' && $('graph-detail')?.querySelector('[data-act="impact-cancel"]');
+      (control || cancel || impactCancel || fallback)?.focus({preventScroll: true});
     }
     if (UI.mode === 'graph') {
       if (graphLink) [...$('graph-view').querySelectorAll('#graph-detail a[href]')].find(link => link.getAttribute('href') === graphLink)?.focus({preventScroll: true});
@@ -1307,6 +1308,9 @@
         break;
       }
       case 'derivation-back': workbench.returnToTactic(); break;
+      case 'impact-cancel':
+        if (UI.impactProgress && !UI.impactProgress.cancelling) HOST.cancelRecheck(UI.impactProgress.run);
+        break;
       case 'project-search':
       case 'project-impact':
       case 'impact-recheck':

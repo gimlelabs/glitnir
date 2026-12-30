@@ -28,7 +28,7 @@ import {projectInbox} from './inbox';
 import {downloadClaim, projectSite} from './claim-link';
 import {openWorkspace} from './project-workspace';
 import {shareNotebook} from './share-notebook';
-import {runChecks} from './project-recheck';
+import {recheckConfirmation, runChecks} from './project-recheck';
 import {GitHistory} from './git-history';
 import {acceptDecision, reviewDecision} from './accept-decision';
 
@@ -313,31 +313,44 @@ export function activate(context: vscode.ExtensionContext) {
       if (dirty()) throw new Error('Save or revert unsaved Lean files before rechecking.');
     }
 
-    async function runRecheck(root: string, plan: RecheckPlan) {
+    let impactRun: {id:string; cancel:()=>void} | undefined;
+    async function runRecheck(root: string, plan: RecheckPlan, impactToken?: string) {
       const count = plan.files.length;
       const label = count === 1 ? '1 notebook' : `${count} notebooks`;
-      const order = plan.files.map(({file},i) => `${i+1}. ${file}`);
-      if (count > 10) {
-        output.appendLine('Recheck order\n' + order.join('\n'));
-        output.show(true);
+      // Project health can target an arbitrary file outside the active notebook.
+      if (count === 1 && !impactToken) {
+        const choice = await vscode.window.showInformationMessage(`Recheck ${plan.files[0].file}?`,
+          {modal:true,detail:'Checks the saved file. Rebuild changed imports first.'}, 'Recheck');
+        if (choice !== 'Recheck') return;
       }
-      const choice = await vscode.window.showWarningMessage(count === 1 ? `Recheck ${plan.files[0].file}?` : `Recheck affected proofs in ${label}?`, {
-        modal:true, detail:[
-          'Checks whole saved files and updates Glitnir records. Uses existing Lake builds. Rebuild changed imports first. Stops at the first failure.',
-          plan.partial ? 'Saved dependencies are incomplete. Other notebooks may also need checking.' : '',
-          ...order.slice(0,10),
-          count > 10 ? `… and ${count-10} more. Full list in Glitnir output.` : '',
-        ].filter(Boolean).join('\n'),
-      }, 'Recheck');
-      if (choice !== 'Recheck') return;
+      let page = 0;
+      for (let batch = recheckConfirmation(plan); batch; batch = recheckConfirmation(plan,page)) {
+        const options = ['Recheck', ...(page ? ['Previous'] : []), ...(batch.more ? ['Next'] : [])];
+        const choice = await vscode.window.showInformationMessage(batch.title, {modal:true,detail:batch.detail}, ...options);
+        if (choice === 'Recheck') break;
+        if (choice !== 'Next' && choice !== 'Previous') return;
+        guardRecheck();
+        page += choice === 'Next' ? 1 : -1;
+      }
       guardRecheck();
       const job = Promise.resolve(vscode.window.withProgress({
-        location:vscode.ProgressLocation.Notification, title:'Rechecking affected proofs', cancellable:true,
+        location:vscode.ProgressLocation.Notification, title:count === 1 ? 'Rechecking notebook' : `Rechecking ${label}`, cancellable:true,
       }, async (progress, token) => {
         let done = 0, cancelled = false, changed = false;
         const warnings: string[] = [];
         const touched = new Set<string>();
-        const cancel = () => { cancelled = true; void batchOwner?.backend.close(); };
+        const reportImpact = () => {
+          if (impactRun && currentPreview() && done < count) void panel.webview.postMessage({type:'recheckProgress',progress:{
+            token:impactToken, run:impactRun.id, current:done+1, total:count, file:plan.files[done].file, cancelling:cancelled,
+          }});
+        };
+        const cancel = () => {
+          if (cancelled) return;
+          cancelled = true;
+          reportImpact();
+          void batchOwner?.backend.close();
+        };
+        if (impactToken) impactRun = {id:randomUUID(),cancel};
         const interrupt = () => { changed = true; cancel(); };
         const inputChanged = (input: vscode.Uri) => {
           if (input.fsPath.startsWith(root + path.sep)) interrupt();
@@ -361,7 +374,8 @@ export function activate(context: vscode.ExtensionContext) {
               throw new Error('Project changed. Refresh Project health or reopen the impact graph.');
             }
             guard();
-            progress.report({message:`${done+1}/${count} · ${file}`});
+            progress.report({message:count === 1 ? file : `${done+1}/${count} · ${file}`});
+            reportImpact();
             touched.add(target);
             const server = startServer(target);
             batchOwner = {backend:server,uri:vscode.Uri.file(target),stop:cancel};
@@ -374,11 +388,15 @@ export function activate(context: vscode.ExtensionContext) {
           void vscode.window.showInformationMessage(`Rechecked ${label}. Review saved results in Project health.`);
         } catch (error) {
           if (!currentPreview() || shuttingDown) return;
-          const summary = `${done} of ${count} notebooks completed.`;
+          const summary = count === 1 ? plan.files[0].file : `${done} of ${count} notebooks completed.`;
           if (changed) throw new Error(`Project inputs changed. Refresh Project health or reopen the impact graph. ${summary}`);
           if (cancelled || token.isCancellationRequested) void vscode.window.showInformationMessage(`Recheck cancelled. ${summary}`);
-          else throw new Error(`${plan.files[done]?.file ?? 'Recheck'}: ${error instanceof Error ? error.message : error} ${summary}`);
+          else throw new Error(`${plan.files[done]?.file ?? 'Recheck'}: ${error instanceof Error ? error.message : error}${count > 1 ? ' ' + summary : ''}`);
         } finally {
+          if (impactRun) {
+            impactRun = undefined;
+            if (currentPreview()) void panel.webview.postMessage({type:'recheckProgress',progress:null});
+          }
           batchOwner = undefined;
           for (const listener of listeners) listener.dispose();
           if (touched.size) touched.add(key);
@@ -392,11 +410,11 @@ export function activate(context: vscode.ExtensionContext) {
       stopping.add(job);
       try { await job; } finally { stopping.delete(job); }
     }
-    const requestRecheck = (root:string,plan:RecheckPlan) => {
+    const requestRecheck = (root:string,plan:RecheckPlan,impactToken?:string) => {
       guardRecheck();
       if (rechecking) throw new Error('A project recheck is already in progress.');
       rechecking = true;
-      void runRecheck(root,plan).catch(error => {
+      void runRecheck(root,plan,impactToken).catch(error => {
         if (currentPreview()) void vscode.window.showErrorMessage(error.message);
       }).finally(() => { rechecking = false; });
     };
@@ -425,6 +443,10 @@ export function activate(context: vscode.ExtensionContext) {
             if (await integration.message?.(message, {uri, python: environment.python, post: value => panel.webview.postMessage(value)})) break;
           }
         } catch { void vscode.window.showErrorMessage('Editor integration could not handle the request.'); }
+        return;
+      }
+      if (message.type === 'cancelRecheck') {
+        if (impactRun && message.run === impactRun.id && currentPreview()) impactRun.cancel();
         return;
       }
       if (['projectImpact', 'projectHealth'].includes(message.type) && Number.isSafeInteger(message.id)) {
@@ -768,6 +790,8 @@ export function activate(context: vscode.ExtensionContext) {
           preview.leanJob = undefined;
           if (holder && typeof holder.id === 'string' && LEAN_JOB_ID.test(holder.id)) {
             const owner = jobOwners().find(p => p.backend.ownsProcess(holder.owner_pid));
+            // Impact runs a dedicated backend, even in the preview that started it.
+            holder.impact_recheck = Boolean(impactRun && batchOwner && owner === batchOwner);
             if (holder.can_stop === true && owner) preview.leanJob = {id: holder.id, owner: owner.backend};
           }
           if (holder) {

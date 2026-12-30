@@ -89,18 +89,19 @@ export async function searchProject(active: vscode.Uri | undefined, impact: bool
 /** Retain the displayed map while its replacement is in flight. The webview
  * supplies only a per-preview token and integer, never a filesystem path. */
 export function projectImpactSession(uri: vscode.Uri, current: () => boolean,
-    recheck?: (root:string, plan:RecheckPlan) => void) {
+    recheck?: (root:string, plan:RecheckPlan, token:string) => void) {
   const maps = new Map<string,{pair:string; root:string; claims:ProjectClaim[]; plan:RecheckPlan | Error}>();
   let busy = false;
   return async (body: {action?:string; token?:string; id?:number; module?:string; name?:string}) => {
     if (!current() || !vscode.workspace.isTrusted) throw new Error('Preview unavailable.');
     if (body?.action === 'recheck') {
-      const shown = body.token && maps.get(body.token);
-      if (!shown || !recheck || await workspaceRoot(uri) !== shown.root || !current()) {
+      const token = body.token;
+      const shown = token && maps.get(token);
+      if (!token || !shown || !recheck || await workspaceRoot(uri) !== shown.root || !current()) {
         throw new Error('Reopen the impact graph before rechecking.');
       }
       if (shown.plan instanceof Error) throw shown.plan;
-      recheck(shown.root,shown.plan);
+      recheck(shown.root,shown.plan,token);
       return null;
     }
     if (body?.action === 'source') {
@@ -142,7 +143,8 @@ export function projectImpactSession(uri: vscode.Uri, current: () => boolean,
       const other = randomUUID();
       maps.set(token,{pair:other,root,claims,plan});
       maps.set(other,{pair:token,root,claims:upstreamClaims,plan:new Error('Select affected proofs before rechecking.')});
-      return {...map, token, notebookFile, prerequisites:{...upstream,token:other,notebookFile}};
+      const scope = plan instanceof Error ? {recheckError:plan.message} : {recheckCount:plan.files.length};
+      return {...map, ...scope, token, notebookFile, prerequisites:{...upstream,token:other,notebookFile}};
     } finally { busy = false; }
   };
 }

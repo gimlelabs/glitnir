@@ -1072,6 +1072,11 @@ body:has(.map-screen){overflow:hidden}
 .impact-summary .graph-segments [aria-pressed=true]{background:var(--blue-soft);border-color:transparent;box-shadow:none}
 .impact-check{border-top:1px solid var(--border);margin-top:14px;padding-top:12px}
 .impact-check button{flex-wrap:wrap;padding-block:6px;overflow-wrap:anywhere;white-space:normal}
+.impact-running,.impact-running [role=status]{display:flex;align-items:center;gap:8px;min-width:0;overflow-wrap:anywhere}
+.impact-running{justify-content:space-between;flex-wrap:wrap;font-size:12px}
+.impact-running .check-progress-indicator{margin:0}
+.proof-graph-detail .impact-check .impact-running button[data-act=impact-cancel]{width:auto;min-height:28px}
+.impact-running button[aria-disabled=true]{opacity:.6;cursor:progress}
 .impact-check span{flex-basis:100%;font-weight:400;min-width:0}
 .graph-skip:not(:focus){position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden;padding:0;border:0}
 .proof-graph-view:not(.walkthrough-map) .proof-graph-stage{position:relative}
