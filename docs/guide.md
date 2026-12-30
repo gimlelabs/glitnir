@@ -224,6 +224,11 @@ Open **Explore → Claim graph** and type in **Find a claim**. Search includes
 notebook claims beyond the drawing limit. **Focus** shows the selected claim
 and its direct connections. **Full graph** returns to the notebook graph.
 
+In the inspector, **Saved result** describes the recorded check. Expand
+**Inputs** to see why a comparison is uncertain. **View proof steps**
+opens Derivation for the selected theorem. **Show in Notebook** takes
+you to its statement.
+
 In a local Lake project, choose **Impact** to follow **Affected proofs** or
 **Prerequisites** across files. To start from another notebook, click the
 search field and choose **Search project**.
