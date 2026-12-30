@@ -142,6 +142,7 @@ test('impact source access stays tied to the displayed map and its workspace', a
   finally { Module._load=original; }
   const first = await session({action:'impact', name:'first'});
   assert.equal(first.notebookFile, 'Demo.lean');
+  assert.equal(first.recheckCount,1);
   assert.equal(first.prerequisites.notebookFile, 'Demo.lean');
   await assert.rejects(session({action:'recheck',token:'fake'}));
   await session({action:'recheck',token:first.token,file:'../Other.lean'});
@@ -154,6 +155,12 @@ test('impact source access stays tied to the displayed map and its workspace', a
   await assert.rejects(session({action:'recheck',token:first.prerequisites.token}));
   await session(request);
   assert.equal(opened,2);
+  await save('Other',[{name:'user',uses:[{module:'Demo',name:'first',in_notebook:false}]}]);
+  const multi = await session({action:'impact', name:'first', token:first.token});
+  assert.equal(multi.recheckCount,2);
+  assert.equal(multi.prerequisites.recheckCount,undefined);
+  await session({action:'recheck',token:multi.token});
+  assert.deepEqual(plan.files.map(f=>f.file),['Demo.lean','Other.lean']);
   attached = false;
   await assert.rejects(session(request));
   assert.equal(opened,2);
@@ -546,4 +553,19 @@ test('health stops matching prefixes at EOF even when a later record repeats the
   await fs.writeFile(path.join(root,'Short.lean'),'short');
   const index=await indexProject(root,undefined,true);
   assert.equal(require('../../dist/project-claims').healthRows(index)[0].stale,2);
+});
+
+test('Impact skips single-file confirmation and lists multi-file plans in dependency order', () => {
+  const {recheckConfirmation} = require('../../dist/project-recheck');
+  const files = ['Z.lean','A.lean','End.lean'].map(file=>({file}));
+  assert.equal(recheckConfirmation({files:files.slice(0,1),partial:true}),undefined);
+  const batch = recheckConfirmation({files,partial:false});
+  assert.equal(batch.title,'Recheck 3 notebooks?');
+  assert.match(batch.detail,/1\. Z\.lean\n2\. A\.lean\n3\. End\.lean/);
+  assert.doesNotMatch(batch.detail,/incomplete/);
+  assert.match(recheckConfirmation({files,partial:true}).detail,/incomplete/);
+  const long = {files:Array(4).fill(files).flat()};
+  assert.equal(recheckConfirmation(long).more,true);
+  assert.match(recheckConfirmation(long,1).detail,/11\. A\.lean\n12\. End\.lean/);
+  assert.equal(recheckConfirmation(long,1).more,false);
 });

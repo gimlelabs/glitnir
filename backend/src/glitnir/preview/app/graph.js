@@ -1,5 +1,5 @@
 // Recorded proof dependencies as a local, presentation-only graph.
-// Rechecking is an explicit host action confirmed in VS Code.
+// VS Code owns the recheck plan and confirms multi-notebook runs.
 (() => {
   'use strict';
   const workbench = window.glitnirWorkbench;
@@ -72,6 +72,10 @@
 
   // Project results are transient. Static exports always use the notebook.
   let impact = null, pendingImpact = null, impactError = '';
+  document.addEventListener('glitnir-recheck-progress', event => {
+    UI.impactProgress = event.detail;
+    render();
+  });
   document.addEventListener('glitnir-records-changed', () => {
     // A lookup started before this change may still return the old records.
     if (pendingImpact?.lookup) {
@@ -185,6 +189,24 @@
     });
   }
 
+  function impactProgressHTML(progress) {
+    const position = progress.total > 1 ? ` ${progress.current} of ${progress.total}` : '';
+    return `<div class="impact-running"><div role="status"><i class="check-progress-indicator" aria-hidden="true"></i>
+        <div>${progress.cancelling ? 'Cancelling…' : 'Rechecking' + position}<div class="muted">${esc(progress.file)}</div></div></div>
+        <button type="button" class="secondary" data-act="impact-cancel"${progress.cancelling ? ' aria-disabled="true"' : ''}>Cancel</button></div>`;
+  }
+
+  function impactCheck(map, target) {
+    const progress = UI.impactProgress;
+    if (progress && progress.token === map.token) return impactProgressHTML(progress);
+    if (map.recheckError) return `<p class="warn-text">${esc(map.recheckError)}</p>`;
+    const count = map.recheckCount;
+    const label = count === 1 ? 'Recheck notebook' : count ? `Recheck ${count} notebooks` : 'Recheck affected proofs';
+    const title = count === 1 ? `Check all of ${map.nodes[0].file} using existing Lake builds. Rebuild changed imports first.` : 'Review the notebook order before starting.';
+    return `<button type="button" class="secondary" data-act="impact-recheck" title="${esc(title)}"${progress || workbench.checkBusy() ? ' disabled' : ''}>${icon('replay')}${label}${target ? ` <span>from <strong class="mono">${esc(target)}</strong></span>` : ''}</button>
+      ${map.partial ? '<p class="warn-text">Saved dependencies are incomplete. Other notebooks may be affected. Rebuild changed imports first.</p>' : ''}`;
+  }
+
   function impactDetail(node, model) {
     const links = ids => ids.length ? nodeList(ids, model, false, node.file) : 'None shown';
     const root = model.nodes[0];
@@ -203,8 +225,7 @@
       <div class="graph-detail-actions"><button type="button" class="secondary" data-act="impact-source">${icon('edit')}Open source</button></div>
       <dl><dt>Uses in this graph</dt><dd>${links(node.uses)}</dd>
       <dt>Used by in this graph</dt><dd>${links(node.usedBy)}</dd></dl>
-      ${historical || impact?.downstream ? '' : `<div class="impact-check">
-        <button type="button" class="secondary" data-act="impact-recheck" title="Recheck affected files, including proofs outside this view.">${icon('replay')}Recheck affected proofs${node.index ? ` <span>from <strong class="mono">${esc(target)}</strong></span>` : ''}</button></div>`}`;
+      ${historical || impact?.downstream ? '' : `<div class="impact-check">${impactCheck(model.impact, node.index ? target : '')}</div>`}`;
   }
 
   function projectControls(model) {
@@ -227,9 +248,13 @@
     const message = saved.input_verification_message;
     if (!message) return {label: 'Not compared', message: 'The saved result hasn’t been compared with this project’s environment.'};
     if (data.preview?.freshness?.status === 'checking') {
-      return {label: 'Checking freshness', recordedLabel: 'Not compared', message};
+      return {label: 'Comparing inputs…', value: 'Comparing…', recordedLabel: 'Not compared', message};
     }
-    return {label: 'Inputs unverified', message};
+    if (saved.lake_build_unverified === true) {
+      return {label: 'Build not verified', scope: 'Lake build', value: 'Not verified', tone: 'amber',
+        message: message + ' Check uses existing builds. Rebuild changed imports first.'};
+    }
+    return {label: 'Inputs not verified', value: 'Not verified', recordedLabel: 'Inputs unverified', tone: 'amber', message};
   }
 
   function recordedGraphStatus(node) {
@@ -730,15 +755,14 @@
     let comparison;
     if (stale) comparison = {label:'Out of date', tone:'amber'};
     else if (node.freshness) {
-      const unverified = node.freshness.label === 'Inputs unverified';
-      comparison = unverified ? {...node.freshness, label:'Unverified', tone:'amber'} : node.freshness;
+      comparison = {...node.freshness, label: node.freshness.value || node.freshness.label};
     } else if (node.current === true) {
       comparison = recorded() ? {label:'As recorded'} : {label:'Matched', tone:'green'};
     }
     const tone = node.statusTone || node.tone;
-    const caption = node.earlier ? 'Earlier check' : node.hasRecord ? 'Saved result' : 'Proof';
+    const caption = node.earlier ? 'Earlier check' : node.hasRecord ? 'Last check' : 'Proof';
     return verificationHTML(node.id, caption, status,
-      (stale || node.earlier) && tone === 'green' ? 'muted' : tone, comparison);
+      (stale || node.earlier) && tone === 'green' ? 'muted' : tone, comparison, comparison?.scope);
   }
 
   function graphStatusHTML(node, staticPage) {
@@ -1117,7 +1141,9 @@
     }
     const showFocus = focused && !staticPage && model.byId.has(selected);
     const canvas = showFocus ? focusedGraph(model, selected) : model;
-    const layout = graphLayout(canvas, showFocus), boxWidth = 188, boxHeight = 50;
+    const layout = graphLayout(canvas, showFocus), boxWidth = 188;
+    const showInputs = node => !staticPage && !model.impact && graphResultLabel(node) !== 'Out of date' && (node.freshness || node.stale);
+    const boxHeight = canvas.nodes.some(showInputs) ? 64 : 50;
     const marker = staticPage ? 'proof-arrow-static' : 'proof-arrow';
     const staticLink = (node, label, description = node.fullLabel || node.name) => node.kind !== 'imported' && node.name && (node.hasRecord || node.hasSource)
       ? `<a href="#cell-${esc(node.name)}" aria-label="${esc(description)}. Open in Notebook">${label}</a>` : label;
@@ -1140,23 +1166,26 @@
       const accessibleKind = node.kind === 'walkthrough' ? `${node.statementKind}, ` : '';
       const status = staticPage ? recordedGraphStatus(node) : graphResultLabel(node);
       const freshness = node.stale && status !== 'Out of date' ? ' · Out of date' : !staticPage && node.freshness ? ' · ' + node.freshness.label : '';
-      const nodeLabel = `${accessibleKind}${fullLabel}, ${status}${freshness}. Show details`;
+      const inputs = showInputs(node) ? (node.stale ? 'Out of date' : node.freshness.label) : '';
+      const result = inputs && status === 'Kernel checked' ? 'Previously kernel checked' : status;
+      const nodeLabel = `${accessibleKind}${fullLabel}, ${result}${freshness}. Show details`;
       const attrs = staticPage ? '' : ` data-act="graph-select" data-graph-id="${esc(node.id)}" tabindex="0" role="button" aria-pressed="${node.id === selected}" aria-label="${esc(nodeLabel)}"`;
       const graphName = node.kind === 'walkthrough' || node.kind === 'imported' ? node.label : node.name;
       const staticMeta = node.kind === 'walkthrough' ? `${node.statementKind} · ${status}` : status + freshness;
-      let meta = status;
+      let meta = result;
       if (staticPage) meta = node.kind === 'imported' ? 'Imported · ' + status : staticMeta;
       else if (model.impact) meta = node.status + (node.stale ? ' · Stale' : '');
-      else if (node.stale) meta = node.fileLabel ? node.fileLabel.slice(0, 16) + ' · Stale' : 'Saved result out of date';
-      else if (node.freshness) meta = node.freshness.label;
-      else if (node.kind === 'imported') meta = node.fileLabel || 'Imported';
+      else if (node.kind === 'imported') meta = node.fileLabel || (node.stale ? status : 'Imported');
       const display = node?.compactLabel || node.label;
       const limit = model.modules?.size || model.impact ? 22 : 27;
       const impactClass = !model.impact ? '' : node.distance === 0 ? ' impact-root' : node.distance === 1 ? ' impact-direct' : ' impact-indirect';
       const kindClass = node.kind === 'walkthrough' ? ` walkthrough-node statement-${node.statementKind}` : '';
       const group = `<g class="proof-node${kindClass}${chosen}${impactClass}${nearby && !nearby.has(node.id) ? ' subdued' : ''}" ${node.group != null ? `data-group="${node.group}" ` : ''}data-graph-name="${esc(graphName)}" data-kind="${node.kind}"${node.statementKind ? ` data-statement-kind="${esc(node.statementKind)}"` : ''} data-tone="${esc(node.tone)}" transform="translate(${point.x},${point.y})"${attrs}>
         <rect x="${-boxWidth / 2}" y="${-boxHeight / 2}" width="${boxWidth}" height="${boxHeight}" rx="8"/><circle class="proof-node-status" cx="${-boxWidth / 2 + 15}" cy="0" r="5"/>
-        <title>${esc(fullLabel)} — ${esc(status + freshness)}</title><text class="proof-node-label" x="${model.impact || model.modules?.size ? 9 : 0}" text-anchor="middle" y="-3">${esc(display.length > limit ? display.slice(0, limit - 1) + '…' : display)}</text><text class="proof-node-meta" text-anchor="middle" y="15">${esc(meta)}</text></g>`;
+        <title>${esc(fullLabel)} — ${esc(result + freshness)}</title>
+        <text class="proof-node-label" x="${model.impact || model.modules?.size ? 9 : 0}" text-anchor="middle" y="${inputs ? -13 : -3}">${esc(display.length > limit ? display.slice(0, limit - 1) + '…' : display)}</text>
+        <text class="proof-node-meta" text-anchor="middle" y="${inputs ? 4 : 15}">${esc(meta)}</text>
+        ${inputs ? `<text class="proof-node-inputs" text-anchor="middle" y="20" data-tone="${node.stale || node.freshness.tone === 'amber' ? 'amber' : 'muted'}">${esc(inputs)}</text>` : ''}</g>`;
       return staticPage ? staticLink(node, group, `${accessibleKind}${fullLabel}, ${status}${freshness}`) : group;
     }).join('');
     const unknown = canvas.nodes.filter(node => !node.relationsKnown && (staticPage || node.kind !== 'imported')).map(node => node.label);
@@ -1289,5 +1318,5 @@
   }
   const graphNode = id => graphModel(UI.data, UI.graphSelected, null, UI.graphFocused).byId.get(id);
 
-  Object.assign(workbench, {canReviewImpact, showReviewImpact, leaveImpact, projectAction, centreMap, mapButtons, mapGestures, syncMapScreen, toggleMapScreen, clearExpansion, expandGraph, collapseGraph, claimGraphModel, graphDetailHTML, graphNode, graphStatusHTML, proofGraphHTML, renderProofGraph, walkthroughGraphModel, walkthroughId});
+  Object.assign(workbench, {impactProgressHTML, canReviewImpact, showReviewImpact, leaveImpact, projectAction, centreMap, mapButtons, mapGestures, syncMapScreen, toggleMapScreen, clearExpansion, expandGraph, collapseGraph, claimGraphModel, graphDetailHTML, graphNode, graphStatusHTML, proofGraphHTML, renderProofGraph, walkthroughGraphModel, walkthroughId});
 })();

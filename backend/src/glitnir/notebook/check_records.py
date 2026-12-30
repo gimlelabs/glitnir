@@ -248,6 +248,7 @@ class ClaimView(TypedDict):
     axioms: list[Axiom]
     current: bool | None
     input_verification_message: NotRequired[str]
+    lake_build_unverified: NotRequired[bool]
     type: NotRequired[str]
     type_sha256: NotRequired[str]
     canonical_type_sha256: NotRequired[str]

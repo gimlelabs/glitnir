@@ -495,6 +495,14 @@
     stop.hidden = !canStop;
   }
 
+  function exploreCheckNotice(check, sourceSha) {
+    if (check.cancelled) return 'Check cancelled';
+    if (check.status !== 'checked_snapshot') return check.message || 'Check unavailable';
+    if (check.save_error) return check.save_error;
+    if (check.source_sha256 !== sourceSha) return 'The saved source has changed since this check.';
+    return $('project-check').querySelector('[role=status]')?.textContent || '';
+  }
+
   let renderedCheckHTML;
   function renderChrome() {
     const d = UI.data, cs = claims();
@@ -516,7 +524,9 @@
     const outOfDate = cs.filter(c => c.project && c.project.current === false).length;
     const uncompared = cs.filter(c => c.project && c.project.current === null && !c.project.input_verification_message).length;
     const affected = cs.filter(c => c.project?.current === null && c.project.input_verification_message);
-    const unverified = affected.length;
+    const unverified = d.preview?.freshness?.status === 'checking' ? 0 : affected.length;
+    const lakeBuild = unverified && affected.every(c => c.project.lake_build_unverified === true);
+    const inputLabel = lakeBuild ? 'Lake build not verified' : 'unverified';
     const notRechecked = cs.filter(c => c.project?.not_rechecked).length;
     const covered = project && requestedCut(d.project_withheld) ? d.project_withheld.through_line : null;
     const checkedScope = cs.filter(c => !c.project?.not_rechecked);
@@ -528,7 +538,7 @@
     if (notRechecked) lastCheck.push(stat(notRechecked, 'muted', 'not rechecked'));
     const inputVerification = [outOfDate && stat(outOfDate, 'amber', 'out of date'),
       uncompared && stat(uncompared, '', 'not compared'), unverified && (unverified === cs.length
-        ? '<span class="stat">unverified</span>'
+        ? `<span class="stat">${inputLabel}</span>`
         : stat(unverified, '', 'unverified'))].filter(Boolean);
     const results = walkthroughUnchecked() ? '' : project
       ? [group('Last check', lastCheck), group('Current inputs', inputVerification)].filter(Boolean).join(' ')
@@ -538,13 +548,13 @@
     if (project && unverified && unverified === cs.length && cs.every(c => c.status === 'checked')
         && !notRechecked && !covered && !walkthroughUnchecked() && !d.checking.length
         && d.preview.freshness?.status !== 'checking' && d.preview.check?.status !== 'running') {
-      $('subline').innerHTML = `<span class="stat">${unverified} kernel checked at last check · current inputs unverified</span>`;
+      $('subline').innerHTML = `<span class="stat">${unverified} kernel checked at last check · ${lakeBuild ? 'Lake build not verified' : 'current inputs unverified'}</span>`;
     }
     $('input-verification-detail').hidden = !project || walkthroughUnchecked() || !inputVerification.length;
     // The same environment comparison applies to every affected claim.
     const reason = $('input-verification-reason');
-    reason.textContent = unverified && d.preview.freshness?.status !== 'checking'
-      ? affected[0].project.input_verification_message : '';
+    reason.textContent = unverified ? affected[0].project.input_verification_message +
+      (lakeBuild ? ' Check uses existing builds. Rebuild changed imports first.' : '') : '';
     reason.hidden = !reason.textContent || $('input-verification-detail').hidden;
     const stale = cs.filter(c => c.status === 'stale' && !checking(c.name) && c.record);
     $('banner').hidden = !stale.length;
@@ -564,11 +574,12 @@
     $('proof-availability').hidden = !unsupported;
     // The message already names any lean-toolchain read error: shown verbatim.
     $('lean-unsupported-text').textContent = unsupported ? walkthroughMessage() || d.preview.lean?.message || '' : '';
-    $('check-project').hidden = !project || linked || recorded() || unsupported || UI.mode === 'graph';
-    $('check-project').disabled = checkBusy();
+    const checkButton = $('check-project');
+    checkButton.hidden = !project || linked || recorded() || unsupported;
+    checkButton.disabled = checkBusy();
+    checkButton.title = 'Save and check ' + d.file + ' only';
     const check = d.preview?.check;
     const checkingNow = !linked && project && check?.status === 'running';
-    const checkButton = $('check-project');
     if (!linked && (UI.checkRequested || checkingNow)) {
       UI.dismissedCheckSha = null;
       checkButton.setAttribute('aria-busy', 'true');
@@ -590,19 +601,29 @@
       $('project-check').innerHTML = checkHTML;
       renderedCheckHTML = checkHTML;
     }
+    // Explore hides the long snapshot panel. Keep refusals, cancellation
+    // and incomplete results visible without pushing the graph off screen.
+    const notice = $('explore-check-notice');
+    const terminal = !linked && !recorded() && !checkingNow && !UI.checkRequested && !checkDismissed && check;
+    const feedback = problem || (terminal ? exploreCheckNotice(check, d.sha256) : '');
+    notice.hidden = UI.mode !== 'graph' || !feedback;
+    if (notice.textContent !== feedback) notice.textContent = feedback;
     const activity = $('run-activity');
     if (checkingNow) activity.append($('project-check'));
     else $('load-error').parentElement.insertBefore($('project-check'), $('load-error'));
     const proofRun = ['running', 'saving'].includes(UI.goals?.trace?.status) || UI.goals?.trace?.freshness?.status === 'checking' ? UI.goals : null;
     const showProof = !linked && proofRun;
     $('proof-run-activity').innerHTML = showProof ? proofProgressHTML(proofRun) : '';
+    const showImpact = UI.impactProgress &&
+      (UI.mode !== 'graph' || !$('graph-view').querySelector('.impact-running'));
+    $('impact-run-activity').innerHTML = showImpact ? workbench.impactProgressHTML(UI.impactProgress) : '';
     const holder = d.lean_job;
     if (stoppingLeanJob !== holder?.id) stoppingLeanJob = null;
     const shownLocally = holder?.same_process && (
       (holder.kind === 'proof' && showProof)
       || (holder.kind === 'check' && checkingNow && check.message !== 'Waiting for another Lean run to finish.')
     );
-    const showHolder = holder && !shownLocally;
+    const showHolder = holder && !shownLocally && !(holder.impact_recheck && UI.impactProgress);
     const holderStatus = $('shared-lean-activity');
     const stopShared = $('stop-shared-lean-job');
     const canStop = showHolder && HOST?.stopLeanJob && holder.can_stop && holder.id;
@@ -623,7 +644,7 @@
       holderStatus.textContent = holderText;
       $('shared-lean-announcement').textContent = holderText;
     }
-    activity.hidden = !checkingNow && !showProof && !showHolder;
+    activity.hidden = !checkingNow && !showProof && !showImpact && !showHolder;
     renderProjectDetails();
     if (project) {
       const env = d.preview.project;
@@ -866,7 +887,8 @@
         el.closest('[data-relation]')?.dataset.relation === graphRelation && (graphFocus.act !== 'derivation-step' || el.value === graphFocus.value));
       const cancel = UI.exploreDerivation && graphFocus.act === 'goal' ? $('proof-run-activity').querySelector('[data-act="goal-cancel"]') : null;
       const fallback = graphRelation && ($('graph-detail')?.querySelector(`[data-act="graph-range"][data-key="${graphRelation}"]`) || $('graph-detail')?.querySelector('h3'));
-      (control || cancel || fallback)?.focus({preventScroll: true});
+      const impactCancel = graphFocus.act === 'impact-recheck' && $('graph-detail')?.querySelector('[data-act="impact-cancel"]');
+      (control || cancel || impactCancel || fallback)?.focus({preventScroll: true});
     }
     if (UI.mode === 'graph') {
       if (graphLink) [...$('graph-view').querySelectorAll('#graph-detail a[href]')].find(link => link.getAttribute('href') === graphLink)?.focus({preventScroll: true});
@@ -1307,6 +1329,9 @@
         break;
       }
       case 'derivation-back': workbench.returnToTactic(); break;
+      case 'impact-cancel':
+        if (UI.impactProgress && !UI.impactProgress.cancelling) HOST.cancelRecheck(UI.impactProgress.run);
+        break;
       case 'project-search':
       case 'project-impact':
       case 'impact-recheck':

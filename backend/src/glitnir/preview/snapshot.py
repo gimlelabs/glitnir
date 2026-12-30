@@ -112,6 +112,7 @@ class CheckState(TypedDict):
     withheld: NotRequired[Withheld | None]
     first_lean_error: NotRequired[LeanErrorDetail]
     cancelled: NotRequired[bool]
+    save_error: NotRequired[str]
     stage_ms: NotRequired[StageMs]
     execution: NotRequired[dict[str, Any]]
 
@@ -714,6 +715,8 @@ def build_snapshot(
                     for claim, source_view in zip(project_claims, source_views):
                         if source_view["current"] and not claim.get("not_rechecked"):
                             claim["current"] = None
+                            if verification.get("lake_build_unverified") is True:
+                                claim["lake_build_unverified"] = True
                             claim["input_verification_message"] = verification[
                                 "message"
                             ]

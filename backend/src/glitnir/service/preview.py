@@ -523,6 +523,7 @@ class SourcePreviewService:
                 environment, manifest, text, compare=False
             )
             fingerprint = environment["sha256"]
+            save_error = None
             unknown = unknown_git_note(environment)
             if result.get("status") == "unavailable":
                 result = self._with_import_hint(result, environment)
@@ -569,10 +570,9 @@ class SourcePreviewService:
                             result, f"{result.get('message', '')} {unknown}".strip()
                         )
                 except (OSError, ValueError) as error:
+                    save_error = f"Results could not be saved: {error}."
                     result = with_message(
-                        result,
-                        f"{result.get('message', '')} "
-                        f"Results could not be saved: {error}.".strip(),
+                        result, f"{result.get('message', '')} {save_error}".strip()
                     )
             # The lines a finished check covered (a cut inside a command moves
             # back); for a check that could not run, the lines asked for.
@@ -587,6 +587,8 @@ class SourcePreviewService:
                 covered = through_line
             with self._state_lock:
                 self._check = _check_state(sha256, covered, result)
+                if save_error:
+                    self._check["save_error"] = save_error
                 if (
                     result["status"] == "unavailable"
                     and cancel.is_set()

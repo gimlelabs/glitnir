@@ -98,6 +98,7 @@ class InputVerification(TypedDict):
     hashed_bytes: int
     observed_sha256: NotRequired[str]
     inputs_match: bool | None
+    lake_build_unverified: NotRequired[bool]
 
 
 def manifest_path(source: Path) -> Path:
@@ -655,6 +656,7 @@ def verify(
     )
     if "project" in roots:
         result["status"] = "unverified"
+        result["lake_build_unverified"] = True
         result["message"] = (
             "The recorded files match. Glitnir cannot confirm whether Lake’s "
             "compiled files were built from the current sources and data."
