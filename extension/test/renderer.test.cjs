@@ -4216,8 +4216,9 @@ for (const graph of ['claim', 'walkthrough']) {
       const d = window.document;
       d.querySelector('[data-mode="graph"]').click();
       const detail = () => d.getElementById('graph-detail');
-      const badges = () => [...detail().querySelectorAll('.pill')].map(pill => pill.textContent);
-      assert.deepEqual(badges(), ['Previously kernel checked', 'Checking freshness']);
+      const badges = () => [...detail().querySelectorAll('.pill, .graph-verification strong')].map(pill => pill.textContent);
+      const outcome = graph === 'claim' ? 'Kernel checked' : 'Previously kernel checked';
+      assert.deepEqual(badges(), [outcome, 'Checking freshness']);
       assert.ok(detail().textContent.includes(saved.input_verification_message));
       const exported = window.glitnirWorkbench.proofGraphHTML(snapshot, {staticPage: true});
       assert.match(exported, /Not compared/);
@@ -4225,7 +4226,7 @@ for (const graph of ['claim', 'walkthrough']) {
       snapshot.preview.freshness.status = 'compared';
       saved.input_verification_message = 'Captured bytes match. Build provenance is unverified <example>.';
       await window.glitnirPoll();
-      assert.deepEqual(badges(), ['Previously kernel checked', 'Inputs unverified']);
+      assert.deepEqual(badges(), [outcome, graph === 'claim' ? 'Unverified' : 'Inputs unverified']);
       assert.ok(detail().textContent.includes(saved.input_verification_message));
       assert.equal(detail().querySelector('example'), null);
       assert.doesNotMatch(detail().textContent, /hasn’t been compared/);
@@ -4388,8 +4389,8 @@ test('Explore explains a saved result whose declaration is gone', async () => {
     d.querySelector('[data-mode="graph"]').click();
     const detail = () => d.getElementById('graph-detail');
     assert.equal(detail().querySelector('h3').textContent, 'k_pos');
-    assert.match(detail().textContent, /Previously kernel checked/);
-    assert.match(detail().textContent, /Saved result is out of date/);
+    assert.match(detail().textContent, /Saved result.*Kernel checked/s);
+    assert.match(detail().textContent, /Inputs.*Out of date/s);
     d.querySelector('[data-graph-name="Demo.removed"]').dispatchEvent(new window.MouseEvent('click', {bubbles: true}));
     assert.match(detail().textContent, /No matching declaration in this file/);
     assert.equal(detail().querySelector('[data-act="graph-node"]'), null);
@@ -9976,5 +9977,93 @@ test('Explore finds claims outside the drawing limit and returns from impact to 
     act('graph-full').click();
     assert.equal(d.querySelector('.impact-summary'), null);
     assert.equal(d.querySelector('#graph-detail h3').textContent, 'example_260');
+  } finally { w.close(); }
+});
+
+test('Explore inspector distinguishes saved outcomes, comparison details and partial checks', async () => {
+  const snapshot = projectNotebook();
+  const saved = snapshot.project_claims[0];
+  saved.current = null;
+  saved.input_verification_message = 'Build inputs <unknown>';
+  const w = await renderSnapshot(snapshot);
+  const d = w.document;
+  try {
+    d.querySelector('[data-mode=graph]').click();
+    const detail = () => d.querySelector('#graph-detail');
+    const result = () => detail().querySelector('.graph-result');
+    const inputs = () => detail().querySelector('.graph-freshness');
+    assert.match(result().textContent, /Saved result.*Kernel checked/s);
+    assert.equal(inputs().open, false);
+    assert.match(inputs().querySelector('summary').textContent, /Inputs.*Unverified/s);
+    assert.equal(inputs().querySelector('unknown'), null);
+    inputs().open = true;
+    await w.glitnirPoll();
+    assert.equal(inputs().open, true);
+    assert.match(inputs().textContent, /Build inputs <unknown>/);
+    assert.ok(d.querySelector('.proof-graph-stage').compareDocumentPosition(detail()) & w.Node.DOCUMENT_POSITION_FOLLOWING);
+    d.querySelector('[data-act=graph-skip]').click();
+    assert.equal(d.activeElement, detail().querySelector('h3'));
+    inputs().querySelector('summary').focus();
+    saved.current = true;
+    await w.glitnirPoll();
+    assert.match(inputs().textContent, /Matched/);
+    assert.equal(d.activeElement, detail().querySelector('h3'));
+    assert.deepEqual([...detail().querySelectorAll('.graph-detail-actions button')].map(b => b.dataset.act),
+      ['graph-proof-steps', 'graph-node']);
+    chooseClaim(d, 'local:Demo.floor');
+    assert.match(result().textContent, /Contains sorry/);
+    assert.equal(result().querySelector('[data-tone=green]'), null);
+    saved.not_rechecked = true;
+    saved.current = false;
+    await w.glitnirPoll();
+    chooseClaim(d, 'local:Demo.k_pos');
+    assert.match(result().textContent, /Earlier check/);
+    assert.match(inputs().textContent, /Out of date/);
+    assert.equal(result().querySelector('[data-tone=green]'), null);
+  } finally { w.close(); }
+});
+
+test('Impact inspector names the root of a recheck independently from the inspected proof', async () => {
+  const snapshot = projectNotebook();
+  const w = await renderSnapshot(snapshot);
+  const d = w.document;
+  try {
+    w.glitnirHost.projectImpact = async () => ({token:'x', direct:1, indirect:0, edges:[[0,1]], nodes:[
+      {name:'base', file:'A.lean', line:5, distance:0, savedStatus:'checked'},
+      {name:'consumer', file:'B.lean', line:7, distance:1, savedStatus:'admitted', changed:true},
+    ]});
+    d.querySelector('[data-mode=graph]').click();
+    d.querySelector('[data-act=project-impact]').click();
+    await new Promise(resolve=>setTimeout(resolve,30));
+    const detail = () => d.querySelector('#graph-detail');
+    assert.match(detail().textContent, /Saved result.*Kernel checked.*Not compared/s);
+    chooseClaim(d, 'impact:1');
+    assert.match(detail().textContent, /consumer.*Contains sorry.*Source changed or not rechecked/s);
+    assert.match(detail().querySelector('.impact-check').textContent, /base/);
+    const recheck = detail().querySelector('[data-act=impact-recheck]');
+    assert.match(recheck.textContent, /base/);
+    recheck.focus();
+    d.dispatchEvent(new w.Event('glitnir-records-changed'));
+    assert.equal(detail().querySelector('[data-act=impact-recheck]'), null);
+    assert.match(detail().textContent, /Earlier graph/);
+    assert.equal(d.activeElement, detail().querySelector('h3'));
+  } finally { w.close(); }
+});
+
+test('Impact inspector discards a pending map when saved checks change', async () => {
+  const w = await renderSnapshot(projectNotebook());
+  const d = w.document;
+  try {
+    let finish;
+    w.glitnirHost.projectImpact = () => new Promise(resolve => { finish = resolve; });
+    d.querySelector('[data-mode=graph]').click();
+    d.querySelector('[data-act=project-impact]').click();
+    d.dispatchEvent(new w.Event('glitnir-records-changed'));
+    finish({token:'old', direct:0, indirect:0, edges:[], nodes:[
+      {name:'obsolete', file:'A.lean', line:5, distance:0, savedStatus:'checked'},
+    ]});
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.equal(d.querySelector('.impact-summary'), null);
+    assert.equal(d.querySelector('[data-act=impact-recheck]'), null);
   } finally { w.close(); }
 });

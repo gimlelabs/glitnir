@@ -3,7 +3,7 @@
 (() => {
   'use strict';
   const workbench = window.glitnirWorkbench;
-  const {$, API, HOST, UI, claimLabel, esc, fetch, inlineHTML, linkedPath, projectClaims, recorded, sourceClaimRanges, statusOf, title, walkthroughCompatibility} = workbench;
+  const {$, API, HOST, UI, claimLabel, esc, fetch, icon, inlineHTML, linkedPath, projectClaims, recorded, sourceClaimRanges, statusOf, title, walkthroughCompatibility} = workbench;
 
   const render = (...a) => workbench.render(...a);
   const shortName = name => String(name).split('.').pop();
@@ -73,7 +73,12 @@
   // Project results are transient. Static exports always use the notebook.
   let impact = null, pendingImpact = null, impactError = '';
   document.addEventListener('glitnir-records-changed', () => {
-    if (!impact) return;
+    // A lookup started before this change may still return the old records.
+    if (pendingImpact?.lookup) {
+      pendingImpact = null;
+      impactError = 'Saved checks changed. Open Impact again to update the graph.';
+    } else if (!impact) return;
+    if (!impact) { render(); return; }
     impact.map.historical = true;
     if (impact.downstream) impact.downstream.historical = true;
     render();
@@ -150,7 +155,7 @@
       : action === 'impact-source' ? {action:'source', token:impact.map.token, id:node.index}
       : action === 'project-impact' ? {action:'impact', name:node.name, module:node.module}
       : {action:'search', token:impact?.map.token};
-    const request = pendingImpact = {selected:UI.graphSelected};
+    const request = pendingImpact = {selected:UI.graphSelected, lookup:body.action === 'impact' || body.action === 'search'};
     impactError = '';
     try {
       const map = await HOST.projectImpact(body);
@@ -181,17 +186,25 @@
   }
 
   function impactDetail(node, model) {
-    const links = ids => ids.length ? nodeList(ids, model, false) : 'None shown';
+    const links = ids => ids.length ? nodeList(ids, model, false, node.file) : 'None shown';
+    const root = model.nodes[0];
+    const historical = model.impact.historical;
+    // The impact index reads saved records. It never establishes input freshness.
+    const outcome = node.savedStatus ? statusOf({project:true, status:node.savedStatus}, true) :
+      {label:'Result unavailable', tone:'muted'};
+    const comparison = node.changed ? {label:'Source changed or not rechecked', tone:'amber'} :
+      {label:'Not compared', message:'This graph uses saved checks. Open the notebook to compare its inputs.'};
+    const target = node.file === root.file ? root.name : root.fullLabel;
     return `<h3 tabindex="-1">${esc(node.name)}</h3>
-      <p class="small muted">${esc(node.file)} · line ${node.line}</p>
-      <p><strong>${esc(node.status)}</strong></p>
-      ${node.changed ? '<p class="warn-text">Source changed or not rechecked.</p>' : ''}
-      <div class="graph-detail-actions"><button type="button" class="secondary" data-act="impact-source">Open source</button></div>
+      <p class="graph-location">${esc(node.file)} · line ${node.line}</p>
+      <span class="graph-role" data-role="${node.index === 0 ? 'root' : node.distance === 1 ? 'direct' : 'indirect'}">${esc(node.status)}</span>
+      ${verificationHTML(node.id, historical ? 'Earlier graph' : 'Saved result', outcome.label,
+        (historical || node.changed) && outcome.tone === 'green' ? 'muted' : outcome.tone, comparison, 'Project inputs')}
+      <div class="graph-detail-actions"><button type="button" class="secondary" data-act="impact-source">${icon('edit')}Open source</button></div>
       <dl><dt>Uses in this graph</dt><dd>${links(node.uses)}</dd>
       <dt>Used by in this graph</dt><dd>${links(node.usedBy)}</dd></dl>
-      ${model.impact.historical || impact?.downstream ? '' : `<div class="impact-check">
-        ${node.index ? `<span>Starting point · <strong>${esc(model.nodes[0].name)}</strong></span>` : ''}
-        <button type="button" class="secondary" data-act="impact-recheck">Recheck affected proofs</button></div>`}`;
+      ${historical || impact?.downstream ? '' : `<div class="impact-check">
+        <button type="button" class="secondary" data-act="impact-recheck" title="Recheck affected files, including proofs outside this view.">${icon('replay')}Recheck affected proofs${node.index ? ` <span>from <strong class="mono">${esc(target)}</strong></span>` : ''}</button></div>`}`;
   }
 
   function projectControls(model) {
@@ -345,6 +358,7 @@
       const freshness = graphFreshness(saved, data);
       add({id: localId(name), name, label: entry ? claimLabel(entry) : shortName(name), kind: 'local', path: null,
         fullLabel: name, hasSource: sourceTargets.has(name) || Boolean(sourceRange), hasProofSteps: Boolean(sourceRange), sourceLine: sourceRange?.claim ? undefined : sourceRange?.start, hasRecord: Boolean(saved) || !project && hasLegacyRecord,
+        keyword: entry?.keyword, current: saved?.current, earlier: saved?.not_rechecked,
         freshness, statusTone: status.tone, tone: freshness ? 'muted' : stale ? 'amber' : status.key === 'unknown' ? 'muted' : status.tone, status: status.label, stale,
         relationsKnown: project ? Array.isArray(saved?.uses) : hasLegacyRecord && Array.isArray(entry?.uses),
         truncated: project ? saved?.uses_truncated === true : entry?.uses_truncated === true, malformed: false});
@@ -657,10 +671,10 @@
     return path + ` C${x},${mid} ${to.x},${mid} ${to.x},${end + 6}`;
   }
 
-  const nodeList = (ids, model, staticPage) => ids.length ? ids.map(id => {
+  const nodeList = (ids, model, staticPage, localFile = null) => ids.length ? ids.map(id => {
     const node = model.byId.get(id);
     const full = node?.fullLabel || node?.name || id.slice(id.indexOf(':') + 1);
-    const label = esc(node?.compactLabel || full);
+    const label = esc(localFile && node?.file === localFile ? node.name : node?.compactLabel || full);
     return staticPage ? label : `<button type="button" class="graph-relation" title="${esc(full)}" data-act="graph-select" data-graph-id="${esc(id)}">${label}</button>`;
   }).join(staticPage ? ', ' : ' ') : 'None';
   function safeHTTPS(value) {
@@ -696,6 +710,37 @@
     return node.status;
   }
 
+  function verificationHTML(id, caption, status, tone, comparison, scope = 'Inputs') {
+    const result = `<div class="graph-result"><span>${caption}</span>
+      <strong data-tone="${esc(tone)}">${tone === 'green' ? icon('check') : ''}${esc(status)}</strong></div>`;
+    let inputs = '';
+    if (comparison) {
+      const row = `<span>${scope}</span><strong data-tone="${comparison.tone || 'muted'}">${esc(comparison.label)}</strong>`;
+      inputs = comparison.message
+        ? `<details class="graph-freshness" data-fold-key="graph-freshness-${esc(id)}"><summary>${row}</summary>
+          <p>${esc(comparison.message)}</p></details>`
+        : `<div class="graph-freshness">${row}</div>`;
+    }
+    return `<div class="graph-verification">${result}${inputs}</div>`;
+  }
+
+  function localVerification(node) {
+    const status = graphResultLabel(node);
+    const stale = node.stale || status === 'Out of date';
+    let comparison;
+    if (stale) comparison = {label:'Out of date', tone:'amber'};
+    else if (node.freshness) {
+      const unverified = node.freshness.label === 'Inputs unverified';
+      comparison = unverified ? {...node.freshness, label:'Unverified', tone:'amber'} : node.freshness;
+    } else if (node.current === true) {
+      comparison = recorded() ? {label:'As recorded'} : {label:'Matched', tone:'green'};
+    }
+    const tone = node.statusTone || node.tone;
+    const caption = node.earlier ? 'Earlier check' : node.hasRecord ? 'Saved result' : 'Proof';
+    return verificationHTML(node.id, caption, status,
+      (stale || node.earlier) && tone === 'green' ? 'muted' : tone, comparison);
+  }
+
   function graphStatusHTML(node, staticPage) {
     if (staticPage) {
       return `<p><span class="pill" data-tone="${esc(node.tone)}">${esc(recordedGraphStatus(node))}</span>${node.stale && node.status !== 'Out of date' ? ' <span class="pill" data-tone="amber">Out of date</span>' : ''}</p>`;
@@ -704,9 +749,6 @@
     const label = status === 'Kernel checked' ? 'Previously kernel checked' : status;
     const badge = status === 'Out of date' ? '' : `<p><span class="pill" data-tone="${esc(node.statusTone || node.tone)}">${esc(label)}</span></p>`;
     if (node.stale || status === 'Out of date') return badge + '<p class="graph-freshness"><span class="pill" data-tone="amber">Saved result is out of date</span></p>';
-    if (node.freshness && node.kind === 'local') return badge +
-      `<details class="graph-freshness" data-fold-key="graph-freshness-${esc(node.id)}"><summary><span class="pill" data-tone="amber">${esc(node.freshness.label)}</span></summary>
-        <p class="small muted">${esc(node.freshness.message)}</p></details>`;
     if (node.freshness) return badge + `<p class="graph-freshness"><span class="pill" data-tone="muted">${esc(node.freshness.label)}</span></p><p class="small muted">${esc(node.freshness.message)}</p>`;
     return badge;
   }
@@ -871,17 +913,19 @@
     }
     const action = !staticPage && node.kind === 'local'
       ? node.hasSource
-        ? `<button type="button" class="secondary graph-open" data-act="graph-node" data-graph-id="${esc(node.id)}">Show in Notebook</button>`
+        ? `<button type="button" class="secondary graph-open" data-act="graph-node" data-graph-id="${esc(node.id)}">${icon('panel')}Show in Notebook</button>`
         : '<p class="small muted">No matching declaration in this file.</p>'
       : !staticPage && node.path ? `<button type="button" class="secondary graph-open" data-act="graph-node" data-graph-id="${esc(node.id)}">Open notebook</button>` : '';
     const request = model.active?.id === node.id ? model.active : null;
     const loaded = node.kind === 'imported' && model.modules?.get(node.module)?.path === node.path;
     const expand = model.linked && node.kind === 'imported' && node.path && !loaded
       ? `<button type="button" class="secondary" data-act="graph-expand"${model.active?.loading ? ' aria-disabled="true"' : ''}>${request?.loading ? 'Loading…' : 'Show dependencies'}</button>` : '';
-    const actions = expand ? `<div class="graph-detail-actions">${expand}${action}</div>`
-      : !staticPage && node.hasProofSteps && !linkedPath()
-      ? `<div class="graph-detail-actions">${action}${explanationLink(node)}${HOST?.capabilities?.recording === false ? '' : '<button type="button" class="secondary" data-act="graph-proof-steps">View proof steps</button>'}</div>`
-      : action;
+    const local = !staticPage && node.kind === 'local';
+    const withSteps = local && node.hasProofSteps && !linkedPath();
+    const steps = withSteps && HOST?.capabilities?.recording !== false
+      ? `<button type="button" class="primary" data-act="graph-proof-steps">${icon('branch')}View proof steps</button>` : '';
+    const actions = expand + steps + action + (withSteps ? explanationLink(node) : '');
+    const verification = local ? localVerification(node) : graphStatusHTML(node, staticPage);
     let uses = relationList(node, model, 'uses', staticPage);
     if (!staticPage && !node.uses.length && !model.relations?.uses.size) {
       if (!node.relationsKnown) uses = node.kind === 'imported' ? 'Dependencies aren’t available here' : 'Dependencies haven’t been recorded';
@@ -896,7 +940,9 @@
     const unavailable = node.unavailable ? `<p class="small muted">${node.unavailable} recorded reference${node.unavailable === 1 ? '' : 's'} outside this graph.</p>` : '';
     const origin = loaded ? `<p class="small muted">${esc(node.path)} · Not rechecked</p>` : '';
     const feedback = request?.error ? `<p role="alert" class="small warn-text">${esc(request.error)}</p>` : '';
-    return `<h3 tabindex="-1">${esc(staticPage ? node.fullLabel || node.name : node?.compactLabel || node.label)}</h3>${origin}${graphStatusHTML(node, staticPage)}${actions}${feedback}
+    return `<h3 tabindex="-1">${esc(staticPage ? node.fullLabel || node.name : node?.compactLabel || node.label)}</h3>
+      ${local && node.keyword ? `<p class="graph-location graph-keyword">${esc(node.keyword)}</p>` : ''}${origin}${verification}
+      ${actions ? `<div class="graph-detail-actions">${actions}</div>` : ''}${feedback}
       <dl><dt>Uses</dt><dd data-relation="uses">${uses}</dd><dt>Used by</dt><dd data-relation="usedBy">${usedBy}</dd></dl>${truncated}${malformed}${unavailable}`;
   }
 
@@ -1149,6 +1195,7 @@
     const directory = !staticPage && !showFocus && model.nodes.length > 5;
     const listOnly = directory && !model.edges.length;
     const finder = staticPage || model.walkthrough ? '' : directoryHTML(data, model, selected, search);
+    const skip = finder ? '<button type="button" class="graph-skip" data-act="graph-skip">Skip to selected details</button>' : '';
     const browse = listOnly ? (finder || directoryHTML(data, model, selected)) : directory && model.walkthrough
       ? '<details class="graph-index"><summary>Browse by section</summary>' + directoryHTML(data, model, selected) + '</details>' : '';
     const heading = model.impact ? impact?.downstream ? 'Prerequisites' : 'Claim impact' : model.walkthrough ? model.title : staticPage ? 'Recorded proof graph' : 'Claim graph';
@@ -1167,7 +1214,7 @@
       : `Showing ${model.nodes.length} nodes · ${model.omittedNodes} more outside this view`;
     const notes = !staticPage && diagnostics ? `<details class="proof-graph-notes" data-fold-key="graph-notes"><summary>${model.omittedNodes && !model.walkthrough ? limitLabel : incomplete ? 'Some links are unavailable' : 'About this graph'}</summary>${diagnostics}</details>` : '';
     return `<section class="proof-graph-view${staticPage ? ' proof-graph-export' : ''}${model.walkthrough ? ' walkthrough-map' : ''}" aria-label="${esc(label)}"><header>${(!listOnly && finder) || `<div><h2>${esc(heading)}</h2>${overview}<p>${description}</p>${legend}</div>`}${scope}</header>
-      ${finder && !listOnly ? `<div class="graph-guide"><h2>${esc(heading)}</h2><p>${description}</p></div>` : ''}${search ? projectControls(model) : ''}${compatibility}${linkedNote}${notes}<div class="proof-graph-layout">${detail}${staticPage ? '' : '<div class="proof-graph-stage">'}${browse}${listOnly ? '' : toolbar}<div class="proof-graph-canvas"${listOnly ? ' hidden' : ''}${staticPage ? '' : ` tabindex="0" role="region" aria-label="Claim graph canvas" data-scope="${showFocus ? 'focused' : 'full'}" data-fit="${fit}"`}><svg class="proof-map" width="${svgWidth}" viewBox="0 0 ${layout.width} ${layout.height}" role="group" aria-label="Statement dependencies"><defs><marker id="${marker}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z"/></marker></defs>${paths}${nodes}</svg></div>${staticPage ? '' : '</div>'}</div>${staticPage ? diagnostics : ''}${dependencies}${staticDetails}${staticPage ? '<p class="small muted">Static copy of the saved graph; it does not check or update results.</p>' : ''}${staticPage ? workbench.atlasStaticHTML?.(data) || '' : ''}</section>`;
+      ${finder && !listOnly ? `<div class="graph-guide"><h2>${esc(heading)}</h2><p>${description}</p></div>` : ''}${search ? projectControls(model) : ''}${compatibility}${linkedNote}${notes}${skip}<div class="proof-graph-layout">${finder ? '' : detail}${staticPage ? '' : '<div class="proof-graph-stage">'}${browse}${listOnly ? '' : toolbar}<div class="proof-graph-canvas"${listOnly ? ' hidden' : ''}${staticPage ? '' : ` tabindex="0" role="region" aria-label="Claim graph canvas" data-scope="${showFocus ? 'focused' : 'full'}" data-fit="${fit}"`}><svg class="proof-map" width="${svgWidth}" viewBox="0 0 ${layout.width} ${layout.height}" role="group" aria-label="Statement dependencies"><defs><marker id="${marker}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z"/></marker></defs>${paths}${nodes}</svg></div>${staticPage ? '' : '</div>'}${finder ? detail : ''}</div>${staticPage ? diagnostics : ''}${dependencies}${staticDetails}${staticPage ? '<p class="small muted">Static copy of the saved graph; it does not check or update results.</p>' : ''}${staticPage ? workbench.atlasStaticHTML?.(data) || '' : ''}</section>`;
   }
 
   function renderProofGraph({openClaimGraph = false, openExplore = false} = {}) {

@@ -1070,8 +1070,10 @@ body:has(.map-screen){overflow:hidden}
 .impact-summary .graph-segments{background:none;border:none;padding:0}
 .impact-summary .graph-segments button{padding:4px 9px}
 .impact-summary .graph-segments [aria-pressed=true]{background:var(--blue-soft);border-color:transparent;box-shadow:none}
-.impact-check{border-top:1px solid var(--border);margin-top:14px;padding-top:5px}
-.impact-check span{display:block;color:var(--muted);margin:7px 0}
+.impact-check{border-top:1px solid var(--border);margin-top:14px;padding-top:12px}
+.impact-check button{flex-wrap:wrap;padding-block:6px;overflow-wrap:anywhere;white-space:normal}
+.impact-check span{flex-basis:100%;font-weight:400;min-width:0}
+.graph-skip:not(:focus){position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden;padding:0;border:0}
 .proof-graph-view:not(.walkthrough-map) .proof-graph-stage{position:relative}
 .proof-graph-view:not(.walkthrough-map) .proof-graph-stage.map-screen{position:fixed}
 .proof-graph-view:not(.walkthrough-map) .proof-graph-stage>.proof-graph-canvas{align-content:safe center;height:min(78vh,clamp(240px,calc(100vh - 332px),900px));background-image:radial-gradient(var(--rule) .85px,transparent 1px);background-size:16px 16px}
@@ -1097,6 +1099,36 @@ body:has(.map-screen){overflow:hidden}
 
 .proof-graph-stage>.graph-search{width:auto;margin:12px}
 .proof-graph-stage #graph-results{position:static;box-shadow:none;border:0}
-.proof-graph-detail details.graph-freshness{margin-bottom:14px;color:var(--muted)}
-.proof-graph-detail details.graph-freshness summary{cursor:pointer}
-.proof-graph-detail details.graph-freshness p{margin:6px 0}
+
+/* A saved proof result and evidence about today's inputs are independent. */
+@media(min-width:761px){
+  .proof-graph-view:has(.graph-search) .proof-graph-layout{grid-template-columns:minmax(0,1fr) clamp(258px,21vw,292px)}
+}
+.proof-graph-detail:has(.graph-verification){background:var(--paper);padding:16px}
+.proof-graph-detail:has(.graph-verification) h3{margin:0;font-size:16px}
+.graph-location{color:var(--muted);font-size:11.5px;margin:3px 0 0}
+.graph-keyword:first-letter{text-transform:uppercase}
+.graph-role{display:inline-block;font-size:11px;font-weight:600;background:var(--violet-soft);color:var(--violet);padding:2px 7px;border-radius:4px;margin-top:8px}
+.graph-role[data-role=direct]{background:var(--blue-soft);color:var(--blue)}
+.graph-role[data-role=indirect]{background:var(--chrome);color:var(--muted)}
+.graph-verification{display:grid;gap:6px;padding:10px 12px;border-radius:7px;margin:14px 0;background:var(--chrome);font-size:12px;color:var(--muted)}
+.graph-verification .graph-freshness{margin:0}
+.graph-verification :is(.graph-result,div.graph-freshness,summary){
+  display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:3px 8px
+}
+.graph-verification strong{display:inline-flex;gap:4px;align-items:center;font-weight:600;color:var(--ink)}
+.graph-verification strong[data-tone=green]{color:var(--green)}
+.graph-verification strong[data-tone=amber]{color:var(--amber)}
+.graph-verification strong[data-tone=red]{color:var(--red)}
+.graph-verification strong[data-tone=muted]{color:var(--muted)}
+.graph-verification summary{cursor:pointer;list-style:none;border-radius:3px}
+.graph-verification summary strong::after{content:"";width:5px;height:5px;border-right:1.5px solid;border-bottom:1.5px solid;transform:rotate(45deg);margin:-3px 2px 0 4px}
+.graph-verification [open] summary strong::after{transform:rotate(225deg);margin-top:3px}
+.graph-verification p{margin:7px 0 0;padding-top:7px;border-top:1px solid var(--border);line-height:1.55}
+.proof-graph-detail:has(.graph-verification) .graph-detail-actions{display:grid;gap:7px;margin:0}
+.proof-graph-detail:has(.graph-verification) :is(.graph-detail-actions,.impact-check) button{width:100%;margin:0;min-height:32px;font-size:12px}
+.proof-graph-detail:has(.graph-verification) dl{padding-top:13px;border-top:1px solid var(--border);margin:15px 0 0}
+.proof-graph-detail:has(.graph-verification) dd{font-size:12px}
+@media(max-width:760px){
+  .proof-graph-detail:has(.graph-verification) .graph-detail-actions{grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr))}
+}

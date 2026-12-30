@@ -804,6 +804,7 @@
     const activeGraphControl = UI.mode === 'graph' ? document.activeElement?.closest?.('#graph-view [data-act]') : null;
     const graphRelation = activeGraphControl?.closest('[data-relation]')?.dataset.relation;
     const graphFocus = activeGraphControl ? { ...activeGraphControl.dataset, directory: !!activeGraphControl.closest('.claim-directory'), value: activeGraphControl.value} : null;
+    const inspectorFocus = UI.mode === 'graph' && document.activeElement?.closest('#graph-detail');
     const graphHeading = UI.mode === 'graph' && document.activeElement?.matches('#graph-detail h3');
     const graphLink = UI.mode === 'graph' && document.activeElement?.matches('#graph-detail a[href]') ? document.activeElement.getAttribute('href') : null;
     const graphCanvas = $('graph-view').querySelector('.proof-graph-canvas');
@@ -868,7 +869,7 @@
       (control || cancel || fallback)?.focus({preventScroll: true});
     }
     if (UI.mode === 'graph') {
-      if (graphHeading) $('graph-detail')?.querySelector('h3')?.focus({preventScroll: true});
+      if (graphHeading || (inspectorFocus && document.activeElement === document.body)) $('graph-detail')?.querySelector('h3')?.focus({preventScroll: true});
       if (graphLink) [...$('graph-view').querySelectorAll('#graph-detail a[href]')].find(link => link.getAttribute('href') === graphLink)?.focus({preventScroll: true});
       const canvas = $('graph-view').querySelector('.proof-graph-canvas');
       if (canvas && graphScroll?.sha === UI.data.sha256 && graphScroll.scope === canvas.dataset.scope && graphScroll.impact === $('graph-view').dataset.impact && graphScroll.selected === canvas.querySelector('.chosen')?.dataset.graphId) {
@@ -1343,6 +1344,9 @@
         } else render();
         break;
       }
+      case 'graph-skip':
+        $('graph-detail')?.querySelector('h3')?.focus();
+        break;
       case 'graph-focus':
       case 'graph-full':
         workbench.leaveImpact(true);
