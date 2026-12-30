@@ -466,3 +466,28 @@ def test_cold_library_changed_between_hash_and_publication(
             library_cache=tmp_path / "links",
         )
     assert streams and all(stream.closed for stream in streams)
+
+
+def test_proof_library_directory_alias(tmp_path, project_snapshot_inputs):
+    """Allow a linked lib inside the toolchain but never one outside it."""
+    root, toolchain, source, _, setup = project_snapshot_inputs
+    expected = _sample(project_snapshot_inputs)
+    library = toolchain / "lib"
+    actual = library.rename(toolchain / "internal")
+    library.symlink_to(actual.name, target_is_directory=True)
+    assert _sample(project_snapshot_inputs) == expected
+    snapshot = capture.capture(
+        tmp_path / "run",
+        source,
+        setup,
+        toolchain,
+        root,
+        threading.Event(),
+        library_cache=tmp_path / "links",
+    )
+    assert snapshot.environment_identity == expected
+    library.unlink()
+    outside = actual.rename(tmp_path / "external")
+    library.symlink_to(outside, target_is_directory=True)
+    with pytest.raises(capture.SnapshotError, match="outside its installation"):
+        _sample(project_snapshot_inputs)

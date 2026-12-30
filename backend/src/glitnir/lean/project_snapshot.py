@@ -844,6 +844,9 @@ def _capture_inputs(
         ),
     }
     namespaces["native"] = namespaces["artifacts"]
+    # A linked lib root needs full resolution of each target. Only ordinary
+    # directories can use the pinned, no-follow parent walk.
+    pinned_libraries = hashes is not None and not (toolchain / "lib").is_symlink()
     library_links: dict[str, Path] = {}
     copied_toolchain = frozen / "toolchain"
     artifacts = frozen / "artifacts"
@@ -869,7 +872,7 @@ def _capture_inputs(
         nonlocal total
         roots = (toolchain,) if project is None else (toolchain, project)
         info = None
-        if hashes is not None and toolchain_library:
+        if pinned_libraries and toolchain_library:
             # These names come from scandir under the toolchain. Pin every
             # parent without following links and open the leaf with O_NOFOLLOW.
             # Only a link itself requires a full target resolution.

@@ -250,7 +250,7 @@ test('header views and Explore controls reflow in narrow panels', {skip: !chrome
       document.querySelector('.bar-right').insertAdjacentHTML('beforeend',
         '<div class="gimle-account"><button class="secondary">a-very-long-account-name-for-testing ⌄</button><div class="gimle-options">Signed in</div></div>');
     })()`);
-    for (const width of [1440, 1100, 900, 500, 360]) {
+    for (const width of [1440, 1100, 900, 680, 620, 601, 500, 360]) {
       await client.send('Emulation.setDeviceMetricsOverride', {width, height: 800, deviceScaleFactor: 1, mobile: false});
       const fits = await evaluate(`(() => {
         const check = document.getElementById('check-project');
@@ -261,10 +261,15 @@ test('header views and Explore controls reflow in narrow panels', {skip: !chrome
         check.removeAttribute('aria-busy');
         const button = document.querySelector('.gimle-account button');
         const menu = document.querySelector('.gimle-options').getBoundingClientRect();
-        return stable && getComputedStyle(button).display === 'block' && menu.left >= 0 && menu.right <= innerWidth &&
+        const options = document.getElementById('notebook-view-options');
+        options.open = true;
+        const more = options.querySelector('.view-options-panel').getBoundingClientRect();
+        options.open = false;
+        return stable && more.width > 0 && more.left >= 0 && more.right <= innerWidth &&
+          getComputedStyle(button).display === 'block' && menu.left >= 0 && menu.right <= innerWidth &&
           button.getBoundingClientRect().right <= innerWidth && document.documentElement.scrollWidth <= innerWidth;
       })()`);
-      assert.ok(fits, `${width}: account name truncates and menu fits`);
+      assert.ok(fits, `${width}: account name truncates and both menus fit`);
     }
   } finally {
     await stopBrowser(child, closed, client);
