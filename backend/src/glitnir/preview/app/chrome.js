@@ -869,13 +869,14 @@
       (control || cancel || fallback)?.focus({preventScroll: true});
     }
     if (UI.mode === 'graph') {
-      if (graphHeading || (inspectorFocus && document.activeElement === document.body)) $('graph-detail')?.querySelector('h3')?.focus({preventScroll: true});
       if (graphLink) [...$('graph-view').querySelectorAll('#graph-detail a[href]')].find(link => link.getAttribute('href') === graphLink)?.focus({preventScroll: true});
+      const restoreHeading = inspectorFocus && document.activeElement === document.body;
+      if (graphHeading || restoreHeading) $('graph-detail')?.querySelector('h3')?.focus({preventScroll: true});
       const canvas = $('graph-view').querySelector('.proof-graph-canvas');
       if (canvas && graphScroll?.sha === UI.data.sha256 && graphScroll.scope === canvas.dataset.scope && graphScroll.impact === $('graph-view').dataset.impact && graphScroll.selected === canvas.querySelector('.chosen')?.dataset.graphId) {
         canvas.scrollLeft = graphScroll.left; canvas.scrollTop = graphScroll.top;
         const detail = $('graph-detail');
-        if (detail && detailScroll) { detail.scrollLeft = detailScroll.left; detail.scrollTop = detailScroll.top; }
+        if (detail && detailScroll && !restoreHeading) { detail.scrollLeft = detailScroll.left; detail.scrollTop = detailScroll.top; }
       }
       else revealGraphSelection();
     }

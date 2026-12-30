@@ -8394,6 +8394,13 @@ test('Changes opens saved impact and returns to the expanded comparison without 
     assert.match(card.textContent, /Notebook changed/);
     w.glitnirWorkbench.UI.data.sha256 = 'a'.repeat(64);
     button.click();
+    d.dispatchEvent(new w.Event('glitnir-records-changed'));
+    resume(map);
+    await tick();
+    assert.equal(dialog.open, true);
+    assert.equal(d.querySelector('.impact-summary'), null);
+    assert.match(card.textContent, /Saved checks changed/);
+    button.click();
     dialog.close();
     resume(map);
     await tick();
@@ -10043,7 +10050,9 @@ test('Impact inspector names the root of a recheck independently from the inspec
     const recheck = detail().querySelector('[data-act=impact-recheck]');
     assert.match(recheck.textContent, /base/);
     recheck.focus();
+    detail().scrollTop = 90;
     d.dispatchEvent(new w.Event('glitnir-records-changed'));
+    assert.equal(detail().scrollTop, 0);
     assert.equal(detail().querySelector('[data-act=impact-recheck]'), null);
     assert.match(detail().textContent, /Earlier graph/);
     assert.equal(d.activeElement, detail().querySelector('h3'));
