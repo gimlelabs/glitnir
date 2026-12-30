@@ -482,6 +482,15 @@
     }<small role="alert"></small></div>`,
     );
   }
+  // The write outlives its dialog. Wait for any newer dialog or navigation
+  // to finish before reloading history at the user's current selection.
+  let savingDecision, failedDecision;
+  function refreshDecision() {
+    if (!savingDecision?.settled || dialog.open || root.inert) return;
+    savingDecision = undefined;
+    return init(tab, { to: selected.id, from: base?.id });
+  }
+  dialog.addEventListener('close', refreshDecision);
   async function act(key, i) {
     if (!dialog.open || root.inert || dialog.dataset.revision !== selected.id) return;
     const val = (id) => dialog.querySelector('#' + id).value.trim();
@@ -490,11 +499,15 @@
     let action = { op: key };
     const deciding = ['accept', 'reject'].includes(key);
     if (deciding) {
+      if (savingDecision && !savingDecision.settled) return;
       action.text = val('reason');
       if (!action.text) {
         dialog.querySelector('[role=alert]').textContent = 'Enter a reason.';
         return;
       }
+      failedDecision = undefined;
+      savingDecision = { num: r.num, settled: false };
+      render();
     }
     if (key === 'grant') Object.assign(action, { login: val('login'), role: val('role') });
     if (key === 'revoke') action.reader = info.readers[i].id;
@@ -509,12 +522,12 @@
     alert.textContent = key === 'private' ? 'Loading…' : 'Saving…';
     try {
       const data = await load(r.id, action);
-      if (r !== selected || !alert.isConnected || !dialog.open) return;
       if (deciding) {
-        dialog.close();
-        host.dataset.version = r.id;
-        return init();
+        if (alert.isConnected && dialog.open) dialog.close();
+        savingDecision.settled = true;
+        return refreshDecision();
       }
+      if (r !== selected || !alert.isConnected || !dialog.open) return;
       if (key === 'private') {
         privateNotes = data.private;
         dialog.querySelector('#private').innerHTML = privateNotes.length
@@ -532,8 +545,14 @@
       if (key === 'grant' || key === 'revoke') access();
       else show(target);
     } catch {
+      if (deciding) {
+        // The server may have committed before the response was lost.
+        failedDecision = r.id;
+        savingDecision.settled = true;
+        if (!alert.isConnected || !dialog.open) return refreshDecision();
+      }
       alert.textContent = deciding
-        ? 'Could not decide. Refresh to check for newer revisions.'
+        ? 'Could not confirm the decision. Close to check its status.'
         : key === 'grant'
           ? 'Check the GitHub username and linked Gimle account.'
           : 'Could not save or load. Check your input and revision access.';
@@ -608,14 +627,18 @@
       selected.state === 'proposal' &&
       parent(selected) === current &&
       current === base;
-    const actions = s.decision
-      ? pill(s.decision === 'accept' ? 'Accepted' : 'Declined')
-      : history.owner && !reviewing && parent(selected)
-        ? btn('parent', 'Review proposed change', 'btn')
-        : history.owner && reviewing
-          ? btn('decline', 'Decline', 'btn') +
-            (canAccept ? btn('approve', 'Accept proof', 'btn primary') : '')
-          : '';
+    let actions = '';
+    if (s.decision) actions = pill(s.decision === 'accept' ? 'Accepted' : 'Declined');
+    else if (history.owner) {
+      if (savingDecision)
+        actions = '<small role="status">Saving decision on R' + esc(savingDecision.num) + '…</small>';
+      else if (reviewing)
+        actions =
+          btn('decline', 'Decline', 'btn') + (canAccept ? btn('approve', 'Accept proof', 'btn primary') : '');
+      else if (parent(selected)) actions = btn('parent', 'Review proposed change', 'btn');
+      if (failedDecision === selected.id)
+        actions += '<small role="alert">Could not confirm the decision. Check before retrying.</small>';
+    }
     return `<section class="card pad review-box"><div class="between"><div><small>${s.odin ? 'Odin proof' : 'Proof proposal'} · ${esc(s.author || 'Contributor')}</small><h2>${esc(s.claim)}</h2></div><div class="row work-actions">${info?.lab && (!s.decision || checkedReceipt()) ? verifyControl() : ''}${actions}${syncButton()}</div></div>
     <p>${s.decision ? esc(s.reason) : selected.state === 'proposal' && needsCheck ? 'Independent verification is required before acceptance.' : safe && selected.state === 'proposal' ? 'Review the proof and assumptions. ' + (changes.length > 1 ? 'Other changed records · ' + (changes.length - 1) + '. ' : '') + (checkedReceipt() ? 'Independent revision check passed.' : 'No independent verification.') : 'This proposal cannot advance the shared revision.'}</p>${parent(selected) === base ? newAssumptions() + protectionImpact() : ''}</section>`;
   }
@@ -1091,19 +1114,20 @@
           (x) => x.b?.path === r.submission?.path && x.b?.name === r.submission?.claim && !!r.submission,
         ),
       );
+      if (savingDecision?.settled) return refreshDecision();
       render();
       if (focus) root.querySelector(focus)?.focus();
     } catch {
       if (token === generation) fail();
     }
   }
-  async function init(nextTab = tab === 3 || tab === 4 ? tab : 0) {
+  async function init(nextTab = tab === 3 || tab === 4 ? tab : 0, { to, from } = {}) {
     const token = ++generation;
     root.inert = true;
     dialog.close();
     dialog.replaceChildren();
     const restoreFocus = !!selected;
-    const keep = selected !== current ? selected?.id : null;
+    const keep = to || (selected !== current ? selected?.id : null);
     try {
       const data = await load();
       if (token !== generation) return;
@@ -1124,8 +1148,11 @@
       const focus = versions.find((x) => x.id === host.dataset.version);
       delete host.dataset.version;
       const dest = focus || versions.find((r) => r.id === keep) || current || versions[0];
-      const origin = dest.state.endsWith('conflict') ? current : parent(dest);
-      await go(focus && origin ? 2 : nextTab, dest, origin || null, restoreFocus ? '.tabs .on' : null);
+      const previous = dest.id === to && versions.find((x) => x.id === from && x !== dest);
+      const origin = previous || (dest.state.endsWith('conflict') ? current : parent(dest));
+      let next = focus && origin ? 2 : nextTab;
+      if (next === 2 && versions.length < 2) next = 0;
+      await go(next, dest, origin || null, restoreFocus ? '.tabs .on' : null);
     } catch {
       if (token === generation) fail();
     }

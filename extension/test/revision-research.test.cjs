@@ -19,6 +19,8 @@ async function open(
     extra = {},
     baseline = null,
     readers = [],
+    decisionResponse,
+    beforeRead,
   } = {},
 ) {
   const { window } = new JSDOM('<div id="project-workspace" data-csrf="test"></div>', {
@@ -29,7 +31,9 @@ async function open(
     this.open = true;
   };
   window.HTMLDialogElement.prototype.close = function () {
+    if (!this.open) return;
     this.open = false;
+    this.dispatchEvent(new window.Event('close'));
   };
   window.glitnirProject = project;
   const target = { path: 'Demo.lean', claim: 'demo' };
@@ -62,7 +66,7 @@ async function open(
     protected: [],
     ...extra,
   };
-  function load(version, action) {
+  async function load(version, action) {
     if (action?.op === 'evidence') evidenceLoads++;
     if (action?.op === 'evidence')
       return {
@@ -92,7 +96,8 @@ async function open(
           },
         ],
       };
-    if (action?.op === 'read')
+    if (action?.op === 'read') {
+      await beforeRead?.();
       return {
         role,
         notes: [],
@@ -101,16 +106,24 @@ async function open(
           proposal && version === first ? { ...lab, jobs: [], latestCheck: baseline } : lab,
         ),
       };
+    }
     if (action) {
       calls.push({ version, action });
+      if (action.op === 'accept' || action.op === 'reject') {
+        await decisionResponse;
+        const revision = versions.find((r) => r.id === version);
+        revision.state = action.op === 'accept' ? 'current' : 'rejected';
+        revision.submission.decision = action.op;
+        revision.submission.reason = action.text;
+      }
       return {};
     }
     if (!version)
       return {
-        head: sharedOnly ? second : first,
+        head: versions.find((r) => r.state === 'current')?.id,
         name: 'Example',
         owner: role === 'owner',
-        versions,
+        versions: structuredClone(versions),
         memory: [],
       };
     return {
@@ -138,9 +151,14 @@ async function open(
   }
   if (desktop)
     window.acquireVsCodeApi = () => ({
-      postMessage({ seq, version, action }) {
-        const value = load(version, action);
-        window.dispatchEvent(new window.MessageEvent('message', { data: { seq, value } }));
+      async postMessage({ seq, version, action }) {
+        const data = { seq };
+        try {
+          data.value = await load(version, action);
+        } catch {
+          data.error = true;
+        }
+        window.dispatchEvent(new window.MessageEvent('message', { data }));
       },
     });
   window.fetch = async (url, opts) => {
@@ -158,7 +176,7 @@ async function open(
     action(key).click();
     await tick();
   };
-  return { get, click, action, calls, lab, root, poll, evidenceLoads: () => evidenceLoads };
+  return { get, click, action, calls, lab, root, poll, versions, evidenceLoads: () => evidenceLoads };
 }
 test('browser asks Odin only after selecting a runner and confirming the exact saved claim', async (t) => {
   const { get, click, calls } = await open(t);
@@ -303,6 +321,133 @@ const replay = {
     axioms: ['propext'],
   },
 };
+async function submitDecision(t, op, options = {}) {
+  const saved = Promise.withResolvers();
+  const ui = await open(t, {
+    proposal: true,
+    extra: { latestCheck: replay },
+    decisionResponse: saved.promise,
+    ...options,
+  });
+  await ui.click('review:2');
+  await ui.click(op === 'accept' ? 'approve' : 'decline');
+  ui.get('#reason').value = 'Reviewed the proof.';
+  await ui.click(op);
+  assert.equal(ui.calls[0].version, second);
+  return { ...ui, saved };
+}
+for (const desktop of [false, true]) {
+  for (const op of ['accept', 'reject']) {
+    const host = desktop ? 'VS Code' : 'Browser';
+    test(`${host} reconciles ${op} after closing the dialog during save`, async (t) => {
+      const ui = await submitDecision(t, op, { desktop });
+      await ui.click('close');
+      ui.saved.resolve();
+      await tick();
+      const accepted = op === 'accept';
+      assert.match(ui.get('.title p').textContent, accepted ? /Shared revision R2/ : /Shared revision R1/);
+      assert.match(ui.get('.review-box').textContent, accepted ? /Accepted/ : /Declined/);
+      assert.equal(!!ui.action('sync'), desktop && accepted);
+      await ui.click('tab:1');
+      await ui.click('review:2');
+      assert.match(ui.get('.review-box').textContent, /Reviewed the proof/);
+      assert.equal(ui.action('approve'), null);
+      assert.equal(ui.action('decline'), null);
+      assert.equal(ui.calls.length, 1);
+    });
+  }
+}
+test('a pending decision cannot be submitted again after reopening Compare', async (t) => {
+  const ui = await submitDecision(t, 'accept');
+  await ui.click('close');
+  const pending = () => {
+    assert.equal(ui.action('approve'), null);
+    assert.equal(ui.action('decline'), null);
+    assert.match(ui.get('.review-box').textContent, /Saving decision/);
+  };
+  pending();
+  await ui.click('tab:1');
+  await ui.click('review:2');
+  pending();
+  ui.saved.reject(Error());
+  await tick();
+  assert.match(ui.get('.review-box').textContent, /Could not/);
+  assert.ok(ui.action('approve'));
+  assert.ok(ui.action('decline'));
+  assert.equal(ui.calls.length, 1);
+});
+test('an open decision dialog retains the reason for retry on failure', async (t) => {
+  const ui = await submitDecision(t, 'reject', { desktop: true });
+  ui.saved.reject(Error());
+  await tick();
+  assert.equal(ui.get('dialog').open, true);
+  assert.match(ui.get('dialog [role=alert]').textContent, /Could not/);
+  assert.equal(ui.get('#reason').value, 'Reviewed the proof.');
+  assert.equal(ui.action('reject').disabled, false);
+  await ui.click('reject');
+  assert.equal(ui.calls.length, 2);
+  await ui.click('close');
+  assert.ok(ui.action('decline'));
+});
+test('closing after a lost decision response checks whether the server already accepted the proof', async (t) => {
+  const ui = await submitDecision(t, 'accept');
+  const revision = ui.versions.find((r) => r.id === second);
+  revision.state = 'current';
+  Object.assign(revision.submission, { decision: 'accept', reason: ui.calls[0].action.text });
+  ui.saved.reject(Error('Lost response'));
+  await tick();
+  assert.equal(ui.get('dialog').open, true);
+  assert.equal(ui.get('#reason').value, 'Reviewed the proof.');
+  await ui.click('close');
+  assert.match(ui.get('.title p').textContent, /Shared revision R2/);
+  assert.match(ui.get('.review-box').textContent, /Accepted/);
+  assert.equal(ui.action('approve'), null);
+  assert.equal(ui.action('decline'), null);
+  assert.equal(ui.calls.length, 1);
+});
+test('a saved decision returns to the workspace if its comparison base is no longer visible', async (t) => {
+  const ui = await submitDecision(t, 'accept');
+  ui.versions.pop();
+  ui.saved.resolve();
+  await tick();
+  assert.equal(ui.get('dialog').open, false);
+  assert.equal(ui.get('main').inert, false);
+  assert.match(ui.get('.title p').textContent, /Shared revision R2/);
+  assert.ok(ui.get('#find'));
+});
+test('a delayed decision preserves the new revision selection and an unrelated note draft', async (t) => {
+  const ui = await submitDecision(t, 'accept');
+  await ui.click('close');
+  await ui.click('tab:0');
+  const search = ui.get('#find');
+  search.value = 'demo';
+  search.oninput();
+  await ui.click('claim:0');
+  ui.get('#note').value = 'Not yet saved';
+  ui.saved.resolve();
+  await tick();
+  assert.equal(ui.get('dialog').open, true);
+  assert.equal(ui.get('#note').value, 'Not yet saved');
+  await ui.click('close');
+  assert.match(ui.get('.title p').textContent, /Shared revision R2/);
+  assert.match(ui.get('.title .pill').textContent, /R1/);
+  assert.ok(ui.get('#find'));
+});
+test('a decision arriving during navigation refreshes the destination', async (t) => {
+  let read;
+  const ui = await submitDecision(t, 'accept', { beforeRead: () => read?.promise });
+  await ui.click('close');
+  read = Promise.withResolvers();
+  await ui.click('tab:1');
+  assert.ok(ui.get('main').inert);
+  ui.saved.resolve();
+  await tick();
+  read.resolve();
+  await tick();
+  assert.match(ui.get('.title p').textContent, /Shared revision R2/);
+  assert.ok(ui.get('.timeline'));
+  assert.equal(ui.action('approve'), null);
+});
 test('collaborators can see verification of a single accepted revision without its parent', async (t) => {
   const ui = await open(t, {
     proposal: true,
