@@ -110,12 +110,91 @@ export async function invitations(session: Session) {
     .map((r) => ({ id: r.id, label: r.name.replaceAll('$', '＄'), description: 'Shared with me · ' + r.id }));
 }
 
+const field = /^[^\x00-\x1f\u202a-\u202e\u2066-\u2069]{1,1024}$/;
+
+/** Validate every operation that can dispatch an agent or spend a worker allowance. */
+export function researchConsent(action: Record<string, unknown>): string | undefined {
+  const { op, budget, alias, agents, claim, path, reader, job } = action;
+  const valid = (value: unknown) => typeof value === 'string' && field.test(value);
+  switch (op) {
+    case 'proof':
+    case 'study': {
+      if (
+        !valid(claim) ||
+        !valid(path) ||
+        typeof alias !== 'string' ||
+        !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$/.test(alias) ||
+        !Array.isArray(agents) ||
+        !agents.every(valid) ||
+        (op === 'proof'
+          ? agents.length !== 1 || budget !== 1
+          : typeof budget !== 'number' ||
+            !Number.isInteger(budget) ||
+            budget < 3 ||
+            budget > 16 ||
+            ![['codex'], ['codex', 'claude']].some(
+              (group) => JSON.stringify(group) === JSON.stringify(agents),
+            ))
+      )
+        throw Error('Invalid Odin request.');
+      return (
+        'Send the saved Lean file to Odin and its configured runners. Agent costs may apply.\n' +
+        path +
+        ' · ' +
+        claim +
+        '\nLake project ' +
+        alias +
+        ' · ' +
+        agents.join(', ') +
+        '\nProof attempts · ' +
+        budget +
+        (op === 'study' ? ' plus research turns' : '')
+      );
+    }
+    case 'allowance':
+      if (
+        !valid(reader) ||
+        typeof budget !== 'number' ||
+        !Number.isInteger(budget) ||
+        budget < 0 ||
+        budget > 20
+      )
+        throw Error('Invalid verification allowance.');
+      return (
+        'Set the verification allowance on your personal workers to ' + budget + ' for reader ' + reader + '.'
+      );
+    case 'resume':
+      if (!valid(job)) throw Error('Invalid study.');
+      return 'Continue study ' + job + ' for one more round within its proof budget. Agent costs may apply.';
+    case 'verify':
+      return 'Submit this revision and its project inputs to the project owner’s enrolled verification worker.';
+    case 'read':
+    case 'private':
+    case 'note':
+    case 'link':
+    case 'grant':
+    case 'revoke':
+    case 'accept':
+    case 'reject':
+    case 'protect':
+    case 'stage':
+    case 'cancel':
+    case 'evidence':
+      return;
+    default:
+      throw Error('Unknown revision operation.');
+  }
+}
+
+/** Only explicit validation feedback can cross the webview boundary. */
+export class RevisionInputError extends Error {}
+
 /** Send a bounded revision action without exposing the client key to the webview. */
 export async function collaborate(
   session: Session,
   id: string,
   version: string,
-  action: Record<string, string>,
+  action: Record<string, unknown>,
 ) {
   if (!/^[a-f0-9-]{36}$/.test(id) || !/^[a-f0-9]{64}$/.test(version)) throw Error('Invalid revision');
   const response = await fetch(
@@ -128,6 +207,10 @@ export async function collaborate(
       signal: AbortSignal.timeout(12000),
     },
   );
+  if ([409, 422].includes(response.status)) {
+    const { detail } = await response.json();
+    if (typeof detail === 'string') throw new RevisionInputError(detail.slice(0, 250));
+  }
   if (!response.ok) throw Error('Check revision access.');
   return response.json();
 }

@@ -3,7 +3,16 @@ import * as vscode from 'vscode';
 
 import type { GimleWindow } from './odin-session';
 import { projectRoot } from './project-claims';
-import { captureProject, collaborate, invitations, digest, projectRequest } from './project-version';
+import {
+  captureProject,
+  collaborate,
+  invitations,
+  digest,
+  projectRequest,
+  researchConsent,
+  RevisionInputError,
+} from './project-version';
+import { projectTransfer } from './project-transfer';
 import { projects } from './share-project';
 
 export async function openWorkspace(
@@ -101,7 +110,7 @@ export async function openWorkspace(
         : 'Share as current';
     const options = proposing || stale ? [action] : [action, 'Save proposal'];
     const choice = await vscode.window.showWarningMessage(
-      'Share ' + snapshot.files.length + ' Lean files with ' + project.label + '?',
+      `Share ${snapshot.files.length} Lean file${snapshot.files.length === 1 ? '' : 's'} with ${project.label}?`,
       {
         modal: true,
         detail:
@@ -154,12 +163,41 @@ export async function openWorkspace(
   web.onDidReceiveMessage(async (message) => {
     if (!connected() || typeof message?.version !== 'string' || !Number.isSafeInteger(message.seq)) return;
     try {
-      const value = message.action
-        ? await collaborate(session, project.id, message.version, message.action)
-        : await load(message.version);
+      let value;
+      const { action, version, transfer } = message;
+      if (transfer === 'export' || transfer === 'sync') {
+        value = await projectTransfer(
+          session,
+          project.id,
+          version,
+          transfer,
+          () => connected() && panels.has(panel),
+        );
+      } else if (action) {
+        const detail = researchConsent(action);
+        if (detail) {
+          if (!/^[a-f0-9]{64}$/.test(version)) throw Error('Invalid revision.');
+          const confirmation = await vscode.window.showWarningMessage(
+            'Confirm shared research · ' + session.account.login,
+            {
+              modal: true,
+              detail: session.origin + '\nProject ' + project.id + '\nRevision ' + version + '\n\n' + detail,
+            },
+            'Confirm',
+          );
+          if (!connected() || !panels.has(panel)) return;
+          if (!confirmation) return void web.postMessage({ seq: message.seq, value: { cancelled: true } });
+        }
+        value = await collaborate(session, project.id, version, action);
+      } else value = await load(version);
       if (connected() && panels.has(panel)) await web.postMessage({ seq: message.seq, value });
-    } catch {
-      if (panels.has(panel)) void web.postMessage({ seq: message.seq, error: true });
+    } catch (error) {
+      if (panels.has(panel))
+        void web.postMessage({
+          seq: message.seq,
+          error: true,
+          detail: error instanceof RevisionInputError ? error.message : undefined,
+        });
     }
   });
   web.html = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src ${web.cspSource}; style-src ${web.cspSource};">
