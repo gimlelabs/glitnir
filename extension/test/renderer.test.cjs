@@ -8,6 +8,12 @@ const {JSDOM} = require('jsdom');
 // the editor host inserts its own two at the marker, as the webview does.
 const {rendererScripts, renderSnapshot} = require('./renderer-fixture.cjs');
 
+function chooseClaim(document, id) {
+  document.querySelector('.graph-search input').focus();
+  document.querySelector('.graph-search input').click();
+  document.querySelector(`.graph-matches [data-graph-id="${id}"]`).click();
+}
+
 test('review queue distinguishes unverified provenance from a missing comparison', async () => {
   const snapshot = projectNotebook();
   for (const claim of snapshot.project_claims) {
@@ -4168,18 +4174,15 @@ test('the Graph view layers recorded direct uses, includes linked claims, and na
     assert.ok(d.querySelector('.proof-edge[data-from="local:Demo.k_pos"][data-to="local:Demo.floor"]'));
     assert.ok(d.querySelector('.proof-edge[data-from="import:ThreeState:settled"][data-to="local:Demo.floor"]'));
 
-    const detailControl = d.querySelector('[data-act="graph-detail-picker"]');
-    detailControl.focus();
-    detailControl.value = 'local:Demo.floor';
-    detailControl.dispatchEvent(new window.Event('change', {bubbles: true}));
-    assert.equal(d.activeElement.dataset.act, 'graph-detail-picker', 'detail focus survives the graph redraw');
+    chooseClaim(d, 'local:Demo.floor');
+    assert.equal(d.activeElement, d.querySelector('#graph-detail h3'), 'selection moves focus to the details');
     assert.match($('graph-detail').textContent, /floor/);
-    assert.match($('graph-detail').textContent, /Demo\.floor/);
+    assert.equal(d.querySelector('.proof-node.chosen').dataset.graphId, 'local:Demo.floor');
     assert.match($('graph-detail').textContent, /Uses.*k_pos.*ThreeState:settled/s);
     assert.match($('graph-detail').textContent, /Used by.*None/s);
     assert.match($('graph-detail').textContent, /only the first uses/);
     window.glitnirWorkbench.render();
-    assert.equal(d.activeElement.dataset.act, 'graph-detail-picker', 'detail focus survives polling');
+    assert.equal(d.activeElement, d.querySelector('#graph-detail h3'), 'detail focus survives polling');
     click(d.querySelector('[data-graph-id="local:Demo.k_pos"]'));
     assert.equal($('graph-view').hidden, false, 'a node selects its details without leaving the graph');
     click(d.querySelector('#graph-detail [data-act="graph-node"]'));
@@ -4338,8 +4341,8 @@ test('Explore distinguishes empty dependency records from missing observations',
     const shortcut = d.querySelector('#claim-graph-mobile button');
     assert.equal(shortcut.textContent, 'View claim graph');
     shortcut.click();
-    assert.equal(d.querySelector('[data-act="graph-focus"]').textContent, 'Selected claim');
-    assert.equal(d.querySelector('.proof-graph-detail-picker').firstChild.textContent, 'Choose a claim');
+    assert.equal(d.querySelector('[data-act="graph-focus"]').textContent, 'Focus');
+    assert.equal(d.querySelector('.graph-search input').getAttribute('aria-label'), 'Find a claim');
     assert.deepEqual([...d.querySelectorAll('.proof-graph-toolbar button')].map(button => button.textContent), ['−', '100%', '+', 'Fit width', 'Fit all', '⛶']);
     assert.equal(d.querySelector('#graph-detail dd').textContent, 'No recorded dependencies');
     d.querySelector('[data-act="graph-full"]').click();
@@ -4356,7 +4359,7 @@ test('Explore distinguishes empty dependency records from missing observations',
     snapshot.project_claims[1].uses = [];
     await window.glitnirPoll();
     assert.equal(d.querySelector('.proof-graph-notes'), null);
-    assert.equal(d.activeElement, d.querySelector('[data-act="graph-detail-picker"]'));
+    assert.equal(d.activeElement, d.querySelector('.graph-search input'));
   } finally { window.close(); }
 });
 
@@ -4404,9 +4407,7 @@ test('graph relation pages let readers select a claim outside the drawing limit'
     window.HTMLElement.prototype.scrollIntoView = () => {};
     d.querySelector('[data-mode="graph"]').click();
     for (const scope of ['graph-full', 'graph-focus']) {
-      const picker = d.querySelector('[data-act="graph-detail-picker"]');
-      picker.value = 'local:Demo.k_pos';
-      picker.dispatchEvent(new window.Event('change', {bubbles: true}));
+      chooseClaim(d, 'local:Demo.k_pos');
       d.querySelector(`[data-act="${scope}"]`).click();
       const range = d.querySelector('#graph-detail [data-act="graph-range"]');
       assert.equal(range.value, '0', 'changing claims starts on the first page');
@@ -4446,13 +4447,12 @@ test('polling preserves independent relation pages and clamps shrinking lists', 
   try {
     const d = window.document;
     d.querySelector('[data-mode="graph"]').click();
-    const picker = d.querySelector('[data-act="graph-detail-picker"]');
     const change = (control, value) => {
       control.focus();
       control.value = value;
       control.dispatchEvent(new window.Event('change', {bubbles: true}));
     };
-    change(picker, 'local:' + root.name);
+    chooseClaim(d, 'local:' + root.name);
     const range = key => d.querySelector(`#graph-detail [data-act="graph-range"][data-key="${key}"]`);
     change(range('uses'), '20');
     change(range('usedBy'), '40');
@@ -4466,7 +4466,7 @@ test('polling preserves independent relation pages and clamps shrinking lists', 
     assert.equal(range('usedBy').value, '20');
     assert.ok(d.querySelector('#graph-detail [data-graph-id="local:reader29"]'));
     assert.equal(d.activeElement, range('usedBy'), 'removed relation returns focus to its range');
-    change(d.querySelector('[data-act="graph-detail-picker"]'), 'local:other');
+    chooseClaim(d, 'local:other');
     assert.equal(range('usedBy').value, '0', 'a different claim has its own list');
     range('usedBy').focus();
     snapshot.project_claims.splice(-40);
@@ -7520,7 +7520,7 @@ test('Claim graph opens proof steps for the selected local claim without startin
     assert.equal(d.activeElement, d.querySelector('[data-act="explore-derivation"]'));
     assert.ok(!messages.some(message => message.path === '/api/proof/start'));
     d.querySelector('[data-act="explore-graph"]').click();
-    assert.equal(d.querySelector('[data-act="graph-detail-picker"]').value, 'local:Demo.floor');
+    assert.equal(d.querySelector('.proof-node.chosen').dataset.graphId, 'local:Demo.floor');
     d.querySelector('.proof-node[data-kind="imported"]').dispatchEvent(new w.MouseEvent('click', {bubbles: true}));
     assert.equal(d.querySelector('#graph-detail [data-act="graph-proof-steps"]'), null);
   } finally { w.close(); }
@@ -7752,7 +7752,7 @@ test('Explore derivation refines a scoped wrapper and keeps backtracking tactics
       picker.dispatchEvent(new w.Event('change', {bubbles: true}));
       assert.match(d.querySelector('.derivation-view').textContent, /No tactics were captured/);
       d.querySelector('[data-act="explore-graph"]').click();
-      assert.equal(d.querySelector('[data-act="graph-detail-picker"]').value, 'local:Demo.floor');
+      assert.equal(d.querySelector('.proof-node.chosen').dataset.graphId, 'local:Demo.floor');
     } finally { w.close(); }
   }
 });
@@ -7796,7 +7796,7 @@ test('Explore discovers a named theorem and inspects its derivation before any c
   w.HTMLElement.prototype.scrollIntoView = () => {};
   try {
     d.querySelector('[data-mode="graph"]').click();
-    assert.equal(d.querySelector('[data-act="graph-detail-picker"]').value, 'local:Demo.k_pos');
+    assert.equal(d.querySelector('.proof-node.chosen').dataset.graphId, 'local:Demo.k_pos');
     assert.match(d.querySelector('#graph-detail').textContent, /No saved result/);
     assert.equal(d.querySelectorAll('.proof-node').length, 1);
     assert.doesNotMatch(w.glitnirWorkbench.proofGraphHTML(snapshot, {staticPage: true}), /Demo\.k_pos/);
@@ -7847,9 +7847,7 @@ test('Forseti Hoare proof keeps both clickable premises above the conclusion', a
   const d = w.document;
   try {
     d.querySelector('[data-mode="graph"]').click();
-    const picker = d.querySelector('[data-act="graph-detail-picker"]');
-    picker.value = 'local:Demo.whole';
-    picker.dispatchEvent(new w.Event('change', {bubbles: true}));
+    chooseClaim(d, 'local:Demo.whole');
     const tab = d.querySelector('[data-act="explore-hoare"]');
     assert.equal(tab.hidden, false);
     tab.click();
@@ -7869,7 +7867,7 @@ test('Forseti Hoare proof keeps both clickable premises above the conclusion', a
     await w.glitnirPoll();
     assert.match(d.getElementById('hoare-details').textContent, /theorem floor/);
     d.querySelector('[data-act="explore-graph"]').click();
-    assert.equal(d.querySelector('[data-act="graph-detail-picker"]').value, 'local:Demo.whole');
+    assert.equal(d.querySelector('.proof-node.chosen').dataset.graphId, 'local:Demo.whole');
     tab.click();
     tab.focus();
     delete snapshot.hoare_proofs['Demo.whole'];
@@ -7891,9 +7889,7 @@ test('Hoare circuit substitution renders an equivalence as a clickable premise',
   const d = w.document;
   try {
     d.querySelector('[data-mode="graph"]').click();
-    const picker = d.querySelector('[data-act="graph-detail-picker"]');
-    picker.value = 'local:Demo.transferred';
-    picker.dispatchEvent(new w.Event('change', {bubbles: true}));
+    chooseClaim(d, 'local:Demo.transferred');
     d.querySelector('[data-act="explore-hoare"]').click();
     assert.equal(d.querySelector('.hoare-rule').textContent, 'Circuit substitution');
     const premise = name => d.querySelector(`.hoare-premises [data-id="${name}"]`);
@@ -8178,10 +8174,10 @@ test('linked graph keeps stale and legacy claims distinct and respects keyboard 
     trigger.focus();
     trigger.click();
     assert.equal(d.activeElement.dataset.act, 'graph-expand');
-    d.querySelector('[data-act="graph-detail-picker"]').focus();
+    d.querySelector('.graph-search input').focus();
     finish({json: linked});
     await new Promise(resolve => setTimeout(resolve, 50));
-    assert.equal(d.activeElement.dataset.act, 'graph-detail-picker');
+    assert.equal(d.activeElement, d.querySelector('.graph-search input'));
     assert.match(d.querySelector('#graph-detail').textContent, /out of date/);
     select('first');
     assert.equal(d.querySelector('[data-act="graph-expand"]'), null);
@@ -8300,7 +8296,8 @@ test('Explore shows project impact, keeps it out of export and restores the orig
     assert.equal(d.querySelectorAll('.impact-direct').length,1);
     assert.equal(d.querySelectorAll('.impact-indirect').length,1);
     act('impact-direction').click();
-    assert.match(d.querySelector('.impact-summary').textContent,/Prerequisites/);
+    assert.equal(d.activeElement.textContent, 'Prerequisites');
+    assert.equal(d.activeElement.getAttribute('aria-pressed'), 'true');
     assert.match(d.querySelector('#graph-view').textContent,/toward the starting theorem/);
     assert.equal(act('impact-recheck'),null);
     act('impact-direction').click();
@@ -8308,9 +8305,11 @@ test('Explore shows project impact, keeps it out of export and restores the orig
     await new Promise(resolve=>setTimeout(resolve,20));
     assert.deepEqual({...requests.at(-1)}, {action:'recheck',token:'test'});
     assert.doesNotMatch(w.glitnirWorkbench.proofGraphHTML(w.glitnirWorkbench.UI.data,{staticPage:true}), /impact-summary|project-search|result.lean/);
-    act('impact-back').click();
+    assert.equal(act('impact-back'),null);
+    act('graph-full').focus();
+    act('graph-full').click();
     assert.equal(d.querySelector('.proof-node.chosen').dataset.graphId,before);
-    assert.equal(d.activeElement,act('project-impact'));
+    assert.equal(d.activeElement,act('graph-full'));
     act('project-search').click();
     await new Promise(resolve=>setTimeout(resolve,30));
     assert.ok(d.querySelector('.impact-summary'));
@@ -9928,4 +9927,54 @@ test('proof completion waits immediately for an update when the service supports
     assert.deepEqual(paths, ['/api/proof/trace', '/api/proof/trace?wait=1']);
     assert.ok(d.querySelector('#insp .goal-results'));
   } finally { window.close(); }
+});
+
+test('Explore finds claims outside the drawing limit and returns from impact to the notebook graph', async () => {
+  const snapshot = projectNotebook();
+  snapshot.preview.project.kind = 'lake';
+  const base = snapshot.project_claims[0];
+  for (let i = 0; i < 261; i++) snapshot.project_claims.push({...base, name:'example_' + i,
+    uses:[{name:base.name, module:'Demo', in_notebook:true}]});
+  const w = await renderSnapshot(snapshot);
+  const d = w.document;
+  try {
+    w.glitnirHost.projectImpact = async body => ({token:'x', direct:0, indirect:0, edges:[],
+      nodes:[{name:body.name, file:'Demo.lean', line:5, distance:0}]});
+    d.querySelector('[data-mode="graph"]').click();
+    const act = name => d.querySelector('[data-act="' + name + '"]');
+    const input = d.querySelector('#graph-view header input[type=search]');
+    assert.ok(input);
+    input.focus();
+    input.value = 'example_260';
+    input.dispatchEvent(new w.Event('input'));
+    await w.glitnirPoll();
+    assert.equal(d.activeElement.value, 'example_260');
+    assert.match(d.querySelector('#graph-results details:not([hidden]) summary').textContent, /1 of /);
+    d.activeElement.dispatchEvent(new w.KeyboardEvent('keydown', {key:'Escape', bubbles:true}));
+    await w.glitnirPoll();
+    assert.equal(d.querySelector('#graph-results').hidden, true);
+    d.activeElement.dispatchEvent(new w.KeyboardEvent('keydown', {key:'ArrowDown', bubbles:true}));
+    assert.equal(d.activeElement.dataset.graphId, 'local:example_260');
+    d.activeElement.dispatchEvent(new w.KeyboardEvent('keydown', {key:'Enter', bubbles:true}));
+    const next = d.querySelector('.graph-search input');
+    next.focus();
+    next.value = 'example_259';
+    next.dispatchEvent(new w.Event('input'));
+    next.dispatchEvent(new w.KeyboardEvent('keydown', {key:'Enter', bubbles:true}));
+    assert.equal(d.querySelector('#graph-results').hidden, true);
+    assert.equal(d.querySelector('#graph-detail h3').textContent, 'example_259');
+    chooseClaim(d, 'local:example_260');
+    assert.equal(d.querySelector('#graph-detail h3').textContent, 'example_260');
+    act('graph-focus').click();
+    assert.equal(act('graph-focus').getAttribute('aria-pressed'), 'true');
+    act('project-impact').click();
+    await new Promise(resolve => setTimeout(resolve,30));
+    assert.equal(act('project-impact').getAttribute('aria-pressed'), 'true');
+    assert.equal(act('graph-full').getAttribute('aria-pressed'), 'false');
+    assert.ok(act('impact-recheck').closest('#graph-detail'));
+    assert.equal(act('impact-back'), null);
+    act('graph-full').click();
+    assert.equal(d.querySelector('.impact-summary'), null);
+    assert.equal(d.querySelector('#graph-detail h3').textContent, 'example_260');
+  } finally { w.close(); }
 });

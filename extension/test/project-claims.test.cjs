@@ -140,6 +140,8 @@ test('impact source access stays tied to the displayed map and its workspace', a
   try { session = require('../../dist/project-search').projectImpactSession(uri,()=>true,(_,value)=>{plan=value;}); }
   finally { Module._load=original; }
   const first = await session({action:'impact', name:'first'});
+  assert.equal(first.notebookFile, 'Demo.lean');
+  assert.equal(first.prerequisites.notebookFile, 'Demo.lean');
   await assert.rejects(session({action:'recheck',token:'fake'}));
   await session({action:'recheck',token:first.token,file:'../Other.lean'});
   assert.deepEqual(plan.files.map(f=>f.file),['Demo.lean']);

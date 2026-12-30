@@ -993,8 +993,8 @@ body:has(.map-screen){overflow:hidden}
 .map-screen>.graph-index{display:none}
 .map-screen>.proof-graph-canvas,.map-screen>.derivation-tree{flex:1;min-height:0;max-height:none;align-content:safe center}
 
-.impact-summary{display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap;background:var(--chrome);padding:10px 12px;border-radius:6px;margin-bottom:12px;overflow-wrap:anywhere}
-.impact-summary button{margin-inline-start:auto}
+.impact-summary{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;margin-bottom:12px;overflow-wrap:anywhere;font-size:12px}
+.impact-summary>[data-act=impact-back]{margin-inline-start:auto;color:var(--blue)}
 .impact-summary ~ .proof-graph-layout .proof-graph-detail dl{grid-template-columns:1fr}
 .proof-node.impact-root rect{fill:var(--violet-soft);stroke:var(--violet);stroke-dasharray:none}
 .proof-node.impact-direct rect{fill:var(--blue-soft);stroke:var(--blue);stroke-dasharray:none}
@@ -1050,3 +1050,53 @@ body:has(.map-screen){overflow:hidden}
 }
 .source-body .source-toolbar{position:sticky;top:0;z-index:3;background:var(--paper);padding-block:8px;border-bottom:1px solid var(--rule)}
 #source tr{scroll-margin-block:72px 10px}
+
+/* Search, graph scope and impact direction are separate choices. */
+.proof-graph-view>header:has(.graph-search){align-items:center;justify-content:flex-start;gap:14px;flex-wrap:wrap}
+.graph-search{position:relative;max-width:100%;width:320px;padding:0;overflow:visible}
+.graph-search>.ic{position:absolute;top:9px;left:11px;color:var(--muted);pointer-events:none}
+.graph-search input{padding:7px 10px 7px 34px;margin:0;height:34px;border-radius:7px}
+#graph-results{position:absolute;z-index:10;inset:calc(100% + 5px) 0 auto;background:var(--paper);box-shadow:0 6px 24px var(--shadow);border:1px solid var(--border);border-radius:8px;padding:6px}
+#graph-results button{width:100%;color:var(--ink);font:12px var(--mono)}
+#graph-results button:focus-visible{outline-offset:-2px}
+#graph-results [data-act=project-search]{color:var(--blue);font:500 12px var(--sans);border:0;border-bottom:1px solid var(--rule);border-radius:0;padding:9px}
+.graph-matches{max-height:min(42vh,360px);overflow:auto;overscroll-behavior:contain}
+.graph-matches summary{font-size:11px;color:var(--muted);padding:0 8px}
+.graph-segments{display:inline-flex;flex-wrap:wrap;gap:2px;max-width:100%;border-radius:8px;background:var(--chrome);border:1px solid var(--border);padding:3px}
+.graph-segments button{font-size:12px;padding:4px 12px;color:var(--muted);font-weight:550}
+.graph-segments button[aria-pressed=true]{color:var(--blue);border-color:var(--border);background:var(--paper);box-shadow:0 1px 3px var(--shadow);opacity:1}
+.graph-guide{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+.impact-summary .mono{color:var(--violet);font-weight:600}
+.impact-summary .graph-segments{background:none;border:none;padding:0}
+.impact-summary .graph-segments button{padding:4px 9px}
+.impact-summary .graph-segments [aria-pressed=true]{background:var(--blue-soft);border-color:transparent;box-shadow:none}
+.impact-check{border-top:1px solid var(--border);margin-top:14px;padding-top:5px}
+.impact-check span{display:block;color:var(--muted);margin:7px 0}
+.proof-graph-view:not(.walkthrough-map) .proof-graph-stage{position:relative}
+.proof-graph-view:not(.walkthrough-map) .proof-graph-stage.map-screen{position:fixed}
+.proof-graph-view:not(.walkthrough-map) .proof-graph-stage>.proof-graph-canvas{align-content:safe center;height:min(78vh,clamp(240px,calc(100vh - 332px),900px));background-image:radial-gradient(var(--rule) .85px,transparent 1px);background-size:16px 16px}
+.proof-graph-view:not(.walkthrough-map) .proof-graph-stage>.proof-graph-toolbar{position:absolute;right:12px;bottom:12px;max-width:calc(100% - 24px);z-index:1;gap:2px;background:var(--paper);border:1px solid var(--border);padding:4px;border-radius:8px;box-shadow:0 2px 9px var(--shadow)}
+.proof-graph-view:not(.walkthrough-map) .proof-graph-toolbar button.secondary{border-color:transparent}
+.proof-graph-view:has(.graph-search) .proof-graph-stage>.proof-graph-canvas:not([data-fit=true]){padding-bottom:66px;scroll-padding-bottom:66px}
+.proof-graph-view:not(.walkthrough-map) .proof-node.chosen[data-kind=local] rect{stroke:var(--violet);fill:var(--violet-soft)}
+.proof-graph-detail h3:focus{outline:none}
+.proof-graph-detail h3:focus-visible{text-decoration:underline;text-underline-offset:4px;text-decoration-color:var(--blue)}
+.proof-graph-view:has(.impact-summary) .proof-graph-stage:not(.map-screen)>.proof-graph-canvas{height:min(78vh,clamp(240px,calc(100vh - 370px),900px))}
+.proof-graph-view:not(.walkthrough-map) .proof-graph-detail dl{grid-template-columns:1fr;gap:5px}
+.proof-graph-detail dd+dt{margin-top:7px}
+@media(max-width:760px){
+  .proof-graph-view>header:has(.graph-search){align-items:flex-start;gap:8px}
+  .graph-search{width:100%}
+  .proof-graph-view:has(.graph-search) .proof-graph-detail{grid-row:2}
+  .proof-graph-view:has(.graph-search) .proof-graph-stage{grid-row:1}
+  .proof-graph-view:has(.graph-search) .proof-graph-stage:not(.map-screen)>.proof-graph-canvas{height:min(43vh,420px)}
+  .proof-graph-view:has(.graph-search) .proof-graph-stage>.proof-graph-toolbar{position:static;max-width:none;box-shadow:none;border:0;border-bottom:1px solid var(--border);border-radius:0}
+  .proof-graph-view:has(.graph-search) .proof-graph-stage>.proof-graph-canvas:not([data-fit=true]){padding-bottom:0;scroll-padding-bottom:0}
+  .graph-segments button{padding-inline:7px}
+}
+
+.proof-graph-stage>.graph-search{width:auto;margin:12px}
+.proof-graph-stage #graph-results{position:static;box-shadow:none;border:0}
+.proof-graph-detail details.graph-freshness{margin-bottom:14px;color:var(--muted)}
+.proof-graph-detail details.graph-freshness summary{cursor:pointer}
+.proof-graph-detail details.graph-freshness p{margin:6px 0}
