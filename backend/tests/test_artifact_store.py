@@ -554,3 +554,81 @@ def test_pruning_removes_entries_of_an_earlier_layout(tmp_path):
         pass
     assert sorted(p.name for p in (directory / "blobs").iterdir()) == [NS]
     assert [p.name for p in _blobs(directory)] == [_sha(b"kept")]
+
+
+def test_usage_rollover_preserves_budget_without_walking_blobs(tmp_path, monkeypatch):
+    """Repeated reads should not force full scans or lose earlier additions."""
+    directory = tmp_path / "store"
+    monkeypatch.setattr(artifact_store, "MAX_USE_RECORDS", 2)
+    with lease(directory, budget=250) as store:
+        store.add(NS, _sha(b"a" * 100), [b"a" * 100])
+    real_scan = artifact_store._scan
+    scans = []
+    monkeypatch.setattr(
+        artifact_store, "_scan", lambda blobs: scans.append(1) or real_scan(blobs)
+    )
+    with lease(directory, budget=250) as store:
+        store.add(NS, _sha(b"b" * 100), [b"b" * 100])
+    with monkeypatch.context() as patch:
+        patch.setattr(artifact_store, "_read_use", lambda *_: pytest.fail("full read"))
+        for _ in range(6):
+            with lease(directory, budget=250) as store:
+                assert store.contains(NS, _sha(b"a" * 100), 100)
+    assert not scans
+    assert len(list((directory / "uses").iterdir())) == 2
+    with lease(directory, budget=250) as store:
+        store.add(NS, _sha(b"c" * 100), [b"c" * 100])
+    assert scans == [1]
+    assert len(_blobs(directory)) == 2
+
+
+def test_usage_rollover_keeps_full_scan_deadline(tmp_path, monkeypatch):
+    """Compacting the use log must not postpone periodic reconciliation."""
+    directory = tmp_path / "store"
+    monkeypatch.setattr(artifact_store, "MAX_USE_RECORDS", 1)
+    start = time.time_ns()
+    for hour in (0, 9, 18):
+        monkeypatch.setattr(time, "time_ns", lambda: start + hour * 3600 * 10**9)
+        with lease(directory) as store:
+            data = bytes([hour])
+            store.add(NS, _sha(data), [data])
+    assert str(start) in (directory / ".usage").read_text()
+    monkeypatch.setattr(time, "time_ns", lambda: start + 25 * 3600 * 10**9)
+    with lease(directory):
+        pass
+    assert str(start) not in (directory / ".usage").read_text()
+
+
+def test_failed_accounting_keeps_usage_records(tmp_path, monkeypatch):
+    """A failed full scan publication must leave all additions recoverable."""
+    directory = tmp_path / "store"
+    monkeypatch.setattr(artifact_store, "MAX_USE_RECORDS", 1)
+    with lease(directory):
+        pass
+
+    def fail(*args):
+        raise OSError("Unable to publish usage")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(artifact_store, "_write_usage", fail)
+        for data in (b"a", b"b", b"c"):
+            with lease(directory) as store:
+                store.add(NS, _sha(data), [data])
+    assert len(list((directory / "uses").iterdir())) == 3
+    with lease(directory, budget=2):
+        pass
+    assert len(_blobs(directory)) == 2
+
+
+def test_incomplete_use_header_requires_scan(tmp_path):
+    """A partial size header cannot be used to skip eviction."""
+    directory = tmp_path / "store"
+    with lease(directory):
+        pass
+    with lease(directory) as store:
+        store.add(NS, _sha(b"abc"), [b"abc"])
+    [record] = (directory / "uses").iterdir()
+    record.write_bytes(b"# added 0")
+    with lease(directory, budget=1):
+        pass
+    assert not _blobs(directory)

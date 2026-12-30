@@ -20,8 +20,9 @@ import stat
 import tempfile
 import threading
 import time
-from collections import OrderedDict
-from contextlib import closing, contextmanager, suppress
+from collections import OrderedDict, deque
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, closing, contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO, Callable, Iterator
@@ -49,6 +50,7 @@ MAX_TRAVERSAL_ENTRIES = 500_000
 MAX_CAPTURE_OPEN_DIRECTORIES = 32
 MAX_CAPTURE_DIRECTORIES = MAX_TRAVERSAL_ENTRIES
 MAX_FILE_BYTES = 1024**3
+PARALLEL_HASH_BYTES = 1024**2
 #: Inputs up to this size are hashed and, when new, stored from one read.
 BUFFERED_BYTES = 64 * 1024**2
 # Checks, views and evidence runs share one slot; a refusal says nothing
@@ -480,6 +482,66 @@ def _hash_file(
     return digest.hexdigest(), size
 
 
+def _hash_library(
+    incoming: BinaryIO, size: int, cancel: threading.Event, deadline: float
+) -> str:
+    """Hash the already-open file within its reserved byte budget."""
+    digest = hashlib.sha256()
+    read = 0
+    for block in _blocks(incoming, size, cancel, deadline):
+        digest.update(block)
+        read += len(block)
+    if read != size:
+        raise SnapshotError("Library size changed during proof comparison.")
+    return digest.hexdigest()
+
+
+class _LibraryHashes:
+    """Overlap large library reads. Only the caller touches paths and records."""
+
+    def __init__(self) -> None:
+        self._pool = ThreadPoolExecutor(max_workers=2)
+        self._pending: deque[tuple[ExitStack, Callable[[], None]]] = deque()
+
+    def submit(
+        self,
+        source: Path,
+        size: int,
+        paths: _CapturePaths,
+        cancel: threading.Event,
+        deadline: float,
+        publish: Callable[[BinaryIO, str], None],
+    ) -> None:
+        """Reserve one of four open files before submitting a read."""
+        if len(self._pending) >= 4:
+            self._collect()
+        with ExitStack() as stack:
+            incoming, _ = stack.enter_context(_open_input(source, size, paths))
+            future = self._pool.submit(_hash_library, incoming, size, cancel, deadline)
+            self._pending.append(
+                (stack.pop_all(), lambda: publish(incoming, future.result()))
+            )
+
+    def _collect(self) -> None:
+        """Publish the oldest result or propagate its exception."""
+        stack, publish = self._pending.popleft()
+        with stack:
+            publish()
+
+    def finish(self) -> None:
+        """Join every read before sampling project artifacts."""
+        while self._pending:
+            self._collect()
+
+    def close(self) -> None:
+        """On error, stop queued work and join active reads before closing files."""
+        self._pool.shutdown(wait=True, cancel_futures=True)
+        with ExitStack() as cleanup:
+            while self._pending:
+                stack, _ = self._pending.popleft()
+                cleanup.enter_context(stack)
+
+
 def _store_file(
     source: Path,
     store: ArtifactStore,
@@ -592,6 +654,7 @@ def capture(
     text: str | None = None,
     store: ArtifactStore | None = None,
     deadline: float | None = None,
+    library_cache: Path | None = None,
 ) -> ProjectSnapshot:
     """Capture inputs before any project elaborator may execute.
 
@@ -615,6 +678,7 @@ def capture(
                     text,
                     private,
                     deadline,
+                    library_cache,
                 )
         return _capture(
             destination,
@@ -627,6 +691,7 @@ def capture(
             text,
             store,
             deadline,
+            library_cache,
         )
     except StoreError as error:
         raise SnapshotError(str(error)) from error
@@ -643,6 +708,7 @@ def _capture(
     text: str | None,
     store: ArtifactStore,
     request_deadline: float | None,
+    library_cache: Path | None,
 ) -> ProjectSnapshot:
     """Capture into ``destination``, linking every input to ``store``."""
     started = time.monotonic()
@@ -650,7 +716,14 @@ def _capture(
     deadline = started + check_seconds()
     if request_deadline is not None:
         deadline = min(deadline, request_deadline)
-    with closing(_CapturePaths(deadline, cancel)) as paths:
+    with ExitStack() as stack:
+        paths = stack.enter_context(closing(_CapturePaths(deadline, cancel)))
+        # Only proof observation uses the reusable library tree.
+        hashes = (
+            stack.enter_context(closing(_LibraryHashes()))
+            if library_cache is not None
+            else None
+        )
         snapshot = _capture_inputs(
             destination,
             source,
@@ -663,9 +736,83 @@ def _capture(
             store,
             deadline,
             paths,
+            library_cache,
+            hashes=hashes,
         )
         paths.verify()
+        assert isinstance(snapshot, ProjectSnapshot)
         return snapshot
+
+
+def observation_identity(
+    destination: Path,
+    source: Path,
+    setup: dict[str, Any],
+    toolchain: Path,
+    project: Path,
+    cancel: threading.Event,
+    *,
+    configuration: dict[str, str | None],
+    text: str,
+    deadline: float,
+) -> str:
+    """Resample all inputs without storing files or creating a runnable tree."""
+    deadline = min(deadline, time.monotonic() + check_seconds())
+    with (
+        closing(_CapturePaths(deadline, cancel)) as paths,
+        closing(_LibraryHashes()) as hashes,
+    ):
+        identity = _capture_inputs(
+            destination,
+            source,
+            setup,
+            toolchain,
+            project,
+            cancel,
+            configuration,
+            text,
+            None,
+            deadline,
+            paths,
+            hashes=hashes,
+        )
+        paths.verify()
+        assert isinstance(identity, str)
+        return identity
+
+
+def _matching_libraries(
+    cache: Path, links: dict[str, Path], cancel: threading.Event, deadline: float
+) -> bool:
+    """Require the exact tree of links to this lease's validated toolchain blobs."""
+    directories = set()
+    for name in links:
+        parent = os.path.dirname(name)
+        while parent and parent not in directories:
+            directories.add(parent)
+            parent = os.path.dirname(parent)
+    pending = [""]
+    found = 0
+    while pending:
+        parent = pending.pop()
+        with os.scandir(cache / parent) as entries:
+            for entry in entries:
+                if cancel.is_set() or time.monotonic() >= deadline:
+                    raise SnapshotError(
+                        "Proof library comparison cancelled or timed out."
+                    )
+                name = os.path.join(parent, entry.name)
+                if entry.is_dir(follow_symlinks=False) and name in directories:
+                    pending.append(name)
+                elif (
+                    entry.is_symlink()
+                    and name in links
+                    and os.readlink(entry.path) == str(links[name])
+                ):
+                    found += 1
+                else:
+                    return False
+    return found == len(links)
 
 
 def _capture_inputs(
@@ -677,13 +824,17 @@ def _capture_inputs(
     cancel: threading.Event,
     configuration: dict[str, str | None] | None,
     text: str | None,
-    store: ArtifactStore,
+    store: ArtifactStore | None,
     deadline: float,
     paths: _CapturePaths,
-) -> ProjectSnapshot:
-    """Capture bytes with parents held until the final binding revalidation."""
+    library_cache: Path | None = None,
+    *,
+    hashes: _LibraryHashes | None = None,
+) -> ProjectSnapshot | str:
+    """Capture inputs, or only their observation identity if store is None."""
     frozen = destination / "inputs"
-    frozen.mkdir()
+    if store is not None:
+        frozen.mkdir()
     namespaces = {
         "toolchain": artifact_store.TOOLCHAIN,
         "artifacts": (
@@ -693,9 +844,14 @@ def _capture_inputs(
         ),
     }
     namespaces["native"] = namespaces["artifacts"]
+    # A linked lib root needs full resolution of each target. Only ordinary
+    # directories can use the pinned, no-follow parent walk.
+    pinned_libraries = hashes is not None and not (toolchain / "lib").is_symlink()
+    library_links: dict[str, Path] = {}
     copied_toolchain = frozen / "toolchain"
     artifacts = frozen / "artifacts"
-    artifacts.mkdir()
+    if store is not None:
+        artifacts.mkdir()
     records: dict[str, str] = {}
     originals: dict[str, Path] = {}
     total = 0
@@ -706,6 +862,7 @@ def _capture_inputs(
         *,
         kept: str = "stored",
         selected: Path | None = None,
+        toolchain_library: bool = False,
     ) -> None:
         """Link ``target`` to the stored bytes of ``original``.
 
@@ -714,7 +871,30 @@ def _capture_inputs(
         """
         nonlocal total
         roots = (toolchain,) if project is None else (toolchain, project)
-        if not any(is_relative_path(original.resolve(), root) for root in roots):
+        info = None
+        if pinned_libraries and toolchain_library:
+            # These names come from scandir under the toolchain. Pin every
+            # parent without following links and open the leaf with O_NOFOLLOW.
+            # Only a link itself requires a full target resolution.
+            if ".." in original.parts or not is_relative_path(original, toolchain):
+                raise SnapshotError(
+                    "A toolchain library points outside its installation."
+                )
+            info = os.stat(
+                original.name,
+                dir_fd=paths.directory(original.parent),
+                follow_symlinks=False,
+            )
+            if stat.S_ISLNK(info.st_mode):
+                info = None
+        resolved = original.resolve() if info is None else original
+        if toolchain_library:
+            if info is None and not is_relative_path(resolved, toolchain):
+                raise SnapshotError(
+                    "A toolchain library points outside its installation."
+                )
+            selected, original = original, resolved
+        elif not any(is_relative_path(resolved, root) for root in roots):
             raise SnapshotError(
                 "Snapshot input escaped the selected project/toolchain."
             )
@@ -722,14 +902,41 @@ def _capture_inputs(
             raise SnapshotError("Project snapshot exceeds its file-count limit.")
         # Name the aggregate limit when it is the one reached; reading below
         # still enforces both limits on the bytes actually read.
-        if total + original.stat().st_size > MAX_SNAPSHOT_BYTES:
+        expected_size = (info if info is not None else original.stat()).st_size
+        if total + expected_size > MAX_SNAPSHOT_BYTES:
             raise SnapshotError(
                 "Project snapshot exceeds its byte limit "
                 f"({MAX_SNAPSHOT_BYTES // 1024**3} GiB)."
             )
         limit = min(MAX_FILE_BYTES, MAX_SNAPSHOT_BYTES - total)
         relative = str(relative_path(target, frozen))
-        if kept == "private":
+        if (
+            hashes is not None
+            and toolchain_library
+            and PARALLEL_HASH_BYTES <= expected_size <= limit
+        ):
+            # Reserve both limits immediately. finish() replaces this placeholder
+            # with a digest only after reading exactly the reserved bytes.
+            def publish(incoming: BinaryIO, digest: str) -> None:
+                if store is not None:
+                    # Only the owner thread touches the lease. On a cold miss
+                    # add() rehashes the same open stream before publication.
+                    namespace = artifact_store.TOOLCHAIN
+                    if not store.contains(namespace, digest, expected_size):
+                        incoming.seek(0)
+                        store.add(
+                            namespace,
+                            digest,
+                            _blocks(incoming, expected_size, cancel, deadline),
+                        )
+                    key = str(relative_path(target, copied_toolchain / "lib"))
+                    library_links[key] = store.path(namespace, digest)
+                records[relative] = digest
+
+            hashes.submit(original, expected_size, paths, cancel, deadline, publish)
+            size = expected_size
+            digest = ""
+        elif kept == "private" and store is not None:
             digest = copy_file(
                 original,
                 target,
@@ -739,7 +946,7 @@ def _capture_inputs(
                 paths=paths,
             )
             size = target.stat().st_size
-        elif kept == "hashed":
+        elif kept == "hashed" or store is None:
             digest, size = _hash_file(
                 original,
                 max_bytes=limit,
@@ -758,8 +965,14 @@ def _capture_inputs(
                 deadline=deadline,
                 paths=paths,
             )
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.symlink_to(store.path(namespace, digest))
+            blob = store.path(namespace, digest)
+            if toolchain_library and library_cache is not None:
+                library_links[str(relative_path(target, copied_toolchain / "lib"))] = (
+                    blob
+                )
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.symlink_to(blob)
         total += size
         records[relative] = digest
         originals[relative] = selected if selected is not None else original
@@ -802,14 +1015,32 @@ def _capture_inputs(
     for original in _walk_files(toolchain / "lib", cancel, deadline):
         if original.suffix in (".a", ".ilean", ".tbd"):
             continue
-        resolved = original.resolve()
-        if not is_relative_path(resolved, toolchain):
-            raise SnapshotError("A toolchain library points outside its installation.")
         copy(
-            resolved,
-            copied_toolchain / original.relative_to(toolchain),
-            selected=original,
+            original,
+            copied_toolchain / relative_path(original, toolchain),
+            toolchain_library=True,
         )
+    if hashes is not None:
+        hashes.finish()
+    if library_cache is not None and library_links:
+        library_root = copied_toolchain / "lib"
+        if os.path.lexists(library_cache):
+            # Reject extra entries, including directories and links outside the store.
+            if stat.S_ISDIR(library_cache.lstat().st_mode) and _matching_libraries(
+                library_cache, library_links, cancel, deadline
+            ):
+                library_cache.rename(library_root)
+            else:
+                library_cache.rename(destination / "discarded-libraries")
+        if not library_root.exists():
+            for name, blob in library_links.items():
+                if cancel.is_set() or time.monotonic() >= deadline:
+                    raise SnapshotError(
+                        "Proof library preparation cancelled or timed out."
+                    )
+                target = library_root / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.symlink_to(blob)
     rewritten = json.loads(json.dumps(setup))
     for module, artifact_paths in setup["importArts"].items():
         if (
@@ -867,17 +1098,13 @@ def _capture_inputs(
         text = read_regular(source, MAX_SOURCE_BYTES).decode().replace("\r\n", "\n")
     if total + len(text.encode()) > MAX_SNAPSHOT_BYTES:
         raise SnapshotError("Project snapshot exceeds its byte limit.")
-    saved.write_text(text)
-    saved.chmod(0o400)
-    total += saved.stat().st_size
-    records["Source.lean"] = hashlib.sha256(saved.read_bytes()).hexdigest()
+    if store is not None:
+        saved.write_text(text)
+        saved.chmod(0o400)
+        total += saved.stat().st_size
+        records["Source.lean"] = hashlib.sha256(saved.read_bytes()).hexdigest()
     # Snapshot paths are fresh for each run; canonical identities use relative paths.
     encoded = json.dumps(rewritten, sort_keys=True).replace(str(frozen), "$SNAPSHOT")
-    identity = hashlib.sha256(
-        b"glitnir.project-environment/v1\0"
-        + encoded.encode()
-        + json.dumps(records, sort_keys=True).encode()
-    ).hexdigest()
     observed_source_records = {"Source.lean"}
     if project is not None:
         observed_source_records.add(
@@ -892,6 +1119,13 @@ def _capture_inputs(
         b"glitnir.observation-environment/v1\0"
         + encoded.encode()
         + json.dumps(environment_records, sort_keys=True).encode()
+    ).hexdigest()
+    if store is None:
+        return environment_identity
+    identity = hashlib.sha256(
+        b"glitnir.project-environment/v1\0"
+        + encoded.encode()
+        + json.dumps(records, sort_keys=True).encode()
     ).hexdigest()
     return ProjectSnapshot(
         frozen,

@@ -209,3 +209,13 @@ test('the backend gives each child a fresh capability and authenticates requests
   assert(!logs.join('').includes('untrusted-inherited-value'));
   assert(!logs.join('').includes(a.token));
 });
+
+test('proof updates only accept a fixed bounded wait', () => {
+  for (const suffix of ['', '?wait=1']) {
+    const path = '/api/proof/trace' + suffix;
+    assert.equal(validateRequest(path, 'GET'), path);
+  }
+  for (const suffix of ['?wait=2', '?wait=1&wait=1', '?wait=1&other=1']) {
+    assert.throws(() => validateRequest('/api/proof/trace' + suffix, 'GET'));
+  }
+});

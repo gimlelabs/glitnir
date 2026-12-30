@@ -542,6 +542,45 @@ def test_project_trace_reads_only_captured_inputs(
     )
 
 
+def test_observation_identity_needs_no_snapshot_tree(
+    tmp_path: Path,
+    project_snapshot_inputs: tuple[Path, Path, Path, Path, dict[str, Any]],
+) -> None:
+    """Rechecking identical inputs must not populate a second scratch tree."""
+    import threading
+    import time
+
+    from glitnir.lean.project_snapshot import capture, observation_identity
+
+    project, toolchain, source, _, setup = project_snapshot_inputs
+    cancel = threading.Event()
+    destination = tmp_path / "comparison"
+    destination.mkdir()
+    configuration = {"lake-manifest.json": None}
+    captured = capture(
+        tmp_path / "original",
+        source,
+        setup,
+        toolchain,
+        project,
+        cancel,
+        configuration=configuration,
+    )
+    identity = observation_identity(
+        destination,
+        source,
+        setup,
+        toolchain,
+        project,
+        cancel,
+        configuration=configuration,
+        text=source.read_text(),
+        deadline=time.monotonic() + 30,
+    )
+    assert identity == captured.environment_identity
+    assert not list(destination.iterdir())
+
+
 def test_project_trace_freshness_compares_current_artifact_bytes(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -586,6 +625,18 @@ def test_project_trace_freshness_compares_current_artifact_bytes(
         },
         "producer": proof_trace.producer_identity(),
     }
+
+    # Revalidation needs the same digests, but never launches the frozen tree.
+    def unexpected_lease(*args: Any, **kwargs: Any) -> None:
+        pytest.fail("A comparison should not materialize another artifact store")
+
+    monkeypatch.setattr(proof_trace, "artifact_lease", unexpected_lease)
+    assert proof_trace.trace_freshness(source, trace)["status"] == "matched"
+    library = toolchain / "lib/lean/Lean.olean"
+    original = library.read_bytes()
+    library.write_bytes(b"x" * len(original))
+    assert proof_trace.trace_freshness(source, trace)["status"] == "stale"
+    library.write_bytes(original)
     assert proof_trace.trace_freshness(source, trace)["status"] == "matched"
     artifact.write_bytes(b"silent dependency mutation")
     assert proof_trace.trace_freshness(source, trace)["status"] == "stale"
@@ -787,6 +838,7 @@ def test_a_trace_is_kept_awake_and_notes_sleep(tmp_path, monkeypatch, awake_dept
     )
     assert result["status"] == "ready", result
     assert held == [1] and depth == [0]
+    assert messages[-1].startswith("Finalizing proof steps")
     assert messages and all(
         m.endswith(" (the computer slept for 3 min)") for m in messages
     )
@@ -900,3 +952,135 @@ def test_reopen_comparison_allows_mathlib_scale_projects() -> None:
     from glitnir.lean.proof_trace import MAX_FRESHNESS_MS
 
     assert MAX_FRESHNESS_MS == 300_000
+
+
+def test_capture_resolves_toolchain_library_once(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    project_snapshot_inputs: tuple[Path, Path, Path, Path, dict[str, Any]],
+) -> None:
+    """Each library needs one containment check before the pinned read."""
+    import threading
+
+    from glitnir.lean.project_snapshot import SnapshotError, capture
+
+    project, toolchain, source, artifact, setup = project_snapshot_inputs
+    library = toolchain / "lib/lean/Lean.olean"
+    resolve = Path.resolve
+    calls = []
+
+    def counted(path: Path, strict: bool = False) -> Path:
+        if path == library:
+            calls.append(path)
+        return resolve(path, strict=strict)
+
+    monkeypatch.setattr(Path, "resolve", counted)
+    args = (source, setup, toolchain, project, threading.Event())
+    capture(tmp_path / "first", *args)
+    assert calls == [library]
+    library.unlink()
+    library.symlink_to(artifact)
+    with pytest.raises(SnapshotError, match="outside its installation"):
+        capture(tmp_path / "second", *args)
+
+
+def test_reuse_only_exact_proof_libraries(
+    tmp_path: Path,
+    project_snapshot_inputs: tuple[Path, Path, Path, Path, dict[str, Any]],
+) -> None:
+    """A warm trace must validate links, file membership and actual input bytes."""
+    import threading
+
+    from glitnir.lean.project_snapshot import artifact_lease, capture
+
+    project, toolchain, source, artifact, setup = project_snapshot_inputs
+    cache = tmp_path / "libraries"
+    with artifact_lease(tmp_path) as store:
+
+        def record(name: str) -> tuple[int, str]:
+            root = tmp_path / ("run-" + name)
+            root.mkdir()
+            snapshot = capture(
+                root,
+                source,
+                setup,
+                toolchain,
+                project,
+                threading.Event(),
+                store=store,
+                library_cache=cache,
+            )
+            tree = snapshot.toolchain / "lib"
+            assert not (tree / "unexpected").exists()
+            assert (tree / "lean/Lean.olean").read_bytes() == (
+                toolchain / "lib/lean/Lean.olean"
+            ).read_bytes()
+            tree.rename(cache)
+            return cache.stat().st_ino, snapshot.environment_identity
+
+        cold = record("cold")
+        assert record("warm") == cold
+        artifact.write_bytes(b"dependency version two")
+        changed = record("project")
+        assert changed[0] == cold[0] and changed[1] != cold[1]
+        (cache / "unexpected").mkdir()
+        rebuilt = record("extra")
+        assert rebuilt[0] != changed[0] and rebuilt[1] == changed[1]
+        link = cache / "lean/Lean.olean"
+        link.unlink()
+        link.symlink_to(artifact)
+        repaired = record("redirected")
+        assert repaired[0] != rebuilt[0] and repaired[1] == rebuilt[1]
+        (toolchain / "lib/lean/Lean.olean").write_bytes(b"changed library")
+        updated = record("toolchain")
+        assert updated[0] != repaired[0] and updated[1] != repaired[1]
+
+
+def test_observer_library_lifetime(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    project_snapshot_inputs: tuple[Path, Path, Path, Path, dict[str, Any]],
+) -> None:
+    """Return only successful observer trees and skip temporary stores."""
+    import threading
+    import time
+
+    from glitnir.lean import artifact_store, proof_trace
+    from glitnir.lean.scratch import scratch_directory
+
+    project, toolchain, source, _, setup = project_snapshot_inputs
+    cache = tmp_path / "libraries"
+    monkeypatch.setattr(proof_trace, "_library_cache", lambda: cache)
+    monkeypatch.setattr(
+        artifact_store, "store_directory", lambda: tmp_path / "glitnir/artifacts"
+    )
+
+    def observe(*, interrupt: bool = False) -> int:
+        with scratch_directory("glitnir-test-trace-") as root:
+            with proof_trace._observation_inputs(
+                root,
+                source,
+                source.read_text(),
+                setup,
+                toolchain,
+                project,
+                {"inputs": []},
+                threading.Event(),
+                time.monotonic() + 30,
+            ) as (runtime, *_):
+                if artifact_store.store_directory() is not None:
+                    assert not cache.exists()
+                if interrupt:
+                    raise InterruptedError
+                return (runtime / "lib").stat().st_ino
+
+    first = observe()
+    assert cache.stat().st_ino == first == observe()
+    with pytest.raises(InterruptedError):
+        observe(interrupt=True)
+    assert not cache.exists()
+    assert observe() == cache.stat().st_ino
+    monkeypatch.setattr(artifact_store, "store_directory", lambda: None)
+    previous = cache.stat().st_ino
+    assert observe() != previous
+    assert cache.stat().st_ino == previous

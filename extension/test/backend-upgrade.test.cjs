@@ -185,12 +185,13 @@ async function upgradeFlow(t, options = {}) {
   };
   const context = {
     extension: {packageJSON: {version: r.version, glitnirBackend: r.pin, ...(options.noPluginPin ? {} : {glitnirPlugins: r.plugins})}},
+    workspaceState: new Map(),
     globalState: {get: key => global.get(key), update: async (key, value) => { global.set(key, value); }},
   };
   const upgrade = new BackendUpgrade(context, {appendLine: text => calls.log.push(text)}, setup, packages, {
     store: () => root, download: r.download,
   });
-  return {upgrade, state, fake, calls, r, root, old: path.join(root, old), newPython, global, OFFERED_KEY, installedNew};
+  return {upgrade, state, fake, calls, r, root, workspaceState: context.workspaceState, old: path.join(root, old), newPython, global, OFFERED_KEY, installedNew};
 }
 
 const snapshot = async directory => {
@@ -201,6 +202,25 @@ const snapshot = async directory => {
   }
   return files;
 };
+
+test('startup leaves a custom interpreter to notebook discovery but still upgrades managed paths', async t => {
+  const f = await upgradeFlow(t);
+  f.state.config.pythonPath = '/custom/bin/python';
+  await f.upgrade.offer();
+  assert.deepEqual(f.state.infos, []);
+  assert.equal(f.global.has(f.OFFERED_KEY), false);
+  f.state.config.pythonPath = path.join(f.old, 'bin/python');
+  await f.upgrade.offer();
+  assert.equal(f.state.infos.length, 1);
+});
+
+test('a remembered custom environment defers startup setup to notebook discovery', async t => {
+  const f = await upgradeFlow(t);
+  f.fake.workspace.workspaceFolders = [{uri: file('/work')}, {uri: file('/second')}];
+  f.workspaceState.set('environment:file:///work', {python: '/custom/bin/python'});
+  await f.upgrade.offer();
+  assert.deepEqual(f.state.infos, []);
+});
 
 test('the startup offer asks once per version, and nothing is downloaded without the click', async t => {
   const f = await upgradeFlow(t);

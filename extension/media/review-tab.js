@@ -29,14 +29,14 @@
   const account = document.createElement('div');
   account.className = 'gimle-account';
   account.innerHTML = '<button class="secondary" data-gimle>Sign in with Gimle</button>' +
-    '<div class="gimle-options" hidden>' +
+    '<div class="gimle-options" hidden><strong></strong>' +
     '<a href="https://app.gimlelabs.com/account/odin">Odin Prover ↗</a>' +
     '<a href="https://app.gimlelabs.com/account/glitnir">Glitnir Verify ↗</a>' +
-    '<p class="muted" data-worker-status role="status"></p>' +
-    '<a hidden href="https://app.gimlelabs.com/account/setup/verify">Connect a worker ↗</a>' +
-    '<button class="secondary" data-gimle-disconnect>Disconnect window</button></div>' +
+    '<div class="gimle-workers"><p class="muted" data-worker-status role="status"></p>' +
+    '<a hidden href="https://app.gimlelabs.com/account/setup/verify">Connect a worker ↗</a></div>' +
+    '<button class="secondary" data-gimle-disconnect aria-label="Disconnect this window only">Disconnect</button></div>' +
     '<span role="alert" hidden></span>';
-  document.querySelector('.header-status-row').append(account);
+  document.querySelector('.bar-right').append(account);
   const connect = account.querySelector('[data-gimle]');
   const options = account.querySelector('.gimle-options');
   const accountError = account.querySelector('[role=alert]');
@@ -59,11 +59,12 @@
   }
   function setLogin(name) {
     login = name;
+    options.querySelector('strong').textContent = login ? 'Signed in as @' + login : '';
     connect.textContent = login ? login + ' ⌄' : 'Sign in with Gimle';
     connect.disabled = false;
     closeOptions();
     if (login) {
-      options.querySelector('[data-gimle-disconnect]').title = 'Leave the Gimle CLI and saved credentials unchanged';
+      options.querySelector('[data-gimle-disconnect]').title = 'Disconnect this window only. Leave the Gimle CLI and saved credentials unchanged';
     }
     if (model && find('[data-odin-open]')) {
       showOdin();

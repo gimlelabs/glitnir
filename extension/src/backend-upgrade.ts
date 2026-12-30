@@ -6,7 +6,7 @@ import {BackendDescriptor, backendDescriptor, backendStore} from './backend-inst
 import {InstalledPackage, ProviderReport, VerifiedInstall} from './extension-packages';
 import {knownPackage} from './known-packages';
 import {fetchPlugin, fetchRelease, normalizedName, PluginPin, pluginPins, ReleaseFetch, ReleasePlugin} from './release-assets';
-import {githubToken, openSetupGuide, Override, PreparedUpgrade} from './setup';
+import {githubToken, managedBackendSha, openSetupGuide, Override, PreparedUpgrade} from './setup';
 
 /** A complete managed backend environment: its directory is named by the wheel digest its marker records. */
 export interface ManagedBackend {sha256: string; directory: string; python: string; created: number}
@@ -165,7 +165,16 @@ export class BackendUpgrade {
     const enabled = vscode.workspace.getConfiguration('glitnir').get<boolean>('offerBackendUpdate', true) !== false;
     const offered = this.context.globalState.get<string>(OFFERED_KEY);
     if (!enabled || offered === this.version) return;
-    const state = await upgradeState(this.store(), d.sha256);
+    // A custom interpreter is checked on notebook open. Never run it at startup.
+    const folders = vscode.workspace.workspaceFolders ?? [];
+    const scopes = folders.length ? folders.map(folder => folder.uri) : [undefined];
+    const store = this.store();
+    if (scopes.some(scope => {
+      const configured = vscode.workspace.getConfiguration('glitnir', scope).get<string>('pythonPath', '');
+      const python = configured || (scope && this.context.workspaceState.get<{python: string}>(`environment:${scope.toString()}`)?.python);
+      return python && !managedBackendSha(python, store);
+    })) return;
+    const state = await upgradeState(store, d.sha256);
     if (!shouldOffer({enabled, offered, version: this.version, supported: this.supported() && vscode.workspace.isTrusted, state})) return;
     await this.context.globalState.update(OFFERED_KEY, this.version);
     const choice = await vscode.window.showInformationMessage(`Glitnir was updated to ${this.version}. Set up its backend?`, SET_UP);

@@ -14,6 +14,7 @@ test('review queue distinguishes unverified provenance from a missing comparison
     claim.current = null;
     claim.input_verification_message = 'Lake build-input provenance is unverified; captured bytes match.';
   }
+  snapshot.project_claims[0].axioms = [];
   const window = await renderSnapshot(snapshot);
   try {
     const d = window.document;
@@ -22,8 +23,23 @@ test('review queue distinguishes unverified provenance from a missing comparison
     const badges = [...d.querySelectorAll('#doc .project-claim .claim-head')].map(header =>
       [...header.querySelectorAll('.pill')].map(pill => pill.textContent));
     assert.deepEqual(badges, [['Kernel checked', 'Inputs unverified'], ['Contains sorry', 'Inputs unverified']]);
-    const inputs = () => [...d.querySelectorAll('#insp .focus dt')].find(term => term.textContent === 'inputs')?.nextElementSibling.textContent;
-    assert.equal(inputs(), 'unverified');
+    const inspector = d.querySelector('.inspector');
+    assert.equal(inspector.textContent.match(/inputs unverified/gi)?.length, 1);
+    assert.equal(d.querySelector('#insp-sub .pill[data-tone="amber"]').textContent, 'Inputs unverified');
+    assert.equal(inspector.querySelector('.goal-section + .insp-section p').textContent, 'None');
+    const result = inspector.querySelector('#insp-sub .pill');
+    assert.equal(result.textContent, 'Kernel checked');
+    assert.equal(result.dataset.tone, 'green');
+    assert.doesNotMatch(d.querySelector('#insp').textContent, /source and dependencies/);
+    const info = inspector.querySelector('#insp-sub button[aria-describedby]');
+    assert.equal(info.textContent, 'i');
+    const tip = d.getElementById(info.getAttribute('aria-describedby'));
+    assert.ok(tip.hidden);
+    assert.match(tip.textContent, /source and dependencies/);
+    info.focus();
+    assert.equal(tip.hidden, false);
+    info.blur();
+    assert.ok(tip.hidden);
     const lastCheck = d.querySelector('#subline [aria-label="Last check"]');
     const verification = d.querySelector('#subline [aria-label="Current inputs"]');
     assert.match(lastCheck?.textContent || '', /Last check.*1 kernel checked/);
@@ -32,9 +48,13 @@ test('review queue distinguishes unverified provenance from a missing comparison
     assert.doesNotMatch(verification.textContent,/2 unverified/);
     assert.ok(d.querySelectorAll('#doc .pill').length > 0);
     assert.match(d.getElementById('doc').textContent, /Inputs unverified/);
+    snapshot.project_claims[0].not_rechecked = true;
+    await window.glitnirPoll();
+    assert.match(d.querySelector('#insp-sub').textContent, /Saved result.*not rechecked/);
+    delete snapshot.project_claims[0].not_rechecked;
     for (const claim of snapshot.project_claims) delete claim.input_verification_message;
     await window.glitnirPoll();
-    assert.equal(inputs(), 'not compared');
+    assert.match(d.querySelector('#insp-sub').textContent, /not compared/);
     assert.deepEqual(reasons(), ['Not compared', 'Not compared · Contains sorry']);
     assert.deepEqual(window.glitnirWorkbench.UI.data.project_claims.map(claim => claim.status), ['checked', 'admitted']);
   } finally {window.close();}
@@ -1651,8 +1671,12 @@ for (const browser of [false, true]) test(`Source returns to the exact document 
     ]};
   const window = await renderSnapshot(snapshot, {browser});
   const d = window.document;
-  let scrolled;
-  window.HTMLElement.prototype.scrollIntoView = function() { scrolled = this; };
+  let scrolled, behavior;
+  // VS Code handles fragments at window level even when default is prevented.
+  if (!browser) window.addEventListener('click', event => {
+    if (event.target.closest('a[href="#doc"]')) d.getElementById('doc').scrollIntoView({});
+  });
+  window.HTMLElement.prototype.scrollIntoView = function(options) { scrolled = this; behavior = options.behavior; };
   try {
     const second = () => [...d.querySelectorAll('.definition')].find(el => el.textContent.includes('second'));
     second().querySelector('.lines').click();
@@ -1674,6 +1698,7 @@ for (const browser of [false, true]) test(`Source returns to the exact document 
     assert.ok(scrolled.classList.contains('prose'));
     d.querySelector('[data-mode="source"]').click();
     d.querySelector('#source-L9 [data-act="document-line"]').click();
+    assert.equal(behavior, 'instant', 'finish scrolling before a background render replaces the target');
     assert.equal(scrolled.id, 'cell-done');
     assert.equal(d.activeElement, scrolled);
     second().querySelector('.lines').click();
@@ -1818,7 +1843,7 @@ test('reading cards show mathematics once and fold exact statement with proof', 
     assert.doesNotMatch(definition.querySelector('.card-body').textContent, /energy/);
     const example = d.querySelector('.card-example');
     assert.match(example.querySelector('.card-notice').textContent, /Unfinished/);
-    assert.match(example.querySelector('summary').textContent, /Lean source & proof/);
+    assert.match(example.querySelector('summary').textContent, /Show proof/);
     const source = d.querySelector('.claim details.def-lean');
     assert.ok(source && !source.open);
     assert.equal(source.querySelector('pre').textContent, theorem);
@@ -2423,7 +2448,13 @@ test('Check saves a dirty notebook before posting its new digest and loose files
     assert.equal(window.document.getElementById('inspect-project').hidden, true);
     window.dispatchEvent(new window.MessageEvent('message', {data: {type: 'editorState', dirty: true}}));
     button.click();
+    assert.equal(button.getAttribute('aria-busy'), 'true');
+    assert.equal(button.textContent, 'Check');
+    assert.equal(button.getAttribute('aria-label'), 'Checking…');
     await new Promise(resolve => setTimeout(resolve, 30));
+    assert.equal(button.textContent, 'Check');
+    assert.ok(!button.hasAttribute('aria-busy'));
+    assert.ok(!button.hasAttribute('aria-label'));
     const actions = messages.filter(message => message.type === 'prepareCheck' || message.path === '/api/project/check');
     assert.deepEqual(actions.map(message => message.type), ['prepareCheck', 'request']);
     assert.deepEqual(JSON.parse(actions[1].body), {sha256: savedDigest});
@@ -3437,12 +3468,14 @@ test('routine explainers live behind focusable help icons', async () => {
     assert.equal(d.querySelector('#insp .insp-check > .small'), null);
     const proof = d.querySelector('#insp .goal-section');
     assert.ok(d.querySelector('#insp .focus').compareDocumentPosition(proof) & window.Node.DOCUMENT_POSITION_FOLLOWING);
-    assert.equal(proof.nextElementSibling.querySelector('h5').textContent, 'Assumptions from the last check');
+    assert.equal(proof.nextElementSibling.querySelector('h5').textContent, 'Axioms used');
+    assert.match(proof.nextElementSibling.textContent, /last check/);
     const actions = d.getElementById('insp').lastElementChild;
     assert.deepEqual([...actions.querySelectorAll('[data-act]')].map(button => button.dataset.act), ['check-through']);
     assert.equal(proof.querySelector(':scope > [data-act="goal"]').textContent, 'Show proof steps');
     assert.match(proof.querySelector('[role="tooltip"]').textContent, /See what Lean still needs to prove/);
-    assert.equal(d.querySelector('#insp .goal-section > p'), null, 'proof help stays in the tooltip');
+    assert.equal(proof.querySelector('.goal-intro'), null);
+    assert.match(proof.querySelector('[role="tooltip"]').textContent, /before and after each tactic/);
     assert.ok(d.querySelector('#insp [data-act="check-through"]'));
   } finally { window.close(); }
 });
@@ -3468,6 +3501,7 @@ test('project claims drive the inspector, summary, contents, chips, keys, sectio
     assert.equal(d.querySelector('[data-claim="Demo.k_pos"] .claim').dataset.selected, 'true');
     d.body.dispatchEvent(new window.KeyboardEvent('keydown', {key: 'j', bubbles: true}));
     assert.equal(d.getElementById('insp-title').textContent, 'floor');
+    assert.match(d.querySelector('#insp .axiom-warning').textContent, /depends on sorry/);
     assert.equal(d.querySelector('#insp-sub .pill').dataset.tone, 'amber');
     assert.match(d.querySelector('#insp-sub .pill').textContent, /out of date/);
     assert.equal(d.querySelector('[data-claim="Demo.floor"] .claim').dataset.selected, 'true');
@@ -3685,6 +3719,7 @@ test('saving an observation remains visible and cannot be cancelled from the pre
     d.querySelector('#insp [data-act="goal"]').click();
     await new Promise(resolve => setTimeout(resolve, 30));
     assert.match(d.querySelector('#run-activity .proof-progress-title').textContent, /Saving proof observation/);
+    assert.equal(d.querySelector('#insp .goal-progress').textContent, 'Saving…');
     assert.equal(d.querySelector('#run-activity [data-act="goal-cancel"]').disabled, true);
     assert.equal(messages.filter(message => message.path === '/api/proof/start').length, 0);
   } finally { window.close(); }
@@ -3725,6 +3760,28 @@ test('unverified proof inputs label goals as historical and disable tactic edits
   } finally { window.close(); }
 });
 
+test('Show proof steps replaces an obsolete recorder only for the same saved source', async () => {
+  for (const same of [true, false]) {
+    const snapshot = projectNotebook();
+    const old = goalTrace(same ? snapshot.sha256 : 'f'.repeat(64), {saved: true, nodes: [],
+      freshness: {status: 'stale', reason: 'recorder_changed', message: 'The proof recorder changed.'}});
+    let starts = 0;
+    const window = await renderSnapshot(snapshot, {onProof: message => {
+      if (message.path !== '/api/proof/start') return old;
+      starts++;
+      return goalTrace(snapshot.sha256, {id: 'replacement'});
+    }});
+    try {
+      const d = window.document;
+      assert.equal(starts, 0);
+      d.querySelector('#insp [data-act="goal"]').click();
+      await new Promise(resolve => setTimeout(resolve, 40));
+      assert.equal(starts, same ? 1 : 0);
+      assert.equal(Boolean(d.querySelector('#insp .goal-results')), same);
+    } finally { window.close(); }
+  }
+});
+
 test('proof input comparison polls without starting another observation', async () => {
   const snapshot = projectNotebook();
   const messages = [];
@@ -3757,6 +3814,7 @@ test('stopping while the initial trace read is pending never displays its result
     const d = window.document;
     d.querySelector('#insp [data-act="goal"]').click();
     await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(d.querySelector('#insp .goal-progress').textContent, 'Loading…');
     d.querySelector('#run-activity [data-act="goal-cancel"]').click();
     releaseRead(goalTrace(snapshot.sha256));
     await new Promise(resolve => setTimeout(resolve, 30));
@@ -3875,7 +3933,7 @@ test('the inspector shows a claim’s proof goals at each tactic step as a histo
     assert.equal(insp.querySelector('.goal-complete').dataset.tone, 'green');
     assert.equal(insp.querySelector('.goal-full-tactic code').textContent, 'norm_num');
     assert.match(insp.querySelector('.goal-messages').textContent, /unused variable/);
-    assert.match(insp.querySelector('.goal-recording').textContent, /Recorded from a captured snapshot with Lean 4\.35\.0/);
+    assert.match(insp.querySelector('#help-proof-goals').textContent, /Recorded from a captured snapshot with Lean 4\.35\.0/);
     assert.equal(insp.querySelector('.goal-results details'), null, 'proof details are visible without opening folds');
     const refresh = insp.querySelector('.goal-heading [data-act="goal"]');
     assert.equal(refresh.textContent, 'Refresh');
@@ -3921,8 +3979,11 @@ test('refreshing Inspector goals keeps the previous step visible until new goals
     const picker = insp.querySelector('[data-act="goal-picker"]');
     await window.glitnirPoll();
     assert.equal(insp.querySelector('[data-act="goal-picker"]'), picker);
-    click('goal-cancel'); await settle(820);
+    click('goal-cancel');
+    assert.equal(insp.querySelector('.goal-progress').textContent, 'Cancelling…');
+    await settle(820);
     assert.equal(heading(), 'Goals after step 1');
+    assert.equal(insp.querySelector('.goal-progress'), null);
     assert.match(insp.querySelector('.goal-note').textContent, /cancelled/);
     assert.equal(requests.filter(path => path === '/api/proof/start').length, 1);
     assert.equal(insp.querySelector('[data-act="goal-edit"]'), null, 'the server no longer has the previous recording for exact editing');
@@ -4847,7 +4908,9 @@ test('a claim card, the inspector and r check the saved file through that claim'
     assert.equal(button.textContent.trim(), 'Check lines 1–17');
     assert.equal(button.dataset.line, '17');
     assert.match(d.querySelector('#insp .insp-check').textContent, /Later claims keep their previous results/);
-    button.click(); await settle(30);
+    button.click();
+    assert.equal(d.querySelector('#insp [data-act="check-through"]').getAttribute('aria-busy'), 'true');
+    await settle(30);
     assert.deepEqual(checks(), [{sha256, through_line: 17}]);
     assert.equal($('insp-title').textContent, 'floor', 'the claim checked through is selected');
     const inspector = d.querySelector('#insp .insp-check [data-act="check-through"]');
@@ -4907,7 +4970,7 @@ test('after a check through a claim, later claims say they were not rechecked', 
     assert.equal($('project-check').querySelector('.checked-kernel pre').textContent, 'LT.lt 0 Demo.k');
     assert.deepEqual([...d.querySelectorAll('.proof-section .section-statuses .pill')].map(p => p.textContent), ['1 Kernel checked', '1 Contains sorry', '1 Not rechecked']);
     floor.querySelector('.doc-line').click();
-    assert.match($('insp').textContent, /current · not rechecked by the last check/);
+    assert.match($('insp-sub').textContent, /current · not rechecked by the last check/);
     $('export-html').click(); await settle(80);
     const exported = messages.find(m => m.type === 'export');
     assert.match(exported.body, /The last check covered lines 1–14 only, on request/);
@@ -5165,12 +5228,58 @@ test('unverified input provenance is named on cards, summaries and proof graphs'
   try {
     const card = window.document.querySelector(`[data-claim="${saved.name}"]`);
     assert.match(card.textContent, /Inputs unverified/);
-    assert.match(card.textContent, /Build-input provenance is unavailable <unsafe>/);
-    assert.equal(card.querySelector('unsafe'), null, 'the explanation is escaped');
+    const reason = window.document.getElementById('input-verification-reason');
+    assert.match(reason.textContent, /Build-input provenance is unavailable <unsafe>/);
+    assert.equal(reason.querySelector('unsafe'), null, 'the explanation is escaped');
     assert.match(window.document.getElementById('subline').textContent, /1 unverified/i);
     assert.doesNotMatch(card.textContent, /another Lake project/);
     const graph = window.glitnirWorkbench.claimGraphModel(snapshot);
     assert.match(window.glitnirWorkbench.graphStatusHTML(graph.byId.get(`local:${saved.name}`), true), /Inputs unverified/);
+  } finally { window.close(); }
+});
+
+test('proof disclosure stays open and unverified cards stay stable during polling', async () => {
+  const snapshot = projectNotebook();
+  const reason = 'Lake build history unavailable.';
+  for (const claim of snapshot.project_claims) {
+    claim.current = null;
+    claim.input_verification_message = reason;
+  }
+  const window = await renderSnapshot(snapshot);
+  try {
+    const d = window.document;
+    const card = () => d.querySelector('#doc .project-claim');
+    const proof = () => card().querySelector('.card-source details');
+    const summary = proof().querySelector('summary');
+    const styles = d.createElement('style');
+    styles.textContent = readFileSync(path.resolve(__dirname, '../../dist/media/cards.css'), 'utf8');
+    d.head.append(styles);
+    const visible = () => [...proof().querySelectorAll('.show-proof,.hide-proof')]
+      .filter(el => window.getComputedStyle(el).display !== 'none').map(el => el.textContent);
+    assert.deepEqual(visible(), ['Show proof']);
+    assert.match(summary.textContent, /4 lines/);
+    summary.click();
+    assert.ok(proof().open);
+    const original = card().textContent;
+    const detail = d.getElementById('input-verification-reason');
+    assert.equal(detail.textContent, reason);
+    snapshot.preview.freshness = {status: 'checking', message: 'Checking freshness in the background.'};
+    for (const claim of snapshot.project_claims) claim.input_verification_message = snapshot.preview.freshness.message;
+    await window.glitnirPoll();
+    assert.equal(card().textContent, original);
+    assert.ok(proof().open);
+    assert.doesNotMatch(detail.textContent, /Lake build history/);
+    snapshot.preview.freshness = {status: 'compared', message: 'Comparison completed.'};
+    for (const claim of snapshot.project_claims) claim.input_verification_message = reason;
+    await window.glitnirPoll();
+    assert.equal(card().textContent, original);
+    assert.equal(detail.textContent, reason);
+    assert.deepEqual(visible(), ['Hide proof']);
+    proof().querySelector('summary').click();
+    assert.equal(proof().open, false);
+    snapshot.project_claims[0].current = false;
+    await window.glitnirPoll();
+    assert.match(card().textContent, /Out of date/);
   } finally { window.close(); }
 });
 
@@ -5333,6 +5442,30 @@ test('the contents keep long claim names inside the rail and their status dots i
   assert.match(css, /\.rail\{[^}]*padding:18px 14px 18px 14px;/, 'the same space on both sides of the contents');
 });
 
+test('reading mode hides review navigation across polls and restores the current item', async () => {
+  const snapshot = projectNotebook({current: false});
+  const w = await renderSnapshot(snapshot);
+  try {
+    const d = w.document;
+    const style = d.createElement('style');
+    style.textContent = readFileSync(path.resolve(__dirname, '../media/preview.css'), 'utf8');
+    d.head.append(style);
+    w.HTMLElement.prototype.scrollIntoView = () => {};
+    const bar = d.querySelector('.live-bar');
+    const toggle = d.getElementById('reading-mode');
+    const position = d.getElementById('review-position');
+    d.getElementById('next-unresolved').click();
+    assert.equal(position.textContent, 'Item 1 of 1');
+    toggle.click();
+    assert.equal(w.getComputedStyle(bar).display, 'none');
+    await w.glitnirPoll();
+    assert.equal(w.getComputedStyle(bar).display, 'none');
+    toggle.click();
+    assert.notEqual(w.getComputedStyle(bar).display, 'none');
+    assert.equal(position.textContent, 'Item 1 of 1');
+  } finally { w.close(); }
+});
+
 test('n and p step through the project claims that need attention, and steps in Proof steps', async () => {
   const sha = 'a'.repeat(64);
   const names = ['fine', 'stale', 'sorry', 'axioms', 'carried', 'later'];
@@ -5446,7 +5579,7 @@ test('saved results shown as recorded get their own banner state and never read 
     assert.deepEqual([card.querySelector('.pill').textContent, card.querySelector('.pill').dataset.tone], ['As recorded', 'muted']);
     assert.equal(window.document.querySelector('[data-act="evidence-run"], [data-act="check-through"]'), null);
     assert.doesNotMatch($('doc').textContent, /\bCurrent\b|Out of date/);
-    assert.match($('insp').textContent, /as recorded/);
+    assert.match($('insp-sub').textContent, /as recorded/);
     assert.doesNotMatch($('insp').textContent, /\bcurrent\b/);
     // Each current-as-recorded claim says so: card, inspector and contents.
     const claimCard = window.document.querySelector('#doc .project-claim .claim');
@@ -6966,6 +7099,10 @@ test('check progress separates target, stage and elapsed time without inventing 
     w.glitnirWorkbench.UI.checkTiming={sha:snapshot.sha256,through:14,started:74000};
     await w.glitnirPoll();
     assert.equal(d.querySelector('.check-progress-title').textContent,'Checking up to Demo.k_pos');
+    const range = () => d.querySelector('#insp [data-act="check-through"]');
+    assert.equal(range().getAttribute('aria-busy'), 'true');
+    assert.match(range().textContent, /Checking lines 1–14/);
+    assert.equal(d.getElementById('check-project').getAttribute('aria-busy'), 'true');
     const inspect = () => d.querySelector('#insp [data-act="goal"]');
     assert.equal(inspect().disabled,true,'inspection is disabled while a check is running');
     assert.equal(d.querySelector('.check-progress-stage').textContent,'Inspecting project dependencies…');
@@ -6980,8 +7117,48 @@ test('check progress separates target, stage and elapsed time without inventing 
     snapshot.preview.check={status:'unavailable',source_sha256:snapshot.sha256,message:'Stopped',theorems:[]};
     await w.glitnirPoll();
     assert.equal(w.glitnirWorkbench.UI.checkTiming,null);
+    assert.equal(range().hasAttribute('aria-busy'), false);
+    assert.equal(d.getElementById('check-project').textContent, 'Check');
     assert.equal(inspect().disabled,false,'inspection returns after the check stops');
   } finally {w.close();}
+});
+
+test('a check through the last declaration keeps its spinner on that claim only', async () => {
+  const snapshot = projectNotebook();
+  snapshot.cells.pop();
+  const w = await renderSnapshot(snapshot, {browser: (url, options) => {
+    if (url === '/api/project/check' && options?.method === 'POST') {
+      snapshot.preview.check = {status:'running', source_sha256:snapshot.sha256, message:'Checking saved file', theorems:[]};
+      return {ok:true, json:async () => ({queued:[]})};
+    }
+    return {ok:true, json:async () => snapshot};
+  }});
+  try {
+    const d = w.document;
+    const range = () => d.querySelector('#insp [data-act="check-through"]');
+    d.querySelector('[data-claim="Demo.floor"] article').click();
+    range().click();
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.equal(range().getAttribute('aria-busy'), 'true');
+    d.querySelector('[data-claim="Demo.k_pos"] article').click();
+    assert.equal(range().disabled, true);
+    assert.equal(range().hasAttribute('aria-busy'), false);
+  } finally { w.close(); }
+});
+
+test('a pending range check does not follow the line number into edited source', async () => {
+  const snapshot = projectNotebook();
+  let release;
+  const w = await renderSnapshot(snapshot, {browser: (url, options) => options?.method === 'POST' && url === '/api/project/check'
+    ? new Promise(resolve => { release = resolve; }) : {ok:true, json:async () => snapshot}});
+  try {
+    const range = () => w.document.querySelector('#insp [data-act="check-through"]');
+    range().click();
+    assert.equal(range().getAttribute('aria-busy'), 'true');
+    snapshot.sha256 = 'f'.repeat(64);
+    await w.glitnirPoll();
+    assert.equal(range().hasAttribute('aria-busy'), false);
+  } finally { if (release) release({ok:true,json:async()=>({})}); w.close(); }
 });
 
 test('an old poll cannot erase elapsed timing while a check request is pending', async () => {
@@ -7029,6 +7206,54 @@ test('check timing survives an old poll resolving after the start request succee
   }
 });
 
+test('proof progress and unchanged notebook polls keep the reading surface mounted', async () => {
+  const snapshot = projectNotebook();
+  snapshot.preview.freshness = {status: 'checking'};
+  snapshot.lean_job = {kind: 'proof', same_process: true, id: 'existing'};
+  let pollProof, interval;
+  const trace = {status: 'running', id: 'existing', source_sha256: snapshot.sha256, nodes: [], message: 'Preparing'};
+  const w = await renderSnapshot(snapshot, {
+    onPoll: (_, delay) => { interval = delay; },
+    onWindow: window => {
+      const schedule = window.setTimeout.bind(window);
+      window.setTimeout = (fn, delay) => delay === 750 ? (pollProof = fn, 0) : schedule(fn, delay);
+    },
+    onProof: () => trace,
+  });
+  const d = w.document;
+  try {
+    d.querySelector('#insp [data-act="goal"]').click();
+    await new Promise(resolve => setTimeout(resolve, 30));
+    const card = d.querySelector('#doc .project-claim');
+    const cancel = d.querySelector('#run-activity [data-act="goal-cancel"]');
+    cancel.focus();
+    trace.message = 'Recording <tactics>';
+    await pollProof();
+    assert.ok(card.isConnected);
+    assert.equal(d.activeElement, cancel);
+    assert.equal(d.querySelector('.proof-progress-stage').textContent, 'Recording <tactics>…');
+    await w.glitnirPoll();
+    assert.ok(card.isConnected);
+    assert.equal(interval, 4000);
+    w.glitnirWorkbench.UI.drawings.retry = {error: 'Busy', transient: true};
+    await w.glitnirPoll();
+    assert.equal(w.glitnirWorkbench.UI.drawings.retry, undefined);
+    const retried = d.querySelector('#doc .project-claim');
+    snapshot.project_claims[0].current = false;
+    await w.glitnirPoll();
+    assert.ok(!retried.isConnected, 'changed evidence must render even with an unchanged source hash');
+    trace.status = 'saving';
+    await pollProof();
+    assert.ok(d.querySelector('#run-activity [data-act="goal-cancel"]').disabled);
+    trace.status = 'cancelled';
+    snapshot.lean_job = null;
+    await pollProof();
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.equal(w.glitnirWorkbench.UI.data.lean_job, null);
+    assert.match(d.querySelector('#insp').textContent, /Recording cancelled/);
+  } finally { w.close(); }
+});
+
 test('refreshing proof goals shows activity and disables competing checks', async () => {
   const snapshot=projectNotebook();
   snapshot.preview.freshness = {status: 'checking'};
@@ -7043,7 +7268,12 @@ test('refreshing proof goals shows activity and disables competing checks', asyn
   const d=w.document, settle=()=>new Promise(r=>setTimeout(r,30));
   try {
     d.querySelector('#insp [data-act="goal"]').click(); await settle();
-    d.querySelector('#insp [data-act="goal"]').click(); await settle();
+    d.querySelector('#insp [data-act="goal"]').click();
+    assert.equal(d.querySelector('#insp .goal-progress').textContent, 'Refreshing…');
+    await settle();
+    const progress = d.querySelector('#insp .goal-heading .goal-progress');
+    assert.equal(progress.textContent, 'Refreshing…');
+    assert.ok(progress.querySelector('.check-progress-indicator'));
     assert.match(d.querySelector('#run-activity .proof-progress-title').textContent,/Refreshing proof goals/);
     assert.equal(d.getElementById('live-status').hidden, true);
     assert.match(d.getElementById('freshness-detail').textContent, /Checking freshness/);
@@ -7051,10 +7281,14 @@ test('refreshing proof goals shows activity and disables competing checks', asyn
     assert.match(d.querySelector('#run-activity .proof-progress-stage').textContent,/Recording saved tactic goals/);
     assert.equal(d.querySelector('#insp [data-act="check-through"]').disabled,true);
     assert.equal(d.getElementById('check-project').disabled,true);
+    assert.equal(d.getElementById('check-project').hasAttribute('aria-busy'),false);
+    assert.equal(d.querySelector('#insp [data-act="check-through"]').hasAttribute('aria-busy'),false);
     assert.equal(d.querySelector('#insp [data-act="goal"]'),null);
     assert.ok(d.querySelector('#run-activity .proof-progress [data-act="goal-cancel"]'));
     trace = goalTrace(snapshot.sha256, {id: 'refreshing'});
     await pollProof();
+    assert.equal(d.querySelector('#insp .goal-progress'), null);
+    assert.ok(d.querySelector('#insp [data-refresh]'));
     assert.equal(d.getElementById('live-status').hidden, false);
     assert.equal(d.getElementById('freshness-detail').hidden, true);
   } finally {w.close();}
@@ -7200,6 +7434,7 @@ test('proof progress stays in the header across Notebook, Source and Explore', a
   try {
     const d=w.document;
     d.querySelector('#insp [data-act="goal"]').click();await new Promise(r=>setTimeout(r,30));
+    assert.equal(d.querySelector('#insp .goal-progress').textContent, 'Recording…');
     for(const mode of ['doc','source','graph']) {
       d.querySelector(`[data-mode="${mode}"]`).click();
       assert.equal(d.getElementById('run-activity').hidden,false);
@@ -7246,7 +7481,7 @@ test('inference bars follow distinct goal identities and select the recorded bra
 
 test('proof steps show the full tactic and compact recording details without folds', async () => {
   const snapshot=projectNotebook();
-  const trace=goalTrace(snapshot.sha256);
+  const trace=goalTrace(snapshot.sha256, {saved:true});
   trace.nodes[0].text='exact AIFSafety.Cells.Bin3.Slab100.drift_in_mesh';
   const w=await renderSnapshot(snapshot,{onProof:()=>trace});
   try {
@@ -7259,7 +7494,8 @@ test('proof steps show the full tactic and compact recording details without fol
     assert.equal(step.querySelector('.source-link').getAttribute('href'),'#source-L13');
     assert.equal(d.querySelector('[data-act="goal-picker"] option:checked').textContent,'Step 1 of 3 · exact');
     assert.equal(step.querySelector('.goal-full-tactic code').textContent,trace.nodes[0].text);
-    assert.equal(d.querySelector('.goal-recording').textContent,'Recorded from a captured snapshot with Lean 4.35.0');
+    assert.equal(d.querySelector('#insp .goal-recording, #insp .goal-note'), null);
+    assert.match(d.querySelector('#help-proof-goals[hidden]').textContent, /Recorded from a captured snapshot with Lean 4\.35\.0/);
     const tactic=step.querySelector('.goal-full-tactic');tactic.focus();
     await w.glitnirPoll();
     const refreshed=d.querySelector('.goal-full-tactic');
@@ -9346,6 +9582,9 @@ test('Gimle menu checks worker availability and links to setup only when offline
     connectGimle(w);
     w.glitnirHost.odinRun=async action=>{assert.equal(action,'workers');return state;};
     const menu=d.querySelector('[data-gimle]');
+    assert.equal(menu.closest('.gimle-account'), d.querySelector('.bar-right').lastElementChild);
+    assert.equal(d.querySelector('.gimle-options strong').textContent, 'Signed in as @reader');
+    assert.equal(d.querySelector('[data-gimle-disconnect]').textContent,'Disconnect');
     menu.click();
     await new Promise(resolve=>setTimeout(resolve,20));
     const setup=d.querySelector('.gimle-options a[href*="/account/setup/verify"]');
@@ -9672,4 +9911,21 @@ test('Source reveals a fresh range once, preserves manual folds and rebinds same
     await w.glitnirPoll();
     assert.equal(d.getElementById('source-L12').dataset.tone, undefined);
   } finally { w.close(); }
+});
+
+test('proof completion waits immediately for an update when the service supports it', async () => {
+  const snapshot = projectNotebook(), paths = [];
+  const trace = goalTrace(snapshot.sha256);
+  const window = await renderSnapshot(snapshot, {onProof: message => {
+    paths.push(message.path);
+    if (paths.length === 1) return {...trace, wait_for_update: true, nodes: [], freshness: {status: 'checking'}};
+    return trace;
+  }});
+  try {
+    const d = window.document;
+    d.querySelector('#insp [data-act="goal"]').click();
+    await new Promise(resolve => setTimeout(resolve, 200));
+    assert.deepEqual(paths, ['/api/proof/trace', '/api/proof/trace?wait=1']);
+    assert.ok(d.querySelector('#insp .goal-results'));
+  } finally { window.close(); }
 });

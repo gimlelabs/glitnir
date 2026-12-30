@@ -47,6 +47,26 @@
 .card-source { border-top: 1px solid var(--card-border); padding: 0 var(--card-padding); }
 .card-source .def-lean > summary { padding: 8px 0; color: var(--card-accent); font: 500 11px/1.6 var(--sans); }
 .card-source .def-lean[open] > summary { border-bottom: 1px solid var(--rule); margin-bottom: 8px; }
+.card-source .proof-fold > summary {
+  align-items: center;
+  font: 600 13px/1.5 var(--sans);
+  padding: 10px var(--card-padding);
+  margin-inline: calc(-1 * var(--card-padding));
+  border-radius: 0 0 6px 6px;
+}
+.card-source .proof-fold > summary:hover, .card-source .proof-fold > summary:focus-visible { background: var(--card-tint); color: var(--card-accent); }
+.card-source .proof-fold > summary::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border: solid currentColor;
+  border-width: 2px 2px 0 0;
+  transform: rotate(45deg);
+  margin: 0 4px 0 1px;
+}
+.card-source .proof-fold[open] > summary::before { transform: rotate(135deg); }
+.proof-fold:not([open]) > summary .hide-proof, .proof-fold[open] > summary .show-proof { display: none; }
+.proof-fold .proof-lines { margin-left: auto; font-size: 12px; font-weight: 400; color: var(--muted); }
 .card-source .def-lean > pre { margin: 0 0 12px; }
 .def-body p { font: 400 17px/1.75 var(--sans); margin: 4px 0 12px; }
 .def-body code { font-size: .85em; background: var(--sunk); padding: 1px 4px; border-radius: 3px; }

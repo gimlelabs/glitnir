@@ -105,6 +105,7 @@ body.glitnir-linked-view #review-changes { display:none }
 .health-scroll :is(.health-stale,.health-inputs,.health-partial,.health-missing) { color:var(--amber) }
 
 /* Saved notebook review */
+.app:has(#workspace.reading-mode) .live-bar { display:none }
 body[data-view="review"] :is(.review-nav,.live-bar,.live-follow-control,.notebook-preferences) { display:none }
 #review-progress:empty, #review-progress:has(+ #review-tab[hidden]) { display:none }
 #review-progress { color:var(--muted); font-size:13px; margin-block:8px }
@@ -148,8 +149,17 @@ body[data-view="review"] :is(.review-nav,.live-bar,.live-follow-control,.noteboo
 .odin-recent .notebook-link { margin-left:8px; color:var(--blue); font-size:11px }
 .gimle-options p { margin:2px 6px; font-size:12px }
 .gimle-options a[hidden] { display:none }
-.gimle-account { position:relative; margin-inline-start:auto }
-.gimle-account button.secondary { font-size:11px; padding:3px 7px; max-width:15rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.gimle-account { position:relative; min-width:0; max-width:100% }
+.gimle-options strong { display:block; padding:4px 6px 6px }
+.gimle-workers { border-block:1px solid var(--border); margin-top:4px; padding-block:6px }
+@media (min-width:1051px) and (max-width:1350px) {
+  .bar:has(.gimle-account) { grid-template-columns:minmax(0,1fr) auto }
+  .bar:has(.gimle-account)>.bar-right { grid-column:2 }
+  .bar:has(.gimle-account)>.view-switcher { grid-column:1/-1; grid-row:2 }
+  .bar:has(.gimle-account)>.header-status-row { grid-row:3 }
+}
+.app:has(.gimle-options:not([hidden])), .app:has(.gimle-account [role=alert]:not([hidden])) { overflow:visible }
+.gimle-account>button.secondary { display:block; max-width:min(100%,10rem); overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .gimle-account .gimle-options, .gimle-account [role=alert] { position:absolute; z-index:12; top:calc(100% + 6px); right:0; width:min(240px,75vw); padding:10px; border:1px solid var(--border); border-radius:8px; background:var(--paper); color:var(--ink); box-shadow:0 6px 16px #0002; font-size:13px; overflow-wrap:anywhere }
 .gimle-options a { display:block; padding:6px; color:var(--blue) }
 .gimle-options button.secondary { margin-top:8px; width:100%; font-size:13px }

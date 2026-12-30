@@ -419,3 +419,26 @@ def test_cancelled_git_reaps_group_even_after_leader_exits(
     with pytest.raises(ValueError, match="cancelled"):
         fingerprint._git_run(["git"], freshness_notebook.parent, {}, 30, cancel)
     assert killed == [ExitedLeader.pid]
+
+
+@pytest.mark.parametrize("worker", ["_worker", "_freshness_worker"])
+def test_preview_defers_scans_during_proof_work(
+    freshness_notebook, monkeypatch, worker
+):
+    """Keep polls unverified during recording and comparison, then resume scanning."""
+    monkeypatch.setattr(
+        snapshots, "environment_fingerprint", lambda *a, **k: {"sha256": FP}
+    )
+    service = SourcePreviewService(freshness_notebook)
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(service.proof_steps, worker, threading.current_thread())
+            pending = service.snapshot(background=True)
+            assert pending["project_claims"][0]["current"] is None
+            assert pending["preview"]["freshness"]["status"] == "checking"
+            assert not service._freshness._jobs
+        service.snapshot(background=True)
+        service._freshness.wait(5)
+        assert service.snapshot(background=True)["project_claims"][0]["current"] is True
+    finally:
+        service.close()
