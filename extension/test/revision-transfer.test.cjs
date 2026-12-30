@@ -1,5 +1,9 @@
-const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
+const test = require('node:test');
+
 const { syncEdit } = require('../../dist/revision-transfer');
 const file = (path, source) => ({ path, source });
 const base = { config: { 'lean-toolchain': 'pinned' }, files: [file('A.lean', 'a'), file('B.lean', 'b')] };
@@ -106,24 +110,54 @@ test('native sharing confirms exactly which files will be sent and respects Canc
   assert.match(dialogs[1][1].detail, /Helper\.lean/);
 });
 
-test('the native diff stays readable and requires explicit approval in the same window', async () => {
+async function nativeTransfer(t) {
   const Module = require('node:module');
   const id = 'a'.repeat(64);
   const title = 'Review accepted proof';
-  let answer,
-    live,
-    visible,
-    applied = 0;
+  const area = await fs.realpath(await fs.mkdtemp(join(tmpdir(), 'glitnir-transfer-')));
+  t.after(() => fs.rm(area, { recursive: true, force: true }));
+  const root = join(area, 'project');
+  const alias = join(area, 'alias');
+  await fs.mkdir(root);
+  await fs.symlink(root, alias);
+  const config = {
+    ...base.config,
+    'lakefile.toml': 'name="project"',
+    'lake-manifest.json': '{"packages":[]}',
+  };
+  for (const [name, value] of Object.entries(config)) await fs.writeFile(join(root, name), value);
+  for (const f of base.files) await fs.writeFile(join(root, f.path), f.source);
+  const state = {
+    area,
+    root,
+    alias,
+    folder: alias,
+    head: id,
+    visible: true,
+    answer: 'Apply to editor',
+    documents: [],
+    edits: [],
+    opened: 0,
+    live: false,
+  };
   const host = {
-    Uri: { file: (fsPath) => ({ fsPath }), from: (uri) => uri },
+    Uri: { file: (fsPath) => ({ scheme: 'file', fsPath }), from: (uri) => uri },
+    Range: class {},
     workspace: {
-      textDocuments: [],
-      openTextDocument: async () => ({}),
+      textDocuments: state.documents,
+      openTextDocument: async (uri) => {
+        state.opened++;
+        const existing = state.documents.find((d) => d.uri.fsPath === uri.fsPath);
+        if (existing) return existing;
+        const doc = { uri, isDirty: false, getText: () => 'a', positionAt: (i) => i };
+        state.documents.push(doc);
+        return doc;
+      },
       registerTextDocumentContentProvider: () => {
-        live = true;
+        state.live = true;
         return {
           dispose: () => {
-            live = false;
+            state.live = false;
           },
         };
       },
@@ -132,42 +166,46 @@ test('the native diff stays readable and requires explicit approval in the same 
       executeCommand: async (name, original, proposed, label) => {
         assert.equal(name, 'vscode.diff');
         assert.ok(label.includes(title));
-        host.window.visibleTextEditors = visible ? [{ document: { uri: proposed } }] : [];
+        host.window.visibleTextEditors = state.visible ? [{ document: { uri: proposed } }] : [];
       },
     },
     window: {
-      showWorkspaceFolderPick: async () => ({ uri: { scheme: 'file', fsPath: '/project' } }),
-      showTextDocument: async () => ({}),
+      showWorkspaceFolderPick: async () => ({ uri: host.Uri.file(state.folder) }),
+      showTextDocument: async (document) => {
+        state.onShow?.();
+        return {
+          document,
+          edit(fn) {
+            fn({ replace: (_, text) => state.edits.push(text) });
+            document.isDirty = true;
+            return true;
+          },
+        };
+      },
       showWarningMessage: async (message, ...actions) => {
-        assert.equal(live, true);
+        assert.equal(state.live, true);
         assert.match(message, /A\.lean/);
         assert.match(message, /Auto Save/);
         assert.deepEqual(actions, ['Apply to editor', 'Cancel']);
-        return answer;
+        state.onConfirm?.();
+        return state.answer;
       },
     },
   };
   const services = {
     vscode: host,
-    './project-claims': { projectRoot: async () => '/project' },
     './project-version': {
-      captureProject: async () => base,
+      ...require('../../dist/project-version'),
       projectRequest: async (_s, _p, version) =>
         version === id
-          ? { ...next, base: 'before' }
+          ? { ...next, config, base: 'before' }
           : version
-            ? base
+            ? { ...base, config }
             : {
                 owner: true,
-                head: id,
+                head: state.head,
                 versions: [{ id, base: 'before', submission: { decision: 'accept', path: 'A.lean' } }],
               },
-    },
-    './accept-decision': {
-      acceptSharedProof: async () => {
-        applied++;
-        return true;
-      },
     },
   };
   const original = Module._load;
@@ -181,17 +219,80 @@ test('the native diff stays readable and requires explicit approval in the same 
   } finally {
     Module._load = original;
   }
-  const transfer = () => projectTransfer({}, 'demo', id, 'sync', () => true);
-  visible = true;
-  answer = 'Cancel';
-  assert.equal(await transfer(), false);
-  assert.equal(live, false);
-  answer = 'Apply to editor';
-  visible = false;
-  assert.equal(await transfer(), false);
-  assert.equal(applied, 0);
-  visible = true;
-  assert.equal(await transfer(), true);
-  assert.equal(applied, 1);
-  assert.equal(live, false);
+  state.transfer = () => projectTransfer({}, 'demo', id, 'sync', () => true);
+  state.dirty = (path) => {
+    state.documents.push({ uri: host.Uri.file(path), isDirty: true, getText: () => 'my edit' });
+  };
+  return state;
+}
+
+test('the native diff stays readable and requires explicit approval in the same window', async (t) => {
+  const s = await nativeTransfer(t);
+  s.answer = 'Cancel';
+  assert.equal(await s.transfer(), false);
+  assert.equal(s.live, false);
+  s.answer = 'Apply to editor';
+  s.visible = false;
+  assert.equal(await s.transfer(), false);
+  assert.deepEqual(s.edits, []);
+  s.visible = true;
+  assert.equal(await s.transfer(), true);
+  assert.deepEqual(s.edits, ['c']);
+  assert.equal(s.live, false);
+});
+
+test('dirty workspace aliases block sync before opening a second buffer', async (t) => {
+  const s = await nativeTransfer(t);
+  const linked = join(s.area, 'linked.lean');
+  const hardlink = join(s.area, 'hardlink.lean');
+  await fs.symlink(join(s.root, 'A.lean'), linked);
+  await fs.link(join(s.root, 'A.lean'), hardlink);
+  const paths = [join(s.root, 'A.lean'), join(s.alias, 'A.lean'), join(s.alias, 'New.lean'), linked, hardlink];
+  for (const path of paths) {
+    s.documents.length = 0;
+    s.dirty(path);
+    await assert.rejects(s.transfer(), /Save local edits first/, path);
+    assert.equal(s.opened, 0);
+    assert.equal(s.documents.length, 1);
+    assert.equal(s.documents[0].getText(), 'my edit');
+    assert.deepEqual(s.edits, []);
+  }
+});
+
+test('a project edit via another alias during confirmation blocks the reviewed edit', async (t) => {
+  const s = await nativeTransfer(t);
+  s.folder = s.root;
+  s.onConfirm = () => s.dirty(join(s.alias, 'B.lean'));
+  await assert.rejects(s.transfer(), /Save local edits first/);
+  assert.deepEqual(s.edits, []);
+  assert.equal(s.live, false);
+});
+
+test('a dirty proof alias appearing as the editor opens stays the only dirty buffer', async (t) => {
+  const s = await nativeTransfer(t);
+  s.onShow = () => s.dirty(join(s.alias, 'A.lean'));
+  await assert.rejects(s.transfer(), /Save local edits first/);
+  assert.deepEqual(s.edits, []);
+  const dirty = s.documents.filter((d) => d.isDirty);
+  assert.deepEqual(dirty.map((d) => d.getText()), ['my edit']);
+});
+
+test('sync refuses a head change as the editor opens', async (t) => {
+  const s = await nativeTransfer(t);
+  s.onShow = () => {
+    s.head = 'b'.repeat(64);
+  };
+  await assert.rejects(s.transfer(), /The project moved/);
+  assert.deepEqual(s.edits, []);
+});
+
+test('a dirty file in another checkout with a similar name does not block sync', async (t) => {
+  const s = await nativeTransfer(t);
+  const other = join(s.area, 'project-copy');
+  await fs.mkdir(other);
+  await fs.writeFile(join(other, 'A.lean'), 'a');
+  s.dirty(join(other, 'A.lean'));
+  assert.equal(await s.transfer(), true);
+  assert.deepEqual(s.edits, ['c']);
+  assert.equal(await fs.readFile(join(s.root, 'A.lean'), 'utf8'), 'a');
 });

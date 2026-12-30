@@ -1,8 +1,8 @@
 /** Explicit local transfers from the shared, read-only project view. */
 import { randomUUID } from 'node:crypto';
+import { realpath, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { isAbsolute, join, relative, sep } from 'node:path';
 import * as vscode from 'vscode';
 import { acceptSharedProof } from './accept-decision';
 import { projectRoot } from './project-claims';
@@ -10,6 +10,34 @@ import { RevisionInputError, captureProject, collaborate, digest, projectRequest
 import { syncEdit } from './revision-transfer';
 
 type Session = { origin: string; key: string };
+
+function contains(folder: string, file: string) {
+  const path = relative(folder, file);
+  return path !== '..' && !path.startsWith('..' + sep) && !isAbsolute(path);
+}
+
+/** VS Code can keep separate buffers for the same file through different links. */
+async function checkLocalEdits(folder: string, root: string, target: string) {
+  const dirty = () => vscode.workspace.textDocuments.filter((d) => d.isDirty && d.uri.scheme === 'file');
+  const documents = new Set(dirty());
+  if (!documents.size) return;
+  const unsaved = new RevisionInputError('Save local edits first.');
+  const proof = await stat(target, { bigint: true });
+  for (const { uri } of documents) {
+    // Include new or deleted files in the chosen workspace even if realpath fails.
+    if (contains(folder, uri.fsPath) || contains(root, uri.fsPath)) throw unsaved;
+    try {
+      const file = await realpath(uri.fsPath);
+      if (contains(root, file)) throw unsaved;
+      const other = await stat(file, { bigint: true });
+      if (proof.dev === other.dev && proof.ino === other.ino) throw unsaved;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw unsaved;
+    }
+  }
+  // A new dirty buffer may have appeared while resolving the earlier ones.
+  if (dirty().some((d) => !documents.has(d))) throw unsaved;
+}
 
 export async function projectTransfer(
   session: Session,
@@ -67,11 +95,8 @@ export async function projectTransfer(
         'Your checkout differs from the original project. Compare the revisions and save or move local edits first.',
       );
     }
-    if (
-      !connected() ||
-      vscode.workspace.textDocuments.some((d) => d.isDirty && d.uri.fsPath.startsWith(root + '/'))
-    )
-      throw new RevisionInputError('Save local edits first.');
+    await checkLocalEdits(folder.uri.fsPath, root, join(root, path));
+    if (!connected()) throw new RevisionInputError('Save local edits first.');
     return change;
   };
   const change = await validate();
@@ -96,13 +121,13 @@ export async function projectTransfer(
       'Cancel',
     );
     if (choice !== 'Apply to editor' || !connected()) return false;
-    if ((await load()).head !== version) throw new RevisionInputError('The project moved.');
-    if (!connected() || !vscode.window.visibleTextEditors.some((e) => e.document.uri.scheme === scheme))
-      return false;
+    if (!vscode.window.visibleTextEditors.some((e) => e.document.uri.scheme === scheme)) return false;
   } finally {
     provider.dispose();
   }
   const editor = await vscode.window.showTextDocument(doc);
+  if (!connected()) return false;
+  if ((await load()).head !== version) throw new RevisionInputError('The project moved.');
   await validate();
   if (!(await acceptSharedProof(vscode, editor, doc, change)))
     throw new RevisionInputError('The editor changed. Compare the files again.');
