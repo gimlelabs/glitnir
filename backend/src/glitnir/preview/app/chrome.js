@@ -515,7 +515,8 @@
     const project = d.preview?.mode === 'project';
     const outOfDate = cs.filter(c => c.project && c.project.current === false).length;
     const uncompared = cs.filter(c => c.project && c.project.current === null && !c.project.input_verification_message).length;
-    const unverified = cs.filter(c => c.project && c.project.current === null && c.project.input_verification_message).length;
+    const affected = cs.filter(c => c.project?.current === null && c.project.input_verification_message);
+    const unverified = affected.length;
     const notRechecked = cs.filter(c => c.project?.not_rechecked).length;
     const covered = project && requestedCut(d.project_withheld) ? d.project_withheld.through_line : null;
     const checkedScope = cs.filter(c => !c.project?.not_rechecked);
@@ -540,6 +541,11 @@
       $('subline').innerHTML = `<span class="stat">${unverified} kernel checked at last check · current inputs unverified</span>`;
     }
     $('input-verification-detail').hidden = !project || walkthroughUnchecked() || !inputVerification.length;
+    // The same environment comparison applies to every affected claim.
+    const reason = $('input-verification-reason');
+    reason.textContent = unverified && d.preview.freshness?.status !== 'checking'
+      ? affected[0].project.input_verification_message : '';
+    reason.hidden = !reason.textContent || $('input-verification-detail').hidden;
     const stale = cs.filter(c => c.status === 'stale' && !checking(c.name) && c.record);
     $('banner').hidden = !stale.length;
     $('banner-text').textContent = `${stale.length} result${stale.length > 1 ? 's' : ''} no longer match${stale.length > 1 ? '' : 'es'} the file: ${stale.map(c => c.name).join(', ')}.`;
@@ -562,7 +568,15 @@
     $('check-project').disabled = checkBusy();
     const check = d.preview?.check;
     const checkingNow = !linked && project && check?.status === 'running';
-    if (!linked && (UI.checkRequested || checkingNow)) UI.dismissedCheckSha = null;
+    const checkButton = $('check-project');
+    if (!linked && (UI.checkRequested || checkingNow)) {
+      UI.dismissedCheckSha = null;
+      checkButton.setAttribute('aria-busy', 'true');
+      checkButton.setAttribute('aria-label', 'Checking…');
+    } else if (checkButton.hasAttribute('aria-busy')) {
+      checkButton.removeAttribute('aria-busy');
+      checkButton.removeAttribute('aria-label');
+    }
     const checkDismissed = check?.status === 'checked_snapshot' && check.source_sha256 === UI.dismissedCheckSha;
     $('project-check').hidden = !project || linked || walkthroughUnchecked() || !check || checkDismissed;
     // A dismissed result must leave the saved warning visible in the notebook.
@@ -1164,11 +1178,16 @@
     if (cell) {
       UI.sourceCell = {index: cell.index, sha256: sha};
       const selected = cell.kind === 'claim' ? cell.id : claim(cell.claim)?.name;
-      if (selected) { visit(selected); UI.selected = selected; }
+      if (selected) { visit(selected); UI.selected = selected; UI.outlineTarget = null; revealOutline = true; }
     }
     render();
     const target = valid && documentTarget(line);
-    if (target) { revealSection(target); target.focus({preventScroll: true}); target.scrollIntoView({behavior: reduced() ? 'auto' : 'smooth', block: 'center'}); }
+    if (target) {
+      revealSection(target);
+      target.focus({preventScroll: true});
+      // Complete the jump before polling can replace the target and cancel an animation.
+      target.scrollIntoView({behavior: 'instant', block: 'center'});
+    }
     else document.querySelector('[data-mode="doc"]').focus({preventScroll: true});
   }
 
@@ -1212,7 +1231,12 @@
       case 'diagram': diagramAction(b); break;
       case 'diagram-close': closeDiagram(); break;
       case 'diagram-condition': { e.preventDefault(); const details = document.getElementById(b.getAttribute('href').slice(1)); if (details) { details.open = true; details.querySelector('summary').focus(); details.scrollIntoView({block: 'nearest'}); } break; }
-      case 'document-line': e.preventDefault(); showDocument(Number(b.dataset.line), b.dataset.sha); break;
+      case 'document-line':
+        e.preventDefault();
+        // VS Code handles #doc at the window even for a prevented click.
+        e.stopPropagation();
+        showDocument(Number(b.dataset.line), b.dataset.sha);
+        break;
       case 'source-lines': e.preventDefault(); showSourceLines(Number(b.dataset.start), Number(b.dataset.end)); break;
       case 'source': if (linkedPath()) break; if (b.dataset.start && HOST) HOST.openSource({index: Number(b.dataset.index), sha256: b.dataset.sha, range: {start: Number(b.dataset.start), end: Number(b.dataset.end)}}); else openSource(Number(b.dataset.index)); break;
       case 'evidence-run': if (leanOff()) break; runEvidence(Number(b.dataset.line), b.dataset.sha); break;

@@ -719,7 +719,7 @@ class SourcePreviewService:
         if not fingerprint.requested:
             return
         if fingerprint.deferred:
-            if summary is None:
+            if summary is None and not self.proof_steps.busy():
                 self._freshness.schedule(path, text, fingerprint.requested)
             summary = summary or {"status": "checking", "message": CHECKING}
             for claim in snapshot["project_claims"]:

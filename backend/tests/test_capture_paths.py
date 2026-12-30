@@ -3,6 +3,8 @@
 import errno
 import os
 import threading
+import time
+from contextlib import contextmanager
 
 import pytest
 
@@ -258,3 +260,209 @@ def test_capture_root_guards_resolve_links_on_every_input(
             threading.Event(),
             configuration=configuration,
         )
+
+
+def _sample(inputs, cancel=None):
+    """Compare using the real capture path and the fixture's inert toolchain."""
+    project, toolchain, source, _, setup = inputs
+    return capture.observation_identity(
+        project / "sample",
+        source,
+        setup,
+        toolchain,
+        project,
+        cancel or threading.Event(),
+        configuration={},
+        text=source.read_text(),
+        deadline=time.monotonic() + 30,
+    )
+
+
+def test_parallel_library_hashes_match_serial(project_snapshot_inputs, monkeypatch):
+    """Even a timestamp-preserving library change must invalidate the digest."""
+    inputs = project_snapshot_inputs
+    library = inputs[1] / "lib/lean/Lean.olean"
+    library.write_bytes(b"a" * 2048)
+    expected = _sample(inputs)
+    monkeypatch.setattr(capture, "PARALLEL_HASH_BYTES", 1024)
+    assert _sample(inputs) == expected
+    info = library.stat()
+    library.write_bytes(b"b" * info.st_size)
+    os.utime(library, ns=(info.st_atime_ns, info.st_mtime_ns))
+    assert _sample(inputs) != expected
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_parallel_hash_limits(project_snapshot_inputs, monkeypatch, fail):
+    """Count even queued files and release all of them after a failed read."""
+    inputs = project_snapshot_inputs
+    for i in range(12):
+        (inputs[1] / "lib" / str(i)).write_bytes(bytes([i]) * 2048)
+    expected = _sample(inputs)
+    monkeypatch.setattr(capture, "PARALLEL_HASH_BYTES", 1024)
+    original = capture._hash_library
+    open_input = capture._open_input
+    caller = threading.current_thread()
+    workers = set()
+    streams = []
+    overlap = threading.Barrier(2, timeout=5)
+
+    @contextmanager
+    def track(path, *args):
+        assert threading.current_thread() is caller
+        with open_input(path, *args) as pair:
+            if path.parent == inputs[1] / "lib":
+                streams.append(pair[0])
+                assert sum(not f.closed for f in streams) <= 4
+            yield pair
+
+    def observe(stream, *args):
+        if fail:
+            raise OSError("read failed")
+        workers.add(threading.current_thread())
+        overlap.wait()
+        return original(stream, *args)
+
+    monkeypatch.setattr(capture, "_open_input", track)
+    monkeypatch.setattr(capture, "_hash_library", observe)
+    if fail:
+        with pytest.raises(OSError, match="read failed"):
+            _sample(inputs)
+        assert len(streams) == 4
+    else:
+        assert _sample(inputs) == expected
+        assert caller not in workers and len(workers) == 2
+        assert len(streams) == 12
+    assert all(f.closed for f in streams)
+
+
+@pytest.mark.parametrize("change", ["growth", "shrink", "cancel", "error", "timeout"])
+def test_failed_library_read_releases_files(
+    project_snapshot_inputs, monkeypatch, change
+):
+    """Never publish incomplete worker results, including on cancellation."""
+    inputs = project_snapshot_inputs
+    library = inputs[1] / "lib/lean/Lean.olean"
+    monkeypatch.setattr(capture, "PARALLEL_HASH_BYTES", 1)
+    original = capture._hash_library
+    streams = []
+    cancel = threading.Event()
+
+    def interrupt(stream, size, event, deadline):
+        streams.append(stream)
+        if change == "cancel":
+            cancel.set()
+        elif change == "error":
+            raise OSError("read failed")
+        elif change == "timeout":
+            deadline = 0
+        else:
+            library.write_bytes(b"x" * (size + (1 if change == "growth" else -1)))
+        return original(stream, size, event, deadline)
+
+    monkeypatch.setattr(capture, "_hash_library", interrupt)
+    with pytest.raises(OSError if change == "error" else capture.SnapshotError):
+        _sample(inputs, cancel)
+    assert streams and all(f.closed for f in streams)
+
+
+def test_observer_scans_regular_libraries_through_pinned_parents(
+    tmp_path, project_snapshot_inputs, monkeypatch
+):
+    """Both proof passes read ordinary siblings directly but check link targets."""
+    inputs = project_snapshot_inputs
+    root, toolchain, source, artifact, setup = inputs
+    library = toolchain / "lib/lean/Lean.olean"
+    alias = library.with_name("Alias.olean")
+    alias.symlink_to(library.name)
+    resolve = type(library).resolve
+    seen = []
+
+    def counted(path, *args, **kwargs):
+        if path in (library, alias):
+            seen.append(path)
+        return resolve(path, *args, **kwargs)
+
+    monkeypatch.setattr(type(library), "resolve", counted)
+    sampled = _sample(inputs)
+    snap = capture.capture(
+        tmp_path / "run",
+        source,
+        setup,
+        toolchain,
+        root,
+        threading.Event(),
+        library_cache=tmp_path / "links",
+    )
+    assert snap.environment_identity == sampled
+    assert seen == [alias, alias]
+    alias.unlink()
+    alias.symlink_to(artifact)
+    with pytest.raises(capture.SnapshotError, match="outside its installation"):
+        _sample(inputs)
+
+
+def test_proof_capture_parallel_store_miss(
+    tmp_path, project_snapshot_inputs, monkeypatch
+):
+    """New library blobs are published on the owner thread from the hashed bytes."""
+    root, toolchain, source, _, setup = project_snapshot_inputs
+    library = toolchain / "lib/lean/Lean.olean"
+    monkeypatch.setattr(capture, "PARALLEL_HASH_BYTES", 1)
+    original = capture._hash_library
+    workers = []
+
+    def observe(*args):
+        workers.append(threading.current_thread())
+        return original(*args)
+
+    monkeypatch.setattr(capture, "_hash_library", observe)
+    snap = capture.capture(
+        tmp_path / "run",
+        source,
+        setup,
+        toolchain,
+        root,
+        threading.Event(),
+        library_cache=tmp_path / "links",
+    )
+    assert workers and threading.current_thread() not in workers
+    assert (snap.toolchain / "lib/lean/Lean.olean").read_bytes() == library.read_bytes()
+    assert snap.environment_identity == _sample(project_snapshot_inputs)
+
+
+def test_cold_library_changed_between_hash_and_publication(
+    tmp_path, project_snapshot_inputs, monkeypatch
+):
+    """The owner must reject a second read with different bytes at the same size."""
+    root, toolchain, source, _, setup = project_snapshot_inputs
+    library = toolchain / "lib/lean/Lean.olean"
+    monkeypatch.setattr(capture, "PARALLEL_HASH_BYTES", 1)
+    original = capture._hash_library
+    add = capture.ArtifactStore.add
+    owner = threading.current_thread()
+    streams = []
+
+    def swapped(stream, *args):
+        streams.append(stream)
+        digest = original(stream, *args)
+        library.write_bytes(b"z" * library.stat().st_size)
+        return digest
+
+    def publish(*args):
+        assert threading.current_thread() is owner
+        return add(*args)
+
+    monkeypatch.setattr(capture, "_hash_library", swapped)
+    monkeypatch.setattr(capture.ArtifactStore, "add", publish)
+    with pytest.raises(capture.SnapshotError, match="changed while it was captured"):
+        capture.capture(
+            tmp_path / "run",
+            source,
+            setup,
+            toolchain,
+            root,
+            threading.Event(),
+            library_cache=tmp_path / "links",
+        )
+    assert streams and all(stream.closed for stream in streams)

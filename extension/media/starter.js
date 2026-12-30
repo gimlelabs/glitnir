@@ -19,7 +19,8 @@
   full.textContent = 'Full notebook';
   full.className = 'secondary starter-full';
   full.hidden = true;
-  document.querySelector('.bar-right').append(full);
+  const toolbar = document.querySelector('.bar-right');
+  toolbar.insertBefore(full, toolbar.querySelector('.gimle-account'));
   const verdict = document.createElement('div');
   verdict.className = 'starter-verdict';
   verdict.setAttribute('role', 'status');

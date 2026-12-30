@@ -291,7 +291,14 @@
     }).join('');
   }
 
-  const sourceFoldHTML = (entries, key = 'definition', label = 'Lean source') => `<details class="def-lean" data-fold-key="${key}:${esc(leanOf(entries))}"><summary class="small muted">${esc(label)} · ${entries.length} line${entries.length === 1 ? '' : 's'}</summary><pre>${leanHTML(leanOf(entries))}</pre></details>`;
+  function sourceFoldHTML(entries, key = 'definition', proof = false) {
+    const source = leanOf(entries);
+    const lines = `${entries.length} line${entries.length === 1 ? '' : 's'}`;
+    const label = proof
+      ? `<span class="show-proof">Show proof</span><span class="hide-proof">Hide proof</span><span class="proof-lines">Lean · ${lines}</span>`
+      : `Lean source · ${lines}`;
+    return `<details class="def-lean${proof ? ' proof-fold' : ''}" data-fold-key="${key}:${esc(source)}"><summary class="small muted">${label}</summary><pre>${leanHTML(source)}</pre></details>`;
+  }
 
   // Translate glyphs, not meaning: identifiers, application order and grouping
   // are retained. Exact Lean stays in the source fold; no elaboration is inferred.
@@ -449,7 +456,7 @@
       signature: headerType, descriptionHTML: shortDoc ? inlineHTML(shortDoc) : '',
       classes: ['definition', ...(compact ? ['compact-definition'] : [])],
       locationHTML: lineLinkHTML(entries[0][0], entries[entries.length - 1][0], true, keyword === 'example' ? `${namespace ? namespace + ' · ' : ''}Example at line ${command.body[0][0]}` : ['theorem', 'lemma'].includes(keyword) ? [namespace, name].filter(Boolean).join('.') : ''),
-      sourceHTML: sourceFoldHTML(entries, 'definition', ['example', 'theorem', 'lemma'].includes(keyword) ? 'Lean source & proof' : 'Lean source')
+      sourceHTML: sourceFoldHTML(entries, 'definition', ['example', 'theorem', 'lemma'].includes(keyword))
         + (details ? `<details class="def-lean definition-details" data-fold-key="definition-details:${esc(leanOf(entries))}"><summary>Details</summary>${details}</details>` : ''),
       bodyHTML: `${namespaceHTML(namespace)}
       ${!compact && doc ? `<div class="def-body">${docHTML(doc)}</div>` : ''}
@@ -488,7 +495,7 @@
         <div class="claim-statement">${fieldHTML('Statement', c.statement.replace(/^:\s*/, ''))}</div>
         ${uses}
         ${/\b(sorry|admit)\b/.test(presentationCode(c.proof)) ? '<p class="card-notice claim-notice">Unfinished: the statement’s proof contains a placeholder.</p>' : ''}
-        <div class="card-source">${sourceFoldHTML(cell.text.split('\n').map((text, i) => [cell.start + i, text]), `claim:${c.name}`, 'Lean source & proof')}${c.refutation ? `<details class="def-lean" data-fold-key="refutation:${esc(c.name)}:${esc(c.refutation.script.join('\n'))}"><summary>Recorded refutation</summary>${refutationHTML(c)}</details>` : ''}</div>
+        <div class="card-source">${sourceFoldHTML(cell.text.split('\n').map((text, i) => [cell.start + i, text]), `claim:${c.name}`, true)}${c.refutation ? `<details class="def-lean" data-fold-key="refutation:${esc(c.name)}:${esc(c.refutation.script.join('\n'))}"><summary>Recorded refutation</summary>${refutationHTML(c)}</details>` : ''}</div>
         ${note ? `<div class="note-line" data-tone="${note[0]}">${icon(note[1])}<span>${note[2]}</span></div>` : ''}
 
         <div class="claim-actions"><span class="small muted">${checking(c.name) ? 'Fresh sandboxed check with the independent axiom check' : c.proof.trim() === 'sorry' ? 'No proof yet' : ''}</span></div>

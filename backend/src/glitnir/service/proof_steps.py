@@ -10,7 +10,7 @@ from uuid import uuid4
 from glitnir.lean.environment import MAX_SOURCE_BYTES
 from glitnir.lean.project import describe_project, read_regular
 from glitnir.lean.project_inspection import lean_support
-from glitnir.lean.proof_trace import trace_file, trace_freshness
+from glitnir.lean.proof_trace import producer_identity, trace_file, trace_freshness
 from glitnir.notebook.proof_observations import (
     foreign_recorder,
     load_observation,
@@ -37,7 +37,7 @@ class ProofSteps:
         """Create an idle observer without starting a worker."""
         self.path = path
         self._timeout_ms = timeout_ms
-        self._lock = threading.Lock()
+        self._changed = threading.Condition()
         self._cancel = threading.Event()
         self._worker: threading.Thread | None = None
         self._freshness_cancel = threading.Event()
@@ -45,6 +45,14 @@ class ProofSteps:
         self._freshness_result: tuple[dict[str, Any], dict[str, str]] | None = None
         self._closed = False
         self._saved_trace = load_observation(path)
+        try:
+            self._recorder_changed = (
+                self._saved_trace is not None
+                and self._saved_trace["producer"] != producer_identity()
+            )
+        except OSError:
+            # Leave a missing helper to the normal comparison error path.
+            self._recorder_changed = False
         self._result: dict[str, Any] = (
             {
                 **{
@@ -69,12 +77,65 @@ class ProofSteps:
             else {"status": "idle", "nodes": []}
         )
 
-    def snapshot(self) -> dict[str, Any]:
-        """Poll a comparison without making the request wait for file hashing."""
-        with self._lock:
+    def busy(self) -> bool:
+        """Give explicit recording and comparison priority over preview scans."""
+        with self._changed:
+            return any(
+                worker is not None and worker.is_alive()
+                for worker in (self._worker, self._freshness_worker)
+            )
+
+    def snapshot(self, *, wait: bool = False) -> dict[str, Any]:
+        """Optionally wait for completion, returning progress at least every 750 ms."""
+        with self._changed:
+            if wait and not self._closed:
+                if self._result.get("status") in ("running", "saving"):
+                    self._changed.wait_for(
+                        lambda: self._closed
+                        or self._result.get("status") not in ("running", "saving"),
+                        timeout=0.75,
+                    )
+                elif (
+                    self._freshness_result is None
+                    and self._freshness_worker is not None
+                    and self._freshness_worker.is_alive()
+                ):
+                    cancel = self._freshness_cancel
+                    identity = self._result.get("id")
+                    # An immediate retry may find the previous reader draining.
+                    # Its cancellation belongs to the old request only.
+                    draining = cancel.is_set()
+                    self._changed.wait_for(
+                        lambda: self._closed
+                        or self._freshness_worker is None
+                        or self._freshness_result is not None
+                        or self._freshness_cancel is not cancel
+                        or (not draining and cancel.is_set()),
+                        timeout=0.75,
+                    )
+                    if not draining and cancel.is_set():
+                        return {"id": identity, "status": "cancelled", "nodes": []}
             result = dict(self._result)
-            if result.get("status") not in ("ready", "partial") or self._closed:
+            if self._closed and result.get("status") in (
+                "running",
+                "saving",
+                "ready",
+                "partial",
+            ):
+                return {"id": result.get("id"), "status": "cancelled", "nodes": []}
+            if result.get("status") not in ("ready", "partial"):
                 return result
+            # Recorder mismatches are known before any dependency comparison.
+            # Only an explicit Show request may start a replacement recording.
+            if self._saved_trace is not None and self._recorder_changed:
+                return self._public_trace(
+                    result,
+                    {
+                        "status": "stale",
+                        "reason": "recorder_changed",
+                        "message": "The proof recorder changed.",
+                    },
+                )
             if self._freshness_result is not None:
                 visible, freshness = self._freshness_result
                 self._freshness_result = None
@@ -154,10 +215,13 @@ class ProofSteps:
                     "status": "stale",
                     "message": "The saved source is unavailable or changed.",
                 }
-        with self._lock:
+        with self._changed:
             if not cancel.is_set() and self._result.get("id") == result.get("id"):
                 self._result = visible
                 self._freshness_result = (visible, freshness)
+            elif cancel is self._freshness_cancel:
+                self._freshness_worker = None
+            self._changed.notify_all()
 
     def _protect_recording(self) -> None:
         """Leave other recorder formats intact until the reader moves them aside."""
@@ -176,7 +240,7 @@ class ProofSteps:
         support = lean_support(describe_project(self.path))
         if not support["supported"]:
             raise ValueError(support["message"])
-        with self._lock:
+        with self._changed:
             if self._closed:
                 raise ValueError("This preview is closed.")
             if self._worker is not None and self._worker.is_alive():
@@ -184,6 +248,7 @@ class ProofSteps:
                     "A proof observation is running. Cancel or wait first."
                 )
             self._freshness_cancel.set()
+            self._changed.notify_all()
             self._freshness_result = None
             self._saved_trace = None
             self._cancel = threading.Event()
@@ -203,7 +268,7 @@ class ProofSteps:
 
     def _work(self, digest: str, identity: str) -> None:
         def progress(message: str) -> None:
-            with self._lock:
+            with self._changed:
                 self._result = {**self._result, "message": message}
 
         try:
@@ -218,7 +283,7 @@ class ProofSteps:
             result = {"status": "unavailable", "nodes": [], "message": str(error)}
         result = {**result, "id": identity, "source_sha256": digest}
         finished = result.get("status") in ("ready", "partial")
-        with self._lock:
+        with self._changed:
             cancelled = self._cancel.is_set()
             if finished and not cancelled:
                 self._result = {
@@ -235,7 +300,7 @@ class ProofSteps:
                 result = {**result, "saved": True, "created": created}
             except (OSError, ValueError, TypeError) as error:
                 result = {**result, "save_error": str(error)[:500]}
-        with self._lock:
+        with self._changed:
             if not finished:
                 cancelled = self._cancel.is_set()
             self._result = result
@@ -244,9 +309,11 @@ class ProofSteps:
                     status="cancelled", nodes=[], message="Proof observation cancelled."
                 )
 
+            self._changed.notify_all()
+
     def cancel(self) -> str:
         """Report whether recording, comparison or no active work was stopped."""
-        with self._lock:
+        with self._changed:
             status = self._result.get("status", "idle")
             if status == "running":
                 self._cancel.set()
@@ -256,15 +323,17 @@ class ProofSteps:
             else:
                 answer = status
             self._freshness_cancel.set()
+            self._changed.notify_all()
             self._freshness_result = None
             return answer
 
     def close(self) -> None:
         """Cancel the process before deleting its private snapshot."""
-        with self._lock:
+        with self._changed:
             self._closed = True
             self._cancel.set()
             self._freshness_cancel.set()
+            self._changed.notify_all()
             worker = self._worker
             freshness_worker = self._freshness_worker
         deadline = time.monotonic() + 55

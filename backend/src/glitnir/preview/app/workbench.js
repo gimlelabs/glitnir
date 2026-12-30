@@ -129,9 +129,9 @@
     $('live-status').toggleAttribute('data-freshness', text === freshnessProgress);
     renderConnection();
   }
-  function scheduleLoad(delay) {
+  function scheduleLoad(delay, periodic = false) {
     clearTimeout(loadTimer);
-    loadTimer = setTimeout(load, delay);
+    loadTimer = setTimeout(() => load(periodic), delay);
   }
   document.addEventListener('glitnir-source-changed', () => {
     // A linked notebook stays on screen; its own polls keep it current.
@@ -257,7 +257,7 @@
       target?.scrollIntoView({block: 'nearest', behavior: 'auto'});
     } else restoreAnchor(anchor);
   }
-  function load() {
+  function load(periodic = false) {
     clearTimeout(loadTimer);
     if (inFlight) { reloadPending = true; return inFlight; }
     reloadPending = false;
@@ -275,7 +275,13 @@
         const data = await response.json();
         // A newer write was observed while reading, or another notebook was
         // opened: never flash the old reply.
-        if (epoch === sourceEpoch) acceptSnapshot(data);
+        if (epoch !== sourceEpoch) return;
+        // Never deduplicate explicit reads, file events, recovery or changed evidence.
+        if (periodic === true && !link && !opening && !heldRendering && UI.connected && !UI.pendingClaim
+          && workbench.proofInProgress?.() && readableSnapshot === UI.data
+          && !data.assets?.length && !Object.values(UI.drawings).some(drawing => drawing.transient)
+          && JSON.stringify(data) === JSON.stringify(readableSnapshot)) return;
+        acceptSnapshot(data);
       } catch (error) {
         if (epoch === sourceEpoch) UI.connected = reachedServer;
         if (epoch === sourceEpoch && link && (opening || error.refused)) {
@@ -289,8 +295,16 @@
       } finally {
         inFlight = null;
         void workbench.refreshLeanJobs?.();
-        const busy = UI.data && (!$('lean-jobs-drawer').hidden || UI.data.lean_job || UI.data.checking.length || UI.data.preview?.freshness?.status === 'checking' || UI.data.preview?.check?.status === 'running' || UI.data.preview?.inspection?.status === 'running' || [...(UI.data.decisions || []), ...(UI.data.evidence || [])].some(e => e.status === 'running'));
-        scheduleLoad(reloadPending ? 250 : busy ? 1000 : 4000);
+        // Proof progress has its own update requests. Keep normal notebook polling
+        // while background freshness is deferred for that proof.
+        const proof = !link && workbench.proofInProgress?.();
+        const job = UI.data?.lean_job;
+        const busy = UI.data && (!$('lean-jobs-drawer').hidden || UI.data.checking.length
+          || (job && !(proof && job.same_process && job.kind === 'proof'))
+          || (!proof && UI.data.preview?.freshness?.status === 'checking')
+          || UI.data.preview?.check?.status === 'running' || UI.data.preview?.inspection?.status === 'running'
+          || [...(UI.data.decisions || []), ...(UI.data.evidence || [])].some(e => e.status === 'running'));
+        scheduleLoad(reloadPending ? 250 : busy ? 1000 : 4000, !reloadPending);
       }
     })();
     return inFlight;
@@ -343,7 +357,7 @@
   // through that line only: the end of a chosen claim.
   async function checkProject(throughLine = null) {
     if (checkBusy() || UI.data?.preview?.mode !== 'project' || UI.data.preview.check?.status === 'running' || linkedPath() || recorded() || leanOff() || walkthroughUnchecked()) return;
-    UI.checkRequested = true;
+    UI.checkRequested = {sha: UI.data.sha256, target: throughLine};
     render();
     const body = {sha256: UI.data.sha256};
     // A line with nothing after it asks for the whole file.
@@ -356,25 +370,35 @@
         if (linkedPath() || recorded()) return;
         if (savedDigest) body.sha256 = savedDigest;
       }
-      UI.checkTiming = {sha: body.sha256, through: body.through_line ?? null, started: Date.now()};
+      UI.checkTiming = {sha: body.sha256, through: body.through_line ?? null, target: throughLine, started: Date.now()};
       if (!await post('/api/project/check', body)) UI.checkTiming = null;
       await refresh();
     } catch (error) {
       UI.checkTiming = null;
       UI.notice = error.message || String(error);
     }
-    finally { UI.checkRequested = false; render(); }
+    finally { UI.checkRequested = null; render(); }
   }
   const checkBusy = () => Boolean(inspecting() || UI.checkRequested || UI.data?.preview?.check?.status === 'running' || UI.goals?.starting || UI.goals?.trace?.status === 'running');
   // A check through a claim compiles and kernel-replays the saved file's lines
   // 1 through the claim's last line; later claims are not checked by it.
   function checkThroughHTML(saved, label, note, scope = 'card') {
     if (linkedPath() || recorded() || leanOff() || walkthroughUnchecked() || !projectMode()) return '';
-    return `<button type="button" class="secondary" data-act="check-through" data-id="${esc(saved.name)}" data-line="${esc(saved.end_line)}" data-sha="${esc(UI.data.sha256)}"${checkBusy() ? ' disabled' : ''} title="Compile and kernel-replay lines 1–${esc(saved.end_line)} of the saved file">${icon('replay')}${label}</button>${helpHTML(`check-${scope}-${saved.name}`, 'About checking through a claim', note)}`;
+    const run = UI.data.preview.check;
+    const timing = UI.checkTiming;
+    const pending = UI.checkRequested;
+    let target = pending?.sha === UI.data.sha256 ? pending?.target : null;
+    if (run?.status === 'running') {
+      // A check through the last declaration is posted as a whole-file check.
+      const lastLine = timing?.sha === run.source_sha256 && timing?.through === null ? timing.target : null;
+      target = run.source_sha256 === UI.data.sha256 ? run.through_line ?? lastLine : null;
+    }
+    const active = Number.isSafeInteger(target) && target === saved.end_line;
+    return `<button type="button" class="secondary" data-act="check-through"${active ? ' aria-busy="true"' : ''} data-id="${esc(saved.name)}" data-line="${esc(saved.end_line)}" data-sha="${esc(UI.data.sha256)}"${checkBusy() ? ' disabled' : ''} title="Compile and kernel-replay lines 1–${esc(saved.end_line)} of the saved file">${icon('replay')}${active ? `Checking lines 1–${esc(saved.end_line)}…` : label}</button>${helpHTML(`check-${scope}-${saved.name}`, 'About checking through a claim', note)}`;
   }
-  function helpHTML(key, label, text) {
+  function helpHTML(key, label, text, symbol = '?') {
     const id = `help-${encodeURIComponent(key)}`;
-    return `<span class="context-help"><button type="button" class="help-icon" data-help-key="${esc(id)}" aria-label="${esc(label)}" aria-describedby="${esc(id)}">?</button><span class="help-tooltip" id="${esc(id)}" role="tooltip" hidden>${esc(text)}</span></span>`;
+    return `<span class="context-help"><button type="button" class="help-icon" data-help-key="${esc(id)}" aria-label="${esc(label)}" aria-describedby="${esc(id)}">${esc(symbol)}</button><span class="help-tooltip" id="${esc(id)}" role="tooltip" hidden>${esc(text)}</span></span>`;
   }
   // Where a check stopped because it was asked to, not at a failing command.
   const requestedCut = w => Number.isSafeInteger(w?.through_line) && w.from_line === w.through_line + 1;
@@ -441,13 +465,15 @@
     }
     // Without a reading, the exact source is the card's body, not a fold.
     const source = reading
-      ? `<div class="card-source">${sourceFoldHTML(entries, `claim:${saved.name}`, 'Lean source & proof')}</div>`
+      ? `<div class="card-source">${sourceFoldHTML(entries, `claim:${saved.name}`, true)}</div>`
       : `<div class="claim-statement"><pre class="lean-code">${leanHTML(leanOf(entries))}</pre></div>`;
     const stale = currencyPillHTML(saved) + (saved.not_rechecked ? '<span class="pill" data-tone="muted">Not rechecked</span>' : '');
     const through = requestedCut(UI.data.project_withheld) ? UI.data.project_withheld.through_line : null;
     const notRechecked = saved.not_rechecked ? `<div class="note-line" data-tone="muted">${icon('branch')}<span>Not rechecked: ${Number.isSafeInteger(through) ? `the last check covered lines 1–${esc(through)} only, so this` : 'this'} is the result of an earlier check.</span></div>` : '';
     const compatibility = walkthroughUnchecked() ? `<div class="note-line walkthrough-compatibility" data-tone="muted">${icon('branch')}<span>${esc(walkthroughMessage())}</span></div>` : '';
-    const note = compatibility + notRechecked + (saved.current === null ? `<div class="note-line" data-tone="muted">${icon('branch')}<span>${saved.input_verification_message ? esc('Inputs unverified: ' + saved.input_verification_message) : NOT_COMPARED}</span></div>`
+    const inStatus = !staticPage && !walkthroughUnchecked() && HOST?.capabilities?.runLean !== false;
+    const note = compatibility + notRechecked + (saved.current === null && saved.input_verification_message && inStatus ? ''
+      : saved.current === null ? `<div class="note-line" data-tone="muted">${icon('branch')}<span>${saved.input_verification_message ? esc('Inputs unverified: ' + saved.input_verification_message) : NOT_COMPARED}</span></div>`
       : saved.current ? '' : `<div class="note-line" data-tone="amber">${icon('branch')}<span>Out of date: ${recorded() ? 'the saved source above this claim changed since it was checked.' : `the saved source above this claim or its environment changed since it was checked.${leanOff() || walkthroughUnchecked() ? '' : ' Check the saved file to update it.'}`}</span></div>`);
     return `<section class="cell project-claim" id="cell-${esc(saved.name)}" data-claim="${esc(saved.name)}">
       <article class="claim card-${presentation.kind}" data-tone="${toneOf(c)}" data-selected="${UI.selected === saved.name}" aria-label="${esc(presentation.label)} ${esc(c.label)}">
@@ -703,7 +729,7 @@
   const asRecorded = saved => recorded() && saved.current === true;
   const currencyPillHTML = saved => saved.current === null ? `<span class="pill" data-tone="muted">${saved.input_verification_message ? 'Inputs unverified' : 'Not compared'}</span>` : asRecorded(saved) ? '<span class="pill" data-tone="muted">As recorded</span>' : saved.current ? '' : '<span class="pill" data-tone="amber">Out of date</span>';
   const currencyNoted = saved => saved.current !== true || recorded();
-  const currencyText = (saved, {inputsLabelled = false} = {}) => (saved.current === null ? (saved.input_verification_message ? (inputsLabelled ? 'unverified' : 'inputs unverified') : 'not compared') : saved.current ? (recorded() ? 'as recorded' : 'current') : 'out of date') + (saved.not_rechecked ? ' · not rechecked by the last check' : '');
+  const currencyText = saved => (saved.current === null ? (saved.input_verification_message ? 'inputs unverified' : 'not compared') : saved.current ? (recorded() ? 'as recorded' : 'current') : 'out of date') + (saved.not_rechecked ? ' · not rechecked by the last check' : '');
   const toneOf = c => walkthroughUnchecked() ? statusOf(c).tone : (c.project && !c.project.current ? 'amber' : c.project && asRecorded(c.project) ? 'muted' : statusOf(c).tone);
   // Section summaries count a project result's status and, apart, whether it
   // is out of date.

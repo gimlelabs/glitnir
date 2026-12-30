@@ -18,10 +18,12 @@
   function proofScope(name) {
     return [...document.querySelectorAll('#doc .source-controls[data-proof-claim]')].find(el => el.dataset.proofClaim === name && el.dataset.sha === UI.data.sha256);
   }
+  const inputsUnverified = saved => saved?.current === null && !!saved.input_verification_message;
   function projectInspectorHTML(c) {
     const saved = c.project;
     const cell = UI.data.cells.find(cell => cell.claim === c.name);
     const reading = cell ? claimReading(trimmed(cellEntries(cell))) : null;
+    const checkLabel = saved.not_rechecked ? 'saved check' : 'last check';
     const modules = new Map();
     for (const axiom of saved.axioms) modules.set(axiom.module, [...(modules.get(axiom.module) || []), axiom.name]);
     const statement = saved.example === true ? checkedStatementHTML(saved, true) : '';
@@ -30,11 +32,14 @@
     const check = checkThroughHTML(saved, `Check lines 1–${saved.end_line}`, `Checks the saved file from the start through this declaration. Later claims keep their previous results. Shortcut: r.`, 'inspector');
     return `
       <div class="focus">${reading?.doc ? `<div class="eq">${docHTML(reading.doc)}</div>` : ''}
-        <dl><dt>name</dt><dd>${esc(saved.example === true ? c.label : c.name)}</dd><dt>lines</dt><dd>${cell ? lineLinkHTML(saved.start_line, saved.end_line) : '—'}</dd><dt>inputs</dt><dd>${currencyText(saved, {inputsLabelled: true})}</dd><dt>uses</dt><dd class="insp-uses">${!Array.isArray(saved.uses) ? '<span class="muted">not recorded by this check</span>' : saved.uses.length ? `<span class="uses">${useChipsHTML(saved)}</span>` : '—'}</dd></dl></div>
+        <dl><dt>name</dt><dd>${esc(saved.example === true ? c.label : c.name)}</dd><dt>lines</dt><dd>${cell ? lineLinkHTML(saved.start_line, saved.end_line) : '—'}</dd><dt>uses</dt><dd class="insp-uses">${!Array.isArray(saved.uses) ? '<span class="muted">not recorded by this check</span>' : saved.uses.length ? `<span class="uses">${useChipsHTML(saved)}</span>` : '—'}</dd></dl></div>
       ${compatibility}${checked}
       ${(workbench.inspectorExtensions || []).map(extension => extension.render?.(c) || '').join('')}
       ${proofGoalsHTML(c)}
-      <div class="insp-section"><h5>Assumptions from the last check</h5>${modules.size ? [...modules].map(([module, names]) => `<p class="small muted axiom-module">${esc(module)}</p><div class="axioms">${names.map(name => `<code>${esc(name)}</code>`).join('')}</div>`).join('') : '<p class="small muted">None.</p>'}</div>
+      <div class="insp-section"><h5>Axioms used</h5>
+        ${saved.axioms.some(a => a.name === 'sorryAx') ? '<p class="small axiom-warning">The checked proof depends on <code>sorry</code>.</p>' : ''}
+        <p class="small muted">${modules.size ? `The ${checkLabel} found these axioms in the proof or the lemmas it uses.` : 'None'}</p>
+        ${modules.size ? [...modules].map(([module, names]) => `<p class="small muted axiom-module">${esc(module)}</p><div class="axioms">${names.map(name => `<code>${esc(name)}</code>`).join('')}</div>`).join('') : ''}</div>
       ${check ? `<div class="insp-actions"><div class="insp-check">${check}</div></div>` : ''}
       `;
   }
@@ -53,15 +58,15 @@
   // observation seen only before a dependency change describes the old state.
   const traceSeen = new Map();
   const traceRechecks = new Map();
-  async function fetchTrace() {
-    const response = await fetch('/api/proof/trace', {cache: 'no-store', headers: API});
+  async function fetchTrace(wait = false) {
+    const response = await fetch(wait ? '/api/proof/trace?wait=1' : '/api/proof/trace', {cache: 'no-store', headers: API});
     const answer = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(answer.error || `the server answered ${response.status}`);
     return answer;
   }
-  async function readTrace() {
+  async function readTrace(wait = false) {
     const environment = environmentEpoch();
-    let answer = await fetchTrace();
+    let answer = await fetchTrace(wait);
     // First seen after a dependency change: when it was recorded is unknown.
     if (answer.id && !traceSeen.has(answer.id)) traceSeen.set(answer.id, environment === 0 ? 0 : -1);
     if (answer.id && traceRechecks.get(answer.id) === environment && answer.freshness?.status === 'matched') {
@@ -101,7 +106,11 @@
       const joined = traceRunning(trace) && trace.source_sha256 === sha256 && trace.id;
       const verified = reusable(trace, sha256);
       if (verified) previous = trace;
-      if (HOST?.capabilities?.runLean !== false && !joined && (refresh || !traceFinished(trace))) {
+      const replaceRecorder = trace.saved && trace.freshness?.status === 'stale'
+        && trace.freshness.reason === 'recorder_changed' && trace.source_sha256 === sha256
+        && UI.data?.sha256 === sha256 && environment === environmentEpoch()
+        && !document.body.classList.contains('unsaved-lean');
+      if (HOST?.capabilities?.runLean !== false && !joined && (refresh || replaceRecorder || !traceFinished(trace))) {
         UI.goals = {...UI.goals, phase: 'start'};
         const response = await fetch('/api/proof/start', {method: 'POST', headers: {...API, 'Content-Type': 'application/json'}, body: JSON.stringify({sha256})});
         trace = await response.json().catch(() => ({}));
@@ -120,26 +129,41 @@
       }
       UI.goals = {previous: traceFinished(trace) ? null : previous, started, refreshing: refresh, environment, trace, owned};
       render();
-      if (traceRunning(trace) || traceChecking(trace)) goalTimer = setTimeout(() => pollGoals(trace.id, epoch), 750);
+      if (traceRunning(trace) || traceChecking(trace)) followProof(trace, epoch);
     } catch (error) {
       if (epoch !== goalEpoch) return;
       UI.goals = {previous, environment, trace: {status: 'unavailable', source_sha256: sha256, message: error.message || String(error), nodes: []}};
       render();
     }
   }
-  async function pollGoals(id, epoch) {
+  function resumeNotebookPolling() {
+    const job = UI.data?.lean_job;
+    if (!linkedPath() && ((job?.same_process && job.kind === 'proof') || UI.data?.preview?.freshness?.status === 'checking')) {
+      void refresh();
+    }
+  }
+  function followProof(trace, epoch) {
+    // The local service holds one request until completion or the next progress
+    // update. Other readers keep their existing timed polling behavior.
+    const wait = trace.wait_for_update === true;
+    goalTimer = setTimeout(() => pollGoals(trace.id, epoch, wait), wait ? 0 : 750);
+  }
+  async function pollGoals(id, epoch, wait) {
     try {
-      const trace = await readTrace();
+      const trace = await readTrace(wait);
       if (epoch !== goalEpoch) return;
       if (trace.id !== id) throw new Error('Another proof observation replaced this one. Inspect the goals again.');
+      const previous = UI.goals.trace;
       UI.goals = {...UI.goals, previous: traceFinished(trace) ? null : UI.goals.previous, trace};
-      render();
-      if (traceRunning(trace) || traceChecking(trace)) goalTimer = setTimeout(() => pollGoals(id, epoch), 750);
+      if (!updateProofProgress(previous, UI.goals)) render();
+      if (traceRunning(trace) || traceChecking(trace)) followProof(trace, epoch);
       else if (blockedByLean(trace)) void load();
+      else resumeNotebookPolling();
     } catch (error) {
       if (epoch !== goalEpoch) return;
       UI.goals = {...UI.goals, trace: {status: 'unavailable', source_sha256: UI.goals.trace.source_sha256, message: error.message || String(error), nodes: []}};
       render();
+      resumeNotebookPolling();
     }
   }
   async function cancelGoals() {
@@ -159,6 +183,7 @@
       UI.goals = {...UI.goals, trace: {status: 'stopped', source_sha256: UI.goals.trace.source_sha256, nodes: []}};
       render();
       void fetch('/api/proof/cancel', {method: 'POST', headers: {...API, 'Content-Type': 'application/json'}, body: '{}'}).catch(() => null);
+      resumeNotebookPolling();
       return;
     }
     if (!UI.goals.owned) {
@@ -181,16 +206,45 @@
       return `<div class="goal-block"><pre class="goal goal-target">${esc(goal.slice(at + 1))}</pre><div class="goal-context"><div class="goal-detail-label">Context</div><pre class="goal">${esc(goal.slice(0, at))}</pre></div></div>`;
     }).join('')
     : empty;
+  const progressSeconds = run => Math.max(0, Math.floor((Date.now() - (run.started ?? Date.now())) / 1000));
+  const progressStage = trace => traceChecking(trace) ? trace.freshness.message || 'Comparing captured inputs' : trace.message || 'Preparing the saved proof';
+  function updateProofProgress(previous, run) {
+    // Within a phase only the stage and clock change. Keep Cancel mounted and focused.
+    const trace = run.trace;
+    if (previous.status !== trace.status || previous.source_sha256 !== trace.source_sha256
+      || previous.message === 'Cancelling' || trace.message === 'Cancelling'
+      || !(traceRunning(trace) || (traceChecking(previous) && traceChecking(trace)))) return false;
+    const activity = $('proof-run-activity');
+    const stage = activity.querySelector('.proof-progress-stage');
+    const time = activity.querySelector('.proof-progress-time');
+    if (!stage || !time) return false;
+    const message = progressStage(trace) + '…';
+    if (stage.textContent !== message) stage.textContent = message;
+    time.textContent = progressSeconds(run) + 's elapsed';
+    return true;
+  }
   function proofProgressHTML(run) {
-    const seconds = Math.max(0, Math.floor((Date.now() - (run.started ?? Date.now())) / 1000));
-    return `<section class="proof-progress"><div class="check-progress-copy"><span class="check-progress-indicator" aria-hidden="true"></span><div><div role="status"><strong class="proof-progress-title">${run.trace.status === 'saving' ? 'Saving proof observation' : traceChecking(run.trace) ? 'Comparing proof inputs' : run.refreshing ? 'Refreshing proof goals' : 'Recording proof goals'}</strong><div class="proof-progress-stage goal-state">${esc(traceChecking(run.trace) ? run.trace.freshness.message || 'Comparing captured inputs' : run.trace.message || 'Preparing the saved proof')}…</div></div><div class="small muted proof-progress-time">${seconds}s elapsed</div></div></div><button type="button" class="secondary" data-act="goal-cancel"${run.trace.status === 'saving' ? ' disabled' : ''}>${run.trace.status === 'saving' ? 'Finishing' : traceChecking(run.trace) || !run.starting && !run.owned ? 'Stop following' : 'Cancel'}</button></section>`;
+    const seconds = progressSeconds(run);
+    return `<section class="proof-progress"><div class="check-progress-copy"><span class="check-progress-indicator" aria-hidden="true"></span><div><div role="status"><strong class="proof-progress-title">${run.trace.status === 'saving' ? 'Saving proof observation' : traceChecking(run.trace) ? 'Comparing proof inputs' : run.refreshing ? 'Refreshing proof goals' : 'Recording proof goals'}</strong><div class="proof-progress-stage goal-state">${esc(progressStage(run.trace))}…</div></div><div class="small muted proof-progress-time">${seconds}s elapsed</div></div></div><button type="button" class="secondary" data-act="goal-cancel"${run.trace.status === 'saving' ? ' disabled' : ''}>${run.trace.status === 'saving' ? 'Finishing' : traceChecking(run.trace) || !run.starting && !run.owned ? 'Stop following' : 'Cancel'}</button></section>`;
+  }
+  function inspectorProgress(goals) {
+    if (!traceRunning(goals?.trace)) return '';
+    if (goals.trace.status === 'saving') return 'Saving…';
+    if (goals.trace.message === 'Cancelling') return 'Cancelling…';
+    if (goals.refreshing) return 'Refreshing…';
+    return goals.phase === 'read' ? 'Loading…' : 'Recording…';
   }
   function proofGoalsHTML(c, range = c.project, renderSteps = goalStepsHTML, renderHeader) {
-    const head = HOST?.capabilities?.runLean === false ? '<h5>Proof steps</h5>' : `<h5>Proof steps ${helpHTML('proof-goals', 'About proof goals', 'See what Lean still needs to prove before and after each tactic. Run Check to update the proof status.')}</h5>`;
-    const section = (content, action = '', refresh = false) => renderHeader
-      ? renderHeader(action) + content
-      : `<div class="insp-section goal-section"><div class="goal-heading">${head}${refresh ? action : ''}</div>${content}${refresh ? '' : action}</div>`;
-    const unavailable = content => renderHeader ? renderHeader('') + content : `<div class="insp-section goal-section">${head}${content}</div>`;
+    function heading(display) {
+      const help = HOST?.capabilities?.runLean === false
+        ? 'These goals show what Lean still needed to prove before and after each tactic.'
+        : 'See what Lean still needs to prove before and after each tactic. Run Check to update the proof status.';
+      const version = leanVersion(display?.environment?.toolchain);
+      const captured = display?.environment?.kind === 'frozen_snapshot' ? 'from a captured snapshot ' : '';
+      const recording = version ? ` Recorded ${captured}with Lean ${version}.` : '';
+      return `<h5>Proof steps ${helpHTML('proof-goals', 'About proof goals', help + recording)}</h5>`;
+    }
+    const unavailable = content => renderHeader ? renderHeader('') + content : `<div class="insp-section goal-section">${heading()}${content}</div>`;
     if (HOST?.capabilities?.recording === false) return unavailable('<p class="small muted">No proof steps saved for this source. Read the proof in Source.</p>');
     if (linkedPath()) return unavailable('<p class="small muted">Open this notebook in its own preview to inspect its proof goals.</p>');
     if (leanOff() || walkthroughUnchecked()) return unavailable(`<p class="small muted">${esc(walkthroughUnchecked() ? walkthroughMessage() : UI.data.preview?.lean?.message || `Proof steps need Lean ${leanVersion(UI.data.preview.lean.toolchain)}.`)} The saved proof stays readable.</p>`);
@@ -221,7 +275,11 @@
         display = trace;
         refresh = true;
       }
-      else { message = note('muted', `${trace.saved ? 'Saved observation: ' : ''}Recorded inputs matched the latest comparison sample. Goals are shown as recorded; use Check for proof status.`); display = trace; refresh = true; }
+      else {
+        if (renderHeader) message = note('muted', `${trace.saved ? 'Saved observation: ' : ''}Recorded inputs matched the latest comparison sample. Goals are shown as recorded; use Check for proof status.`);
+        display = trace;
+        refresh = true;
+      }
     }
     const previous = !display && previousGoalTrace();
     if (previous) {
@@ -232,7 +290,11 @@
     const results = display ? `<div class="goal-results" data-goal-key="${esc(key)}" tabindex="0" role="region" aria-label="Recorded proof goals">${renderSteps(c, display, key, range)}</div>` : '';
     const action = traceRunning(trace) || traceChecking(trace) ? '' : button(refresh);
     const saveError = trace?.save_error ? note('amber', `This observation could not be saved: ${esc(trace.save_error)}`) : '';
-    return section(saveError + message + (previous ? '<p class="small muted goal-previous-recording">Previous recording</p>' : '') + results, action, refresh);
+    const content = saveError + message + (previous ? '<p class="small muted goal-previous-recording">Previous recording</p>' : '') + results;
+    if (renderHeader) return renderHeader(action) + content;
+    const stage = inspectorProgress(goals);
+    const progress = stage ? `<span class="goal-progress"><span class="check-progress-indicator" aria-hidden="true"></span>${stage}</span>` : '';
+    return `<div class="insp-section goal-section"><div class="goal-heading">${heading(display)}${progress}${refresh ? action : ''}</div>${content}${refresh ? '' : action}</div>`;
   }
 
   function goalKey(name, trace) {
@@ -334,11 +396,8 @@
     const nodes = workbench.readingSteps(trace.nodes.filter(n => n.range.start.line >= start && n.range.start.line <= end));
     const messages = [...(trace.errors || []), ...(trace.warnings || [])];
     const messagesHTML = messages.length ? `<section class="goal-messages" aria-label="Lean messages for the file"><h6 class="goal-detail-label">Lean messages for the file · ${messages.length}</h6><pre>${esc(messages.join('\n\n'))}</pre></section>` : '';
-    const version = leanVersion(trace.environment?.toolchain);
-    const captured = trace.environment?.kind === 'frozen_snapshot' ? 'from a captured snapshot ' : '';
-    const provenance = version ? `<p class="small muted goal-recording">Recorded ${captured}with Lean ${esc(version)}</p>` : '';
     if (!nodes.length) {
-      return `<div class="note-line goal-note" data-tone="muted">${icon('branch')}<span>No tactic steps were recorded for this claim. It may be a term proof${trace.status === 'partial' ? ', or Lean stopped before it' : ''}.</span></div>${messagesHTML}${provenance}`;
+      return `<div class="note-line goal-note" data-tone="muted">${icon('branch')}<span>No tactic steps were recorded for this claim. It may be a term proof${trace.status === 'partial' ? ', or Lean stopped before it' : ''}.</span></div>${messagesHTML}`;
     }
     const position = goalPosition?.key === key ? goalPosition : null;
     const index = Math.min(position?.index ?? 0, nodes.length);
@@ -363,7 +422,7 @@
     const before = selected ? `<section class="goal-result goal-before" aria-labelledby="goal-before-title"><h6 id="goal-before-title" class="goal-result-title">Goals before step ${index}</h6>${goalBlocksHTML(selected.before, '<p class="small muted">No goals were recorded before this step.</p>')}</section>` : '';
     return (trace.status === 'partial' ? `<div class="note-line goal-note" data-tone="amber">${icon('branch')}<span>Lean reported errors in the file; some steps may be missing.</span></div>` : '')
       + nav + goalInferenceHTML(nodes, index, position?.split) + tactic + result + before
-      + messagesHTML + provenance;
+      + messagesHTML;
   }
 
   function updateInspector(html) {
@@ -394,11 +453,17 @@
       return;
     }
     const st = statusOf(c);
-    const currency = c.project && currencyNoted(c.project) ? currencyText(c.project) : '';
-    const tone = currency ? (c.project.current === false ? 'amber' : 'muted') : st.tone;
-    const label = currency ? `${st.label.toLowerCase()} · ${currency}` : st.label.toLowerCase();
+    const unverified = inputsUnverified(c.project);
+    const currency = c.project && (currencyNoted(c.project) || c.project.not_rechecked) ? currencyText(c.project) : '';
+    const tone = currency && !unverified ? (c.project.current === false ? 'amber' : 'muted') : st.tone;
+    const label = unverified ? (c.project.not_rechecked ? `Saved result · ${st.label}` : st.label)
+      : currency ? `${st.label.toLowerCase()} · ${currency}` : st.label.toLowerCase();
+    const warning = unverified ? ` <span class="input-warning"><span class="pill" data-tone="amber">Inputs unverified</span>${helpHTML(
+      'inspector-inputs', 'About unverified inputs',
+      'The result is from the saved check. Glitnir couldn’t confirm that the source and dependencies still match it.', 'i'
+    )}</span>${c.project.not_rechecked ? ' · not rechecked by the last check' : ''}` : '';
     $('insp-title').textContent = c.project ? c.label : c.name;
-    $('insp-sub').innerHTML = `${esc(c.keyword || 'claim')} · <span class="pill" data-tone="${esc(tone)}">${esc(label)}</span>`;
+    $('insp-sub').innerHTML = `${esc(c.keyword || 'claim')} · <span class="pill" data-tone="${esc(tone)}">${esc(label)}</span>${warning}`;
     if (c.project) {
       updateInspector(projectInspectorHTML(c));
       return;
@@ -429,5 +494,5 @@
       : '<p class="goal-complete" data-tone="green">No goals remain in this step’s scope.</p>';
   }
 
-  Object.assign(workbench, {proofProgressHTML, cancelGoals, inspectGoals, selectGoalStep, editGoalSource, proofScope, refutationHTML, renderInspector, proofGoalsHTML, goalBlocksHTML, emptyAfterGoalsHTML, goalSourceHTML, currentGoalTrace});
+  Object.assign(workbench, {proofInProgress: () => traceRunning(UI.goals?.trace) || traceChecking(UI.goals?.trace), proofProgressHTML, cancelGoals, inspectGoals, selectGoalStep, editGoalSource, proofScope, refutationHTML, renderInspector, proofGoalsHTML, goalBlocksHTML, emptyAfterGoalsHTML, goalSourceHTML, currentGoalTrace});
 })();

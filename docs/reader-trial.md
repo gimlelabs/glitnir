@@ -206,7 +206,7 @@ what they say the notebook claims; their first mention of anything a card says
 | Element | Expected |
 | --- | --- |
 | Banner | **Check saved file** and **Show project setup** |
-| Claim cards | Claims 1 to 5 as **Theorem** cards with no status pill: docstring, a "Statement" field, "Construction in Lean source." and a closed fold "Lean source & proof · N lines". Claim 4 reads "Unfinished: contains a proof placeholder." |
+| Claim cards | Claims 1 to 5 as **Theorem** cards with no status pill: docstring, a "Statement" field, "Construction in Lean source." and a closed fold "Show proof" with "Lean · N lines". Claim 4 reads "Unfinished: contains a proof placeholder." |
 | Other cards | **Definition** `oddSum`; **Assumption** `square_mod_four`, reading "Assumed without a proof." |
 | Folds | Variant A: a **Show through** bar with **Level 1 · Overview** and **All levels**; three folded sections each show a heading, a first paragraph and "No claim observations". Variant B: no **Show through** bar; every paragraph visible |
 | Inspector | "No saved results": "No claim of this file has a saved result. Check the saved file to see each claim's status here." |
@@ -267,7 +267,7 @@ sentence, the Lean line instead, or nothing.
 | Target | "The identity $k^2 + (2k + 1) = (k + 1)^2$ then turns the claim for $k$ into the claim for $k + 1$.", in the section "How the proof goes" |
 | Variant A | Hidden at **Level 1 · Overview**. The visible summary reads "The proof is an induction on $n$ that uses the step formula from the first section." Clicking the summary or choosing **All levels** shows the target |
 | Variant B | Visible below the heading "How the proof goes" |
-| Not the target | Claim 3's fold "Lean source & proof" holds the Lean line `_ = (k + 1) * (k + 1)` of the `calc` |
+| Not the target | Claim 3's fold "Show proof" holds the Lean line `_ = (k + 1) * (k + 1)` of the `calc` |
 
 No questions after T3. Record: found the sentence, found the Lean line instead,
 or not found; the time; the folds opened.

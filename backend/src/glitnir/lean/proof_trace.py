@@ -6,10 +6,12 @@ import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from functools import cache
 from importlib.metadata import version
 from pathlib import Path
 from typing import Any, Callable
 
+from glitnir.lean import artifact_store
 from glitnir.lean.artifacts import map_artifacts
 from glitnir.lean.awake import awake, noting_sleep
 from glitnir.lean.environment import MAX_SOURCE_BYTES, MAX_TIMEOUT_MS
@@ -32,10 +34,11 @@ from glitnir.lean.project_snapshot import (
     artifact_lease,
     capture,
     freshness_slot,
+    observation_identity,
     snapshot_slot,
 )
 from glitnir.lean.sandbox import SandboxUnavailable
-from glitnir.lean.scratch import scratch_directory
+from glitnir.lean.scratch import persistent_scratch_directory, scratch_directory
 
 PROGRAM = Path(__file__).with_name("ProofTrace.lean")
 MAX_NODES = 4096
@@ -319,6 +322,12 @@ def _check_configuration(project: Path | None, resolution: Resolution) -> None:
             raise SnapshotError("Project configuration changed; refresh proof steps.")
 
 
+@cache
+def _library_cache() -> Path:
+    """One private link tree per backend, serialized by the snapshot slot."""
+    return persistent_scratch_directory("glitnir-proof-libraries-") / "lib"
+
+
 @contextmanager
 def _observation_inputs(
     root: Path,
@@ -351,6 +360,9 @@ def _observation_inputs(
     if resolution is None:
         raise SnapshotError("Missing inspected project resolution.")
     _check_configuration(project, resolution)
+    libraries = (
+        _library_cache() if artifact_store.store_directory() is not None else None
+    )
     with artifact_lease(root) as store:
         snapshot = capture(
             root,
@@ -364,6 +376,7 @@ def _observation_inputs(
             },
             text=saved,
             store=store,
+            library_cache=libraries,
             deadline=deadline,
         )
         if snapshot.source.read_bytes() != saved.encode():
@@ -380,6 +393,11 @@ def _observation_inputs(
                 "environment_sha256": snapshot.environment_identity,
             },
         )
+        # Only the library links survive a successful observer exit. Never retain the
+        # executable, project artifacts, source or a running Lean process.
+        tree = snapshot.toolchain / "lib"
+        if libraries is not None and tree.is_dir():
+            tree.rename(libraries)
 
 
 def trace_file(
@@ -514,6 +532,7 @@ def trace_file(
                     deadline=deadline,
                     on_poll=report_progress,
                 )
+                progress("Finalizing proof steps")
             result = _validate_trace(
                 json.loads(read_regular(report, OUTPUT_BYTES)), saved
             )
@@ -611,21 +630,19 @@ def trace_freshness(
                 return {"status": "unavailable", "message": inspected["message"]}
             setup, resolution = inspected["setup"], inspected["resolution"]
             root = Path(temporary).resolve()
-            with artifact_lease(root) as store:
-                snapshot = capture(
-                    root,
-                    source,
-                    setup,
-                    _toolchain(),
-                    Path(project["root"]).resolve(),
-                    cancellation,
-                    configuration={
-                        item["path"]: item["sha256"] for item in resolution["inputs"]
-                    },
-                    text=saved,
-                    store=store,
-                    deadline=deadline,
-                )
+            identity = observation_identity(
+                root,
+                source,
+                setup,
+                _toolchain(),
+                Path(project["root"]).resolve(),
+                cancellation,
+                configuration={
+                    item["path"]: item["sha256"] for item in resolution["inputs"]
+                },
+                text=saved,
+                deadline=deadline,
+            )
             _check_configuration(Path(project["root"]).resolve(), resolution)
         if (
             read_regular(source, MAX_SOURCE_BYTES).decode().replace("\r\n", "\n")
@@ -634,7 +651,7 @@ def trace_freshness(
             return {"status": "stale", "message": "The saved source changed."}
         if cancellation.is_set():
             return {"status": "unavailable", "message": "Comparison cancelled."}
-        if snapshot.environment_identity != recorded:
+        if identity != recorded:
             return {"status": "stale", "message": "Project inputs changed."}
         return {
             "status": "matched",
