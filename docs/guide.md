@@ -295,6 +295,35 @@ If the shared project has moved, compare both versions and submit your edit agai
 
 Open **Memory** to search questions, failed attempts, counterexamples and decisions across revisions you can access. Select an entry to revisit its claim or proof comparison. Decision reasons are shared with the proposer. Notes stay on the revision where they were added.
 
+## Work on a shared revision
+
+Open **Glitnir: Open Project Workspace…** or open the project in Gimle.
+The project owner can choose a claim in the current revision and then
+**Protect statement** to require independent checks before accepting a proof.
+
+- **Ask Odin** sends the entire saved Lean file to the selected runner for a single proof. Enter the Lake project name configured on that runner. Check the preview and cost warning. After the candidate passes its first check, choose **Create proposal** to see the change.
+- **Start study** compares two teams. Set a limit of 3–16 proof attempts across all rounds. Research turns can incur additional costs. In **Research**, read the reports, cancel a running study or resume at a checkpoint.
+- **Verify revision** asks an enrolled worker to replay the project. Owners can grant a reader a limited number of checks under **Manage access → Checks**. Access and allowances are specific to one revision.
+
+Review the proposal and its dependencies. An Odin proposal or a change to
+a protected project needs a successful independent replay before acceptance.
+A checked candidate alone is insufficient. **View receipt** shows what was
+checked, including assumptions and revision identifiers. Queue time ends when a
+worker takes the job. Worker time includes any wait for its local Lean process.
+The worker currently supports self-contained Lean 4.36 libraries with a
+default Lake TOML configuration. Projects with external packages still need
+local checks.
+
+After accepting, the owner can choose **Apply locally…** in VS Code. Choose
+the matching checkout, review the diff and confirm the edit. Save and run
+**Check** for fresh local results. Auto Save may save immediately. If the
+checkout has changed, compare the revisions and reconcile your edits first.
+
+**Export revision** saves private Lean sources, configuration and available
+verification evidence. Review the complete bundle before sharing. You can
+[prepare an offline project](../web/README.md#prepare-a-portable-project)
+without uploading anything.
+
 ## Export and history
 
 **More → Export HTML** writes a self-contained snapshot with its saved Lean

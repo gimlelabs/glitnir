@@ -2,7 +2,7 @@
 
 Open a saved Lean notebook in a browser using the same renderer as VS Code. Only the build machine needs the Glitnir wheel. The reader needs no server, account or Lean installation.
 
-From the repository root with the 2.3.5 backend installed as described in [Development](../DEVELOPMENT.md), run
+From the repository root with the 3.0.0 backend installed as described in [Development](../DEVELOPMENT.md), run
 
 ```sh
 .venv/bin/python -m unittest discover -s web
@@ -63,3 +63,45 @@ The two hosts share the notebook, source, graph, inspector and derivation code. 
 This first comparison covers a single file with no external assets. Project links, custom providers, Odin requests and independent verification remain outside this prototype. The read-only bridge declares which actions and recordings the renderer can use in each reader.
 
 One desktop parser limitation surfaced during the comparison. Replacing `le_of_lt hx.2` with `hx.2.le` in the boundedness proof also passes Lean, but Glitnir 2.1 stops recognising later command boundaries. That can mark the last three results out of date or cause a subsequent prose block to display as raw source. The example uses the first spelling. The parser needs its own regression test before changing freshness behaviour.
+
+## Prepare a portable project
+
+In the shared workspace, choose **Export revision** and save the replay bundle.
+With the Glitnir backend installed, run the following from the repository root.
+Use a trusted local folder, an existing parent and a fresh destination name.
+
+```sh
+.venv/bin/python web/publish_project.py "$HOME/Downloads/revision.json" "$HOME/glitnir-preview"
+```
+
+Open `glitnir-preview/index.html` in Chromium. Each notebook uses the same
+offline reader. The download links provide the exact Lean sources and Lake
+configuration in `project.zip`, plus the original `revision.json`.
+
+### Replay without an account
+
+Use a trusted Glitnir checkout, its matching backend and Lean 4.36. After
+reviewing the project, run this from the repository root.
+
+```sh
+.venv/bin/python web/replay_project.py "$HOME/glitnir-preview/revision.json"
+```
+
+The command uses the Lean sources embedded in the bundle. It builds the
+modules in dependency order and runs kernel replay in the local sandbox.
+It checks each recorded statement, name and line range, then prints the
+revision digest, counts and axioms. Compare the digest with one obtained
+separately from the author. A successful replay applies to this revision
+alone. It does not authenticate the author, the recorded worker, an earlier
+revision or the accompanying web pages.
+
+Only self-contained default Lake TOML libraries with recorded statements
+in every module are supported. Creating or opening the preview runs no
+Lean. The included evidence is historical.
+
+**Keep this directory private until reviewed.** It contains the entire
+revision, including comments, project configuration and any worker or project
+identifiers in receipts. Review the bundle as well as the visible pages.
+Anyone with a copy can redistribute it even if access to Gimle is revoked.
+The command creates local files only. If approved for sharing, distribute
+the complete folder together.

@@ -4,6 +4,25 @@ Proposed sequence after 2.1, December 2026. Each milestone has a demonstration t
 
 **One Lean project, two ways to work.** Desktop remains a local-first VS Code extension. People and local agents can edit Lean files directly, with Odin optional. Web is a browser workspace for reading, directing agents and reviewing proposals. Lean source is visible and read-only there. A desktop save is private until explicitly shared.
 
+## 3.0 development review
+
+The local build combines the milestones below in the shared project workspace.
+See the [workflow](docs/guide.md#work-on-a-shared-revision) and
+[offline replay instructions](web/README.md#replay-without-an-account).
+
+| Milestone | Implemented and exercised locally | Still to validate or extend |
+| --- | --- | --- |
+| 2.4 | One proposal tied to a revision, protected statements, project replay and an explicit desktop diff | Live paid runner trial, helper and multi-file edits |
+| 2.5 | Two research teams, proof limits, approval at checkpoints, retries, cancellation and usage reports | Actual provider spend and recovery after a real interruption |
+| 2.6 | Reader allowances for one revision, revocation, expiring leases and a rotating worker for one owner's projects | Hosted service across independent owners and scheduling under load |
+| 3.0 | Two-account rational interval investigation, protected conclusion, source-bound export and independent replay | Staging with real accounts, external dependencies for the original real interval example and approval for public distribution |
+
+The browser and VS Code use the same project view. Deploy the matching reader
+and API together, then verify both with an enrolled worker before release.
+The service supports self-contained default Lake TOML libraries on Lean 4.36.
+Only the owner can launch paid work. A proof attempt limit does not cap total
+provider charges.
+
 ## 2.2 · Shared reader
 
 Start with the same saved notebook, renderer and proof observations in VS Code and a browser. Compare the exposition, source, claim dependencies, tactic order, branches and goals. Mark imported results as historical. Keep the browser independent of a running editor or local Lean process.
