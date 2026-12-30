@@ -611,7 +611,7 @@ the dry run confirms or corrects them like the others.
 | Status beside the filename | "3 kernel checked", "1 contains sorry", "1 additional assumptions" |
 | Needs review bar | "Needs review · 5 items" |
 | Result panel | "Last checked snapshot", one entry per claim with its pill text and "Assumptions: …", and **Check details** |
-| Inspector | Claim 1 selected: "theorem · kernel checked"; name, lines, result "unverified", uses; a **Proof steps** section with **Show proof steps**; "Assumptions from the last check"; **Check lines 1–24** |
+| Inspector | Claim 1 selected, **Kernel checked** and **Inputs unverified**. Look for its name, lines and dependencies, **Show proof steps**, **Axioms used** and **Check lines 1–24**. |
 | Check stages | Stages include "Preparing check…", "Inspecting project dependencies…", "Preparing isolated environment…" and "Checking saved file…", and with empty caches "Replaying imported modules once; later checks reuse it…". Exact sequence: record during dry run |
 
 ### T4. Verify part of the notebook

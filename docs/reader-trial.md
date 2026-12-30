@@ -312,9 +312,9 @@ whether they say it proves or checks the claim again.
 
 | Element | Expected |
 | --- | --- |
-| Control | Claim 3 selected; **Show proof steps** in the Inspector's **Proof steps** section (help: "See what Lean still needs to prove before and after each tactic. Run Check saved file to update the proof status.") |
+| Control | Claim 3 selected, with **Show proof steps** in the inspector. Help explains what the goals mean and when to use **Check**. |
 | While running | "Recording proof goals" with a stage line, "Ns elapsed" and **Cancel**. Duration: record during dry run |
-| After | "Recorded inputs matched the latest comparison sample. Goals are shown as recorded; use Check saved file for proof status." (whether it starts "Saved observation:": record during dry run); **Previous**, a step list starting "Starting goals", "Step 1 of N · induction", and **Next**; the starting goal `oddSum n = n * n`; "Goals after step i" and "Goals before step i"; "No goals remain in this step’s scope." where a branch closes; a line "Recorded … with Lean 4.36.0" (other words, such as "from a captured snapshot", can stand between "Recorded" and "with"); **Refresh**. N and the step names: record during dry run |
+| After | **Previous**, **Starting goals**, the tactic list, **Next** and **Refresh**. The first goal is `oddSum n = n * n`. Select a step to see the goals before and after it. Open **About proof goals** to see the Lean version. Record the step count and tactic names during the dry run. |
 | Claim 3 | Still **Kernel checked**; nothing else on the card changes |
 
 **Questions** (screen: yes):

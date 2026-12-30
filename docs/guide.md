@@ -41,8 +41,10 @@ showing matched goals. Stale goals stay hidden. Loose-file observations are
 historical. Review tactic text, goals and diagnostics for source or local paths
 before sharing the recording.
 
-If a different proof recorder wrote the saved goals, rename the observations
-file before recording new steps. This keeps the original available.
+After an upgrade, **Show proof steps** can rerun Lean and replace a compatible
+recording even if the source is unchanged. Copy the observations file first if
+you want to keep it. If Glitnir reports an incompatible recorder format,
+rename the file before recording new steps.
 
 Tools can read a saved observation with:
 
