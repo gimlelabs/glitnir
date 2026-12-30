@@ -2415,7 +2415,7 @@ test('a failed view keeps the lines of its Lean error, as text', async () => {
   } finally { window.close(); }
 });
 
-test('Check stays in the toolbar across Notebook and Source; the banner shows only notices', async () => {
+test('Check stays in the toolbar across Notebook, Source and Explore; the banner shows only notices', async () => {
   const snapshot = projectNotebook();
   const w = await renderSnapshot(snapshot);
   try {
@@ -2436,10 +2436,88 @@ test('Check stays in the toolbar across Notebook and Source; the banner shows on
     assert.match(banner.textContent, /Could not read saved results/);
 
     d.querySelector('[data-mode="graph"]').click();
-    assert.equal(check.hidden, true);
+    assert.equal(check.hidden, false);
+    assert.match(check.title, /Demo\.lean only/);
+    d.querySelector('[data-act=explore-derivation]').click();
+    assert.equal(check.hidden, false);
     d.querySelector('[data-mode="doc"]').click();
     assert.equal(check.hidden, false);
   } finally { w.close(); }
+});
+
+test('Explore Check saves and checks only the open notebook while inspecting another file in Impact', async () => {
+  const snapshot = projectNotebook();
+  const messages = [];
+  const savedDigest = 'f'.repeat(64);
+  const w = await renderSnapshot(snapshot, {onMessage: m => {
+    messages.push(m);
+    if (m.path === '/api/project/check') snapshot.preview.check = {status:'running', source_sha256:savedDigest, message:'Checking'};
+  }, onPrepareCheck: () => ({status: 200, json: {sha256: savedDigest}})});
+  const d = w.document;
+  try {
+    w.glitnirHost.projectImpact = async () => ({token:'x', direct:1, indirect:0, edges:[[0,1]], nodes:[
+      {name:'base', file:'A.lean', line:5, distance:0, savedStatus:'checked'},
+      {name:'consumer', file:'B.lean', line:7, distance:1, savedStatus:'checked'},
+    ]});
+    d.querySelector('[data-mode=graph]').click();
+    d.querySelector('[data-act=project-impact]').click();
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.ok(d.querySelector('.impact-summary'));
+    const button = d.getElementById('check-project');
+    assert.equal(button.hidden, false);
+    assert.match(button.title, /Demo\.lean only/);
+    button.click();
+    assert.equal(button.getAttribute('aria-busy'), 'true');
+    assert.equal(button.disabled, true);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    const actions = messages.filter(m => m.type === 'prepareCheck' || m.path === '/api/project/check');
+    assert.deepEqual(actions.map(m => m.type), ['prepareCheck', 'request']);
+    assert.deepEqual(JSON.parse(actions[1].body), {sha256:savedDigest});
+    assert.doesNotMatch(d.querySelector('.impact-summary').textContent, /Earlier graph/);
+    assert.equal(button.disabled, true);
+    d.querySelector('[data-act=graph-full]').click();
+    d.querySelector('[data-act=project-impact]').click();
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.ok(d.querySelector('.impact-summary'));
+    snapshot.preview.check = {status:'checked_snapshot', source_sha256:savedDigest, theorems:[]};
+    await w.glitnirPoll();
+    assert.match(d.querySelector('.impact-summary').textContent, /Earlier graph/);
+    assert.equal(d.querySelector('[data-act=impact-recheck]'), null);
+  } finally { w.close(); }
+});
+
+test('Explore Check surfaces save failures, cancellations and incomplete results beside the graph', async () => {
+  const snapshot = projectNotebook();
+  const w = await renderSnapshot(snapshot, {onPrepareCheck: () => ({status:409, json:{error:'Could not save'}})});
+  const d = w.document;
+  try {
+    d.querySelector('[data-mode=graph]').click();
+    d.getElementById('check-project').click();
+    await new Promise(resolve => setTimeout(resolve, 40));
+    const feedback = d.getElementById('explore-check-notice');
+    assert.ok(feedback && !feedback.closest('[hidden]'));
+    assert.match(feedback.textContent, /Could not save/);
+  } finally { w.close(); }
+
+  const other = await renderSnapshot(snapshot);
+  try {
+    other.document.querySelector('[data-mode=graph]').click();
+    const feedback = other.document.getElementById('explore-check-notice');
+    for (const [result, message] of [
+      [{status:'unavailable', message:'Lean missing'}, /Lean missing/],
+      [{status:'cancelled', cancelled:true}, /Check cancelled/],
+      [{status:'checked_snapshot', withheld:{from_line:13, message:'<unknown>'}}, /line 13.*<unknown>/],
+    ]) {
+      snapshot.preview.check = {...result, source_sha256:snapshot.sha256};
+      await other.glitnirPoll();
+      assert.equal(feedback.closest('[hidden]'), null);
+      assert.match(feedback.textContent, message);
+      assert.equal(feedback.querySelector('unknown'), null);
+    }
+    snapshot.preview.check = {status:'checked_snapshot', source_sha256:snapshot.sha256, theorems:[]};
+    await other.glitnirPoll();
+    assert.equal(feedback.hidden, true);
+  } finally { other.close(); }
 });
 
 test('Check saves a dirty notebook before posting its new digest and loose files hide project details', async () => {
@@ -4218,24 +4296,48 @@ for (const graph of ['claim', 'walkthrough']) {
       const detail = () => d.getElementById('graph-detail');
       const badges = () => [...detail().querySelectorAll('.pill, .graph-verification strong')].map(pill => pill.textContent);
       const outcome = graph === 'claim' ? 'Kernel checked' : 'Previously kernel checked';
-      assert.deepEqual(badges(), [outcome, 'Checking freshness']);
+      assert.deepEqual(badges(), [outcome, graph === 'claim' ? 'Comparing…' : 'Comparing inputs…']);
       assert.ok(detail().textContent.includes(saved.input_verification_message));
       const exported = window.glitnirWorkbench.proofGraphHTML(snapshot, {staticPage: true});
       assert.match(exported, /Not compared/);
-      assert.doesNotMatch(exported, /Checking freshness/);
+      assert.doesNotMatch(exported, /Comparing inputs/);
       snapshot.preview.freshness.status = 'compared';
       saved.input_verification_message = 'Captured bytes match. Build provenance is unverified <example>.';
       await window.glitnirPoll();
-      assert.deepEqual(badges(), [outcome, graph === 'claim' ? 'Unverified' : 'Inputs unverified']);
+      assert.deepEqual(badges(), [outcome, graph === 'claim' ? 'Not verified' : 'Inputs not verified']);
       assert.ok(detail().textContent.includes(saved.input_verification_message));
       assert.equal(detail().querySelector('example'), null);
       assert.doesNotMatch(detail().textContent, /hasn’t been compared/);
       const selected = d.querySelector('.proof-node.chosen');
-      assert.equal(selected.querySelector('.proof-node-meta').textContent, 'Inputs unverified');
-      assert.match(selected.getAttribute('aria-label'), /Inputs unverified/);
+      assert.equal(selected.querySelector('.proof-node-meta').textContent, 'Previously kernel checked');
+      assert.equal(selected.querySelector('.proof-node-inputs').textContent, 'Inputs not verified');
+      assert.match(selected.getAttribute('aria-label'), /Previously kernel checked.*Inputs not verified/);
     } finally { window.close(); }
   });
 }
+
+test('Explore separates Lake build uncertainty from missing records and keeps sorry visible', async () => {
+  const snapshot = projectNotebook();
+  for (const saved of snapshot.project_claims) {
+    saved.current = null;
+    saved.input_verification_message = 'Recorded files match.';
+    saved.lake_build_unverified = true;
+  }
+  const w = await renderSnapshot(snapshot);
+  const d = w.document;
+  try {
+    d.querySelector('[data-mode=graph]').click();
+    const node = () => d.querySelector('[data-graph-name="Demo.floor"]');
+    assert.equal(node().querySelector('.proof-node-meta').textContent, 'Contains sorry');
+    assert.equal(node().querySelector('.proof-node-inputs').textContent, 'Build not verified');
+    assert.match(d.querySelector('.graph-freshness').textContent, /Lake build.*Not verified.*Rebuild changed imports/s);
+    assert.match(d.getElementById('subline').textContent, /Lake build not verified/);
+    snapshot.project_claims[1].current = false;
+    await w.glitnirPoll();
+    assert.equal(node().querySelector('.proof-node-meta').textContent, 'Contains sorry');
+    assert.equal(node().querySelector('.proof-node-inputs').textContent, 'Out of date');
+  } finally { w.close(); }
+});
 
 test('graph inspection preserves recorded uses and qualifies un-compared results', async () => {
   const snapshot = projectNotebook();
@@ -4389,7 +4491,7 @@ test('Explore explains a saved result whose declaration is gone', async () => {
     d.querySelector('[data-mode="graph"]').click();
     const detail = () => d.getElementById('graph-detail');
     assert.equal(detail().querySelector('h3').textContent, 'k_pos');
-    assert.match(detail().textContent, /Saved result.*Kernel checked/s);
+    assert.match(detail().textContent, /Last check.*Kernel checked/s);
     assert.match(detail().textContent, /Inputs.*Out of date/s);
     d.querySelector('[data-graph-name="Demo.removed"]').dispatchEvent(new window.MouseEvent('click', {bubbles: true}));
     assert.match(detail().textContent, /No matching declaration in this file/);
@@ -4535,6 +4637,7 @@ test('the Graph view reduces transitive edges, shows unchecked claims, and toler
     assert.match(d.querySelector('[data-graph-name="base"]').getAttribute('aria-label'), /Checked/, 'live checking state does not replace the recorded status');
     assert.equal(d.querySelector('[data-graph-name="result"]').dataset.tone, 'amber');
     assert.match(d.querySelector('[data-graph-name="result"] title').textContent, /result — Out of date/);
+    assert.equal(d.querySelector('[data-graph-name="result"] .proof-node-inputs'), null);
     assert.equal(d.querySelector('[data-graph-name="unchecked"]').dataset.tone, 'muted');
     assert.match(d.getElementById('graph-view').textContent, /Dependency records are unavailable for unchecked/);
     const graphToolbar = d.querySelector('.proof-graph-toolbar');
@@ -5295,7 +5398,8 @@ test('background freshness shows source immediately and settles only after compa
   try {
     assert.ok($('doc').textContent.length > 0);
     assert.equal($('doc').inert, false);
-    assert.equal($('live-status').textContent, 'Checking freshness… Comparing inputs with the last check.');
+    assert.equal($('live-status').textContent, 'Comparing inputs with the last check…');
+    assert.doesNotMatch($('subline').textContent, /unverified|not verified/i);
     assert.match($('doc').textContent, /Inputs unverified/);
     answer = projectNotebook();
     answer.preview.freshness = {status: 'compared', message: 'Freshness comparison completed.'};
@@ -5304,7 +5408,7 @@ test('background freshness shows source immediately and settles only after compa
     assert.doesNotMatch($('doc').textContent, /Inputs unverified/);
     answer = pending;
     await window.glitnirPoll();
-    assert.match($('live-status').textContent, /Checking freshness/);
+    assert.match($('live-status').textContent, /Comparing inputs/);
     assert.equal($('doc').inert, false, 'periodic revalidation keeps reading available');
   } finally { window.close(); }
 });
@@ -7277,7 +7381,7 @@ test('refreshing proof goals shows activity and disables competing checks', asyn
     assert.ok(progress.querySelector('.check-progress-indicator'));
     assert.match(d.querySelector('#run-activity .proof-progress-title').textContent,/Refreshing proof goals/);
     assert.equal(d.getElementById('live-status').hidden, true);
-    assert.match(d.getElementById('freshness-detail').textContent, /Checking freshness/);
+    assert.match(d.getElementById('freshness-detail').textContent, /Comparing inputs/);
     assert.equal(d.getElementById('freshness-detail').hidden, false);
     assert.match(d.querySelector('#run-activity .proof-progress-stage').textContent,/Recording saved tactic goals/);
     assert.equal(d.querySelector('#insp [data-act="check-through"]').disabled,true);
@@ -8276,6 +8380,9 @@ test('linked graph keeps stale and legacy claims distinct and respects keyboard 
     await new Promise(resolve => setTimeout(resolve, 50));
     assert.equal(d.activeElement, d.querySelector('.graph-search input'));
     assert.match(d.querySelector('#graph-detail').textContent, /out of date/);
+    const stale = d.querySelector('.proof-node[data-graph-id="import:ThreeState:settled"]');
+    assert.equal(stale.querySelector('.proof-node-meta').textContent, 'ThreeState.lean');
+    assert.equal(stale.querySelector('.proof-node-inputs').textContent, 'Out of date');
     select('first');
     assert.equal(d.querySelector('[data-act="graph-expand"]'), null);
     assert.match(d.querySelector('#graph-detail').textContent, /Open notebook.*aren’t available/s);
@@ -10095,9 +10202,9 @@ test('Explore inspector distinguishes saved outcomes, comparison details and par
     const detail = () => d.querySelector('#graph-detail');
     const result = () => detail().querySelector('.graph-result');
     const inputs = () => detail().querySelector('.graph-freshness');
-    assert.match(result().textContent, /Saved result.*Kernel checked/s);
+    assert.match(result().textContent, /Last check.*Kernel checked/s);
     assert.equal(inputs().open, false);
-    assert.match(inputs().querySelector('summary').textContent, /Inputs.*Unverified/s);
+    assert.match(inputs().querySelector('summary').textContent, /Inputs.*Not verified/s);
     assert.equal(inputs().querySelector('unknown'), null);
     inputs().open = true;
     await w.glitnirPoll();

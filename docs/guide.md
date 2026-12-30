@@ -92,7 +92,10 @@ Each notebook keeps its own choices until the preview closes.
 
 ## Checking
 
-**Check** saves the open notebook and runs Lean. Glitnir then replays the
+In **Notebook**, **Source** and **Explore**, **Check** saves and checks only
+the open notebook. Use **Impact → Recheck** to check affected notebooks.
+
+Glitnir runs Lean and replays the
 declarations in Lean’s kernel. **Last check** shows the saved verdicts.
 
 | Claim status | Meaning |
@@ -111,9 +114,10 @@ Rebuild changed imports before checking again.
 
 | Freshness | Meaning |
 | --- | --- |
-| **Checking freshness** | Comparison is running. Known changes still show as out of date. |
+| **Comparing inputs…** | Comparison is running. Known changes still show as out of date. |
 | **Out of date** | A captured input or the saved source for the result changed. |
-| **Inputs unverified** | Provenance is incomplete. Lake builds stay unverified even when captured bytes match. |
+| **Inputs not verified** or **Inputs unverified** | Glitnir cannot confirm all the inputs used by Lean. |
+| **Build not verified** | The recorded files match, but Glitnir cannot confirm how Lake compiled the imports. Check uses existing builds, so this label can remain after a successful check. |
 | **Current** | For a supported loose-file check, the saved source and captured toolchain inputs match. |
 
 Glitnir saves the verdicts in `<Notebook>.glitnir.json`. Its optional

@@ -117,7 +117,7 @@
   // runs no Lean (the server refuses every such request with the same words).
   // Saved results shown as recorded run nothing and say nothing about it.
   const leanOff = () => UI.data?.preview?.lean?.supported === false && !recorded();
-  const freshnessProgress = 'Checking freshness… Comparing inputs with the last check.';
+  const freshnessProgress = 'Comparing inputs with the last check…';
   const upToDate = () => linkedPath() && mainChanged ? `${UI.main?.file || 'The notebook'} changed on disk · go back to read the saved edits`
     : UI.data?.preview?.freshness?.status === 'checking' ? freshnessProgress
     : UI.data?.preview?.freshness?.status === 'unavailable' ? UI.data.preview.freshness.message : '';
@@ -218,6 +218,7 @@
     }
   }
 
+  let awaitingCheckResult = false;
   function acceptSnapshot(data) {
     const anchor = readingAnchor();
     const changed = readableSnapshot && readableSnapshot.sha256 !== data.sha256;
@@ -227,7 +228,17 @@
     UI.data = data;
     UI.connected = true;
     // Only the previewed notebook's snapshots reach the editor integration.
-    if (!linkedPath()) { UI.main = data; document.dispatchEvent(new CustomEvent('glitnir-snapshot', {detail: data})); }
+    if (!linkedPath()) {
+      UI.main = data;
+      document.dispatchEvent(new CustomEvent('glitnir-snapshot', {detail: data}));
+      // Impact can be opened while Lean runs. Only invalidate its records
+      // when the check writes a result, even if the source hash is unchanged.
+      const check = data.preview?.check;
+      if (awaitingCheckResult && check && check.status !== 'running') {
+        awaitingCheckResult = false;
+        if (check.status === 'checked_snapshot') document.dispatchEvent(new CustomEvent('glitnir-records-changed'));
+      }
+    }
     if (data.error) {
       holdRendering('File is not readable yet · showing the previous rendering');
       render();
@@ -372,6 +383,11 @@
       }
       UI.checkTiming = {sha: body.sha256, through: body.through_line ?? null, target: throughLine, started: Date.now()};
       if (!await post('/api/project/check', body)) UI.checkTiming = null;
+      else {
+        // Ignore a snapshot requested before this check was queued.
+        if (inFlight) await inFlight;
+        awaitingCheckResult = true;
+      }
       await refresh();
     } catch (error) {
       UI.checkTiming = null;

@@ -516,7 +516,9 @@
     const outOfDate = cs.filter(c => c.project && c.project.current === false).length;
     const uncompared = cs.filter(c => c.project && c.project.current === null && !c.project.input_verification_message).length;
     const affected = cs.filter(c => c.project?.current === null && c.project.input_verification_message);
-    const unverified = affected.length;
+    const unverified = d.preview?.freshness?.status === 'checking' ? 0 : affected.length;
+    const lakeBuild = unverified && affected.every(c => c.project.lake_build_unverified === true);
+    const inputLabel = lakeBuild ? 'Lake build not verified' : 'unverified';
     const notRechecked = cs.filter(c => c.project?.not_rechecked).length;
     const covered = project && requestedCut(d.project_withheld) ? d.project_withheld.through_line : null;
     const checkedScope = cs.filter(c => !c.project?.not_rechecked);
@@ -528,7 +530,7 @@
     if (notRechecked) lastCheck.push(stat(notRechecked, 'muted', 'not rechecked'));
     const inputVerification = [outOfDate && stat(outOfDate, 'amber', 'out of date'),
       uncompared && stat(uncompared, '', 'not compared'), unverified && (unverified === cs.length
-        ? '<span class="stat">unverified</span>'
+        ? `<span class="stat">${inputLabel}</span>`
         : stat(unverified, '', 'unverified'))].filter(Boolean);
     const results = walkthroughUnchecked() ? '' : project
       ? [group('Last check', lastCheck), group('Current inputs', inputVerification)].filter(Boolean).join(' ')
@@ -538,13 +540,13 @@
     if (project && unverified && unverified === cs.length && cs.every(c => c.status === 'checked')
         && !notRechecked && !covered && !walkthroughUnchecked() && !d.checking.length
         && d.preview.freshness?.status !== 'checking' && d.preview.check?.status !== 'running') {
-      $('subline').innerHTML = `<span class="stat">${unverified} kernel checked at last check · current inputs unverified</span>`;
+      $('subline').innerHTML = `<span class="stat">${unverified} kernel checked at last check · ${lakeBuild ? 'Lake build not verified' : 'current inputs unverified'}</span>`;
     }
     $('input-verification-detail').hidden = !project || walkthroughUnchecked() || !inputVerification.length;
     // The same environment comparison applies to every affected claim.
     const reason = $('input-verification-reason');
-    reason.textContent = unverified && d.preview.freshness?.status !== 'checking'
-      ? affected[0].project.input_verification_message : '';
+    reason.textContent = unverified ? affected[0].project.input_verification_message +
+      (lakeBuild ? ' Check uses existing builds. Rebuild changed imports first.' : '') : '';
     reason.hidden = !reason.textContent || $('input-verification-detail').hidden;
     const stale = cs.filter(c => c.status === 'stale' && !checking(c.name) && c.record);
     $('banner').hidden = !stale.length;
@@ -564,11 +566,12 @@
     $('proof-availability').hidden = !unsupported;
     // The message already names any lean-toolchain read error: shown verbatim.
     $('lean-unsupported-text').textContent = unsupported ? walkthroughMessage() || d.preview.lean?.message || '' : '';
-    $('check-project').hidden = !project || linked || recorded() || unsupported || UI.mode === 'graph';
-    $('check-project').disabled = checkBusy();
+    const checkButton = $('check-project');
+    checkButton.hidden = !project || linked || recorded() || unsupported;
+    checkButton.disabled = checkBusy();
+    checkButton.title = 'Save and check ' + d.file + ' only';
     const check = d.preview?.check;
     const checkingNow = !linked && project && check?.status === 'running';
-    const checkButton = $('check-project');
     if (!linked && (UI.checkRequested || checkingNow)) {
       UI.dismissedCheckSha = null;
       checkButton.setAttribute('aria-busy', 'true');
@@ -590,6 +593,15 @@
       $('project-check').innerHTML = checkHTML;
       renderedCheckHTML = checkHTML;
     }
+    // Explore hides the long snapshot panel. Keep refusals, cancellation
+    // and incomplete results visible without pushing the graph off screen.
+    const notice = $('explore-check-notice');
+    const terminal = !linked && !recorded() && !checkingNow && !UI.checkRequested && !checkDismissed && check;
+    const feedback = problem || (terminal && (check.cancelled ? 'Check cancelled'
+      : check.status !== 'checked_snapshot' ? check.message || 'Check unavailable'
+      : $('project-check').querySelector('[role=status]')?.textContent));
+    notice.hidden = UI.mode !== 'graph' || !feedback;
+    if (notice.textContent !== (feedback || '')) notice.textContent = feedback || '';
     const activity = $('run-activity');
     if (checkingNow) activity.append($('project-check'));
     else $('load-error').parentElement.insertBefore($('project-check'), $('load-error'));
