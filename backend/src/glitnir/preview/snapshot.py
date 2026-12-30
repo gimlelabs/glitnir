@@ -112,6 +112,7 @@ class CheckState(TypedDict):
     withheld: NotRequired[Withheld | None]
     first_lean_error: NotRequired[LeanErrorDetail]
     cancelled: NotRequired[bool]
+    save_error: NotRequired[str]
     stage_ms: NotRequired[StageMs]
     execution: NotRequired[dict[str, Any]]
 

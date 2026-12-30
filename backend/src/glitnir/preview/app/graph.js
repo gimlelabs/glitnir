@@ -189,14 +189,16 @@
     });
   }
 
-  function impactCheck(map, target) {
-    const progress = UI.impactProgress;
-    if (progress && progress.token === map.token) {
-      const position = progress.total > 1 ? ` ${progress.current} of ${progress.total}` : '';
-      return `<div class="impact-running"><div role="status"><i class="check-progress-indicator" aria-hidden="true"></i>
+  function impactProgressHTML(progress) {
+    const position = progress.total > 1 ? ` ${progress.current} of ${progress.total}` : '';
+    return `<div class="impact-running"><div role="status"><i class="check-progress-indicator" aria-hidden="true"></i>
         <div>${progress.cancelling ? 'Cancelling…' : 'Rechecking' + position}<div class="muted">${esc(progress.file)}</div></div></div>
         <button type="button" class="secondary" data-act="impact-cancel"${progress.cancelling ? ' aria-disabled="true"' : ''}>Cancel</button></div>`;
-    }
+  }
+
+  function impactCheck(map, target) {
+    const progress = UI.impactProgress;
+    if (progress && progress.token === map.token) return impactProgressHTML(progress);
     if (map.recheckError) return `<p class="warn-text">${esc(map.recheckError)}</p>`;
     const count = map.recheckCount;
     const label = count === 1 ? 'Recheck notebook' : count ? `Recheck ${count} notebooks` : 'Recheck affected proofs';
@@ -1316,5 +1318,5 @@
   }
   const graphNode = id => graphModel(UI.data, UI.graphSelected, null, UI.graphFocused).byId.get(id);
 
-  Object.assign(workbench, {canReviewImpact, showReviewImpact, leaveImpact, projectAction, centreMap, mapButtons, mapGestures, syncMapScreen, toggleMapScreen, clearExpansion, expandGraph, collapseGraph, claimGraphModel, graphDetailHTML, graphNode, graphStatusHTML, proofGraphHTML, renderProofGraph, walkthroughGraphModel, walkthroughId});
+  Object.assign(workbench, {impactProgressHTML, canReviewImpact, showReviewImpact, leaveImpact, projectAction, centreMap, mapButtons, mapGestures, syncMapScreen, toggleMapScreen, clearExpansion, expandGraph, collapseGraph, claimGraphModel, graphDetailHTML, graphNode, graphStatusHTML, proofGraphHTML, renderProofGraph, walkthroughGraphModel, walkthroughId});
 })();

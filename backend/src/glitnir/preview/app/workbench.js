@@ -236,7 +236,7 @@
       const check = data.preview?.check;
       if (awaitingCheckResult && check && check.status !== 'running') {
         awaitingCheckResult = false;
-        if (check.status === 'checked_snapshot') document.dispatchEvent(new CustomEvent('glitnir-records-changed'));
+        if (check.status === 'checked_snapshot' && !check.save_error) document.dispatchEvent(new CustomEvent('glitnir-records-changed'));
       }
     }
     if (data.error) {

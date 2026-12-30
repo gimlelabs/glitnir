@@ -796,6 +796,7 @@ def test_failed_save_keeps_the_check_result(tmp_path, monkeypatch):
         service.close()
     assert check["status"] == "checked_snapshot"
     assert "Results could not be saved: read-only" in check["message"]
+    assert check["save_error"] == "Results could not be saved: read-only."
 
 
 def test_a_check_too_large_to_save_with_saved_evidence_keeps_everything(

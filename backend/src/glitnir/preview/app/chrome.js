@@ -495,6 +495,14 @@
     stop.hidden = !canStop;
   }
 
+  function exploreCheckNotice(check, sourceSha) {
+    if (check.cancelled) return 'Check cancelled';
+    if (check.status !== 'checked_snapshot') return check.message || 'Check unavailable';
+    if (check.save_error) return check.save_error;
+    if (check.source_sha256 !== sourceSha) return 'The saved source has changed since this check.';
+    return $('project-check').querySelector('[role=status]')?.textContent || '';
+  }
+
   let renderedCheckHTML;
   function renderChrome() {
     const d = UI.data, cs = claims();
@@ -597,17 +605,18 @@
     // and incomplete results visible without pushing the graph off screen.
     const notice = $('explore-check-notice');
     const terminal = !linked && !recorded() && !checkingNow && !UI.checkRequested && !checkDismissed && check;
-    const feedback = problem || (terminal && (check.cancelled ? 'Check cancelled'
-      : check.status !== 'checked_snapshot' ? check.message || 'Check unavailable'
-      : $('project-check').querySelector('[role=status]')?.textContent));
+    const feedback = problem || (terminal ? exploreCheckNotice(check, d.sha256) : '');
     notice.hidden = UI.mode !== 'graph' || !feedback;
-    if (notice.textContent !== (feedback || '')) notice.textContent = feedback || '';
+    if (notice.textContent !== feedback) notice.textContent = feedback;
     const activity = $('run-activity');
     if (checkingNow) activity.append($('project-check'));
     else $('load-error').parentElement.insertBefore($('project-check'), $('load-error'));
     const proofRun = ['running', 'saving'].includes(UI.goals?.trace?.status) || UI.goals?.trace?.freshness?.status === 'checking' ? UI.goals : null;
     const showProof = !linked && proofRun;
     $('proof-run-activity').innerHTML = showProof ? proofProgressHTML(proofRun) : '';
+    const showImpact = UI.impactProgress &&
+      (UI.mode !== 'graph' || !$('graph-view').querySelector('.impact-running'));
+    $('impact-run-activity').innerHTML = showImpact ? workbench.impactProgressHTML(UI.impactProgress) : '';
     const holder = d.lean_job;
     if (stoppingLeanJob !== holder?.id) stoppingLeanJob = null;
     const shownLocally = holder?.same_process && (
@@ -635,7 +644,7 @@
       holderStatus.textContent = holderText;
       $('shared-lean-announcement').textContent = holderText;
     }
-    activity.hidden = !checkingNow && !showProof && !showHolder;
+    activity.hidden = !checkingNow && !showProof && !showImpact && !showHolder;
     renderProjectDetails();
     if (project) {
       const env = d.preview.project;

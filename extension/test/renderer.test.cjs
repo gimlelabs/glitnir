@@ -2479,6 +2479,13 @@ test('Explore Check saves and checks only the open notebook while inspecting ano
     d.querySelector('[data-act=project-impact]').click();
     await new Promise(resolve => setTimeout(resolve, 30));
     assert.ok(d.querySelector('.impact-summary'));
+    snapshot.preview.check = {status:'checked_snapshot', source_sha256:savedDigest, theorems:[],
+      save_error:'Results could not be saved: read-only.'};
+    await w.glitnirPoll();
+    assert.match(d.getElementById('explore-check-notice').textContent, /Results could not be saved: read-only/);
+    assert.doesNotMatch(d.querySelector('.impact-summary').textContent, /Earlier graph/);
+    button.click();
+    await new Promise(resolve => setTimeout(resolve, 50));
     snapshot.preview.check = {status:'checked_snapshot', source_sha256:savedDigest, theorems:[]};
     await w.glitnirPoll();
     assert.match(d.querySelector('.impact-summary').textContent, /Earlier graph/);
@@ -2506,9 +2513,11 @@ test('Explore Check surfaces save failures, cancellations and incomplete results
     for (const [result, message] of [
       [{status:'unavailable', message:'Lean missing'}, /Lean missing/],
       [{status:'cancelled', cancelled:true}, /Check cancelled/],
+      [{status:'checked_snapshot', save_error:'Results could not be saved: <unknown>'}, /Results could not be saved: <unknown>/],
+      [{status:'checked_snapshot', source_sha256:'b'.repeat(64)}, /source has changed/],
       [{status:'checked_snapshot', withheld:{from_line:13, message:'<unknown>'}}, /line 13.*<unknown>/],
     ]) {
-      snapshot.preview.check = {...result, source_sha256:snapshot.sha256};
+      snapshot.preview.check = {source_sha256:snapshot.sha256, ...result};
       await other.glitnirPoll();
       assert.equal(feedback.closest('[hidden]'), null);
       assert.match(feedback.textContent, message);
@@ -10318,8 +10327,15 @@ test('Impact shows the full recheck scope, progress and cancellation for the act
     assert.match(act('impact-recheck').textContent,/Recheck 3 notebooks/);
     report({...progress,current:2,total:3,file:'B.lean'});
     assert.match(d.querySelector('.impact-check').textContent,/2 of 3.*B.lean/s);
+    assert.equal(d.querySelector('#run-activity [data-act=impact-cancel]'), null);
+    d.querySelector('[data-mode=doc]').click();
+    const header = d.getElementById('run-activity');
+    assert.equal(header.hidden, false);
+    assert.match(header.textContent,/2 of 3.*B.lean/s);
+    header.querySelector('[data-act=impact-cancel]').click();
+    assert.equal(messages.filter(m=>m.type==='cancelRecheck' && m.run==='run1').length,2);
     report(null);
-    assert.ok(act('impact-recheck'));
+    assert.equal(header.hidden, true);
   } finally { w.close(); }
 });
 
