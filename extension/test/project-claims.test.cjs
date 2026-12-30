@@ -100,7 +100,7 @@ test('impact map includes both arms of a diamond, badges and bounded connected l
   const {root,save} = await project(t);
   const local = name => ({module:'Demo',name,in_notebook:true});
   await save('Demo', [
-    {name:'start'}, {name:'a',uses:[local('start')]}, {name:'b',uses:[local('start')]},
+    {name:'start'}, {name:'a',uses:[local('start')],status:'admitted'}, {name:'b',uses:[local('start')],status:'unknown'},
     {name:'end',uses:[local('a'),local('b')],fingerprint:'a'.repeat(64)},
   ]);
   const index = await indexProject(root);
@@ -109,6 +109,7 @@ test('impact map includes both arms of a diamond, badges and bounded connected l
   assert.deepEqual(map.nodes.map(n=>n.distance),[0,1,1,2]);
   assert.deepEqual(map.edges,[[0,1],[0,2],[1,3],[2,3]]);
   assert.equal(map.nodes[3].changed,true);
+  assert.deepEqual(map.nodes.map(n => n.savedStatus), ['checked', 'admitted', null, 'checked']);
   assert.equal(map.partial,true);
   assert.equal(map.direct,2);
   assert.equal(map.indirect,1);
@@ -140,6 +141,8 @@ test('impact source access stays tied to the displayed map and its workspace', a
   try { session = require('../../dist/project-search').projectImpactSession(uri,()=>true,(_,value)=>{plan=value;}); }
   finally { Module._load=original; }
   const first = await session({action:'impact', name:'first'});
+  assert.equal(first.notebookFile, 'Demo.lean');
+  assert.equal(first.prerequisites.notebookFile, 'Demo.lean');
   await assert.rejects(session({action:'recheck',token:'fake'}));
   await session({action:'recheck',token:first.token,file:'../Other.lean'});
   assert.deepEqual(plan.files.map(f=>f.file),['Demo.lean']);

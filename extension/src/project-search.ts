@@ -119,9 +119,8 @@ export function projectImpactSession(uri: vscode.Uri, current: () => boolean,
       const project = await loadProject(uri);
       if (!project || !current()) return null;
       const {root,index} = project;
-      const file = body.module === undefined
-        ? path.relative(root, await realpath(uri.fsPath)).split(path.sep).join('/')
-        : index.modules.get(body.module);
+      const notebookFile = path.relative(root, await realpath(uri.fsPath)).split(path.sep).join('/');
+      const file = body.module === undefined ? notebookFile : index.modules.get(body.module);
       const start = body.action === 'search'
         ? (await pickClaim(index, 'Explore claim impact'))?.claim
         : index.claims.find(c => c.file === file && c.name === body.name);
@@ -143,7 +142,7 @@ export function projectImpactSession(uri: vscode.Uri, current: () => boolean,
       const other = randomUUID();
       maps.set(token,{pair:other,root,claims,plan});
       maps.set(other,{pair:token,root,claims:upstreamClaims,plan:new Error('Select affected proofs before rechecking.')});
-      return {...map, token, prerequisites:{...upstream,token:other}};
+      return {...map, token, notebookFile, prerequisites:{...upstream,token:other,notebookFile}};
     } finally { busy = false; }
   };
 }

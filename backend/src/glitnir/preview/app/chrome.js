@@ -804,10 +804,11 @@
     const activeGraphControl = UI.mode === 'graph' ? document.activeElement?.closest?.('#graph-view [data-act]') : null;
     const graphRelation = activeGraphControl?.closest('[data-relation]')?.dataset.relation;
     const graphFocus = activeGraphControl ? { ...activeGraphControl.dataset, directory: !!activeGraphControl.closest('.claim-directory'), value: activeGraphControl.value} : null;
+    const inspectorFocus = UI.mode === 'graph' && document.activeElement?.closest('#graph-detail');
     const graphHeading = UI.mode === 'graph' && document.activeElement?.matches('#graph-detail h3');
     const graphLink = UI.mode === 'graph' && document.activeElement?.matches('#graph-detail a[href]') ? document.activeElement.getAttribute('href') : null;
     const graphCanvas = $('graph-view').querySelector('.proof-graph-canvas');
-    const graphScroll = graphCanvas ? {left: graphCanvas.scrollLeft, top: graphCanvas.scrollTop, sha: UI.data.sha256, scope: graphCanvas.dataset.scope, selected: graphCanvas.querySelector('.chosen')?.dataset.graphId} : null;
+    const graphScroll = graphCanvas ? {left: graphCanvas.scrollLeft, top: graphCanvas.scrollTop, sha: UI.data.sha256, scope: graphCanvas.dataset.scope, impact: $('graph-view').dataset.impact, selected: graphCanvas.querySelector('.chosen')?.dataset.graphId} : null;
     const graphDetail = $('graph-detail');
     const detailScroll = graphDetail ? {left: graphDetail.scrollLeft, top: graphDetail.scrollTop} : null;
     const atlasActive = UI.mode === 'graph' && $('graph-view').contains(document.activeElement) ? document.activeElement : null;
@@ -840,7 +841,7 @@
     restoreReadingFolds(foldFocus);
     renderReadingDepth();
     if (graphNotesFocus && UI.mode === 'graph' && !$('graph-view').querySelector('.proof-graph-notes')) {
-      ($('graph-view').querySelector('[data-act="graph-detail-picker"]') || document.querySelector('[data-mode="graph"]')).focus({preventScroll: true});
+      ($('graph-view').querySelector('.graph-search input, [data-act="graph-detail-picker"]') || document.querySelector('[data-mode="graph"]')).focus({preventScroll: true});
     }
     if (UI.mode === 'doc' && UI.documentLine?.sha === UI.data.sha256) {
       const target = documentTarget(UI.documentLine.line);
@@ -868,13 +869,14 @@
       (control || cancel || fallback)?.focus({preventScroll: true});
     }
     if (UI.mode === 'graph') {
-      if (graphHeading) $('graph-detail')?.querySelector('h3')?.focus({preventScroll: true});
       if (graphLink) [...$('graph-view').querySelectorAll('#graph-detail a[href]')].find(link => link.getAttribute('href') === graphLink)?.focus({preventScroll: true});
+      const restoreHeading = inspectorFocus && document.activeElement === document.body;
+      if (graphHeading || restoreHeading) $('graph-detail')?.querySelector('h3')?.focus({preventScroll: true});
       const canvas = $('graph-view').querySelector('.proof-graph-canvas');
-      if (canvas && graphScroll?.sha === UI.data.sha256 && graphScroll.scope === canvas.dataset.scope && graphScroll.selected === canvas.querySelector('.chosen')?.dataset.graphId) {
+      if (canvas && graphScroll?.sha === UI.data.sha256 && graphScroll.scope === canvas.dataset.scope && graphScroll.impact === $('graph-view').dataset.impact && graphScroll.selected === canvas.querySelector('.chosen')?.dataset.graphId) {
         canvas.scrollLeft = graphScroll.left; canvas.scrollTop = graphScroll.top;
         const detail = $('graph-detail');
-        if (detail && detailScroll) { detail.scrollLeft = detailScroll.left; detail.scrollTop = detailScroll.top; }
+        if (detail && detailScroll && !restoreHeading) { detail.scrollLeft = detailScroll.left; detail.scrollTop = detailScroll.top; }
       }
       else revealGraphSelection();
     }
@@ -1313,6 +1315,7 @@
       case 'graph-expand': void expandGraph(); break;
       case 'graph-collapse': collapseGraph(b.dataset.id); break;
       case 'graph-select': {
+        if (b.closest('.graph-search')?.contains(document.activeElement)) document.activeElement.blur();
         chooseGraphClaim(b.dataset.graphId);
         const expandedNode = $('graph-view').querySelector('.map-screen .proof-node.chosen');
         if (expandedNode) { expandedNode.focus({preventScroll:true}); break; }
@@ -1342,8 +1345,12 @@
         } else render();
         break;
       }
+      case 'graph-skip':
+        $('graph-detail')?.querySelector('h3')?.focus();
+        break;
       case 'graph-focus':
       case 'graph-full':
+        workbench.leaveImpact(true);
         UI.graphFocused = b.dataset.act === 'graph-focus';
         render();
         break;

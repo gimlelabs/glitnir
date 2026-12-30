@@ -429,7 +429,12 @@
       column('Reviewed', left, removed, 'removed', before) + column('Saved', right, added, 'added', after) + '</div>' + records + '</details>';
   }
 
+  // Checks can change without an edit to the source under review.
+  let recordsVersion = 0;
+  document.addEventListener('glitnir-records-changed', () => { recordsVersion++; });
+
   async function traceChange(button, name, sha, active, openImpact) {
+    const requestedVersion = recordsVersion;
     const {UI, canReviewImpact, showReviewImpact} = window.glitnirWorkbench;
     const message = button.nextElementSibling;
     const valid = () => canReviewImpact() && UI.data.sha256 === sha;
@@ -442,6 +447,10 @@
       const map = await window.glitnirHost.projectImpact({action:'impact', name});
       if (!active()) return;
       if (!valid()) { message.textContent = outdated; return; }
+      if (requestedVersion !== recordsVersion) {
+        message.textContent = 'Saved checks changed. Open impact again.';
+        return;
+      }
       if (!map?.nodes?.length) { message.textContent = 'No saved impact available.'; return; }
       message.textContent = 'Saved dependencies may predate this edit';
       openImpact(map, showReviewImpact);

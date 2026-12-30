@@ -220,13 +220,23 @@ saved. Choose **Retry check** or **Undo proof edit** in the same session before 
 
 ## Finding claims across notebooks
 
-In a local Lake project, choose **Explore → Claim graph → Search project**.
-Select a claim and choose **Show prerequisites** to see what it uses or
-**Show impact** to see which proofs use it.
+Open **Explore → Claim graph** and type in **Find a claim**. Search includes
+notebook claims beyond the drawing limit. **Focus** shows the selected claim
+and its direct connections. **Full graph** returns to the notebook graph.
+
+In the inspector, **Saved result** describes the recorded check. Expand
+**Inputs** to see why a comparison is uncertain. **View proof steps**
+opens Derivation for the selected theorem. **Show in Notebook** takes
+you to its statement.
+
+In a local Lake project, choose **Impact** to follow **Affected proofs** or
+**Prerequisites** across files. To start from another notebook, click the
+search field and choose **Search project**.
 
 ### Rechecking affected proofs
 
-In an impact graph, choose **Recheck affected proofs**. Review the file order
+In **Impact → Affected proofs**, choose **Recheck affected proofs** in the inspector.
+This uses the starting claim even if you select another node. Review the file order
 and confirm in VS Code. Glitnir checks the whole starting notebook and each
 known downstream notebook once, using recorded dependencies. Partial graphs
 can miss uses. Save your Lean files and rebuild changed Lake imports first.

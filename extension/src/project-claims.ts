@@ -301,7 +301,10 @@ export function impactMap(index: ProjectIndex, start: ProjectClaim, limit = 240,
       else omittedEdges++;
     }
   }
-  const nodes = shown.map(({claim:{file,name,line,changed},distance}) => ({file,name,line,changed,distance}));
+  const nodes = shown.map(({claim:{file,name,line,changed,status},distance}) => ({
+    file, name, line, changed, distance,
+    savedStatus: ['checked', 'admitted', 'assumptions'].includes(status) ? status : null,
+  }));
   if (upstream) for (const edge of edges) edge.reverse();
   return {nodes, edges, direct, indirect:hits.length-direct, partial:index.partial,
     omittedNodes:hits.length+1-nodes.length, omittedEdges};
