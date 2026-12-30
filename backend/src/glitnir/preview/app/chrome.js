@@ -1291,6 +1291,7 @@
         UI.exploreDerivation = b.dataset.act === 'explore-derivation' || b.dataset.act === 'graph-proof-steps';
         render();
         if (b.dataset.act === 'graph-proof-steps') {
+          void inspectGoals('view');
           $('explore-tabs').querySelector('[data-act="explore-derivation"]').focus();
         }
         break;
@@ -1360,7 +1361,7 @@
       case 'notebook-at': showNotebookAt(Number(b.dataset.at)); break;
       case 'goal':
         if (UI.mode === 'doc') UI.selected = id;
-        inspectGoals(b.dataset.refresh === 'true');
+        void inspectGoals(b.dataset.refresh === 'true' ? 'refresh' : 'show');
         break;
       case 'goal-cancel': cancelGoals(); break;
       case 'goal-edit': editGoalSource(b); break;

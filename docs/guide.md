@@ -24,7 +24,7 @@ Choose **Create a notebook** on the welcome screen and save the example about se
 
 1. Choose **Check**, then **Explore → Claim graph**. An arrow runs from a result to the proof that uses it.
 2. Select `extra_seats`. It uses `seats_in_two_rows` to count the seats after each row grows by one.
-3. Choose **View proof steps**. In **Derivation**, choose **Show proof steps** if there’s no recording yet. **Refresh** records the proof again.
+3. Choose **View proof steps**. If there’s no recording yet, choose **Record proof steps** in **Derivation**. **Refresh** records the proof again.
 4. Select a tactic in **Steps** to compare goals before and after it. Watch the proof double the longer row and then expand the product.
 
 In proofs that split into cases, switch to **Tree** and select a case heading to fold its branch.
@@ -226,8 +226,10 @@ and its direct connections. **Full graph** returns to the notebook graph.
 
 In the inspector, **Saved result** describes the recorded check. Expand
 **Inputs** to see why a comparison is uncertain. **View proof steps**
-opens Derivation for the selected theorem. **Show in Notebook** takes
-you to its statement.
+opens the selected theorem in Derivation and loads any saved recording
+without starting a new recording. If none exists, choose **Record proof steps**
+to record it. Use **Refresh** to replace a stale recording.
+**Show in Notebook** takes you to the statement.
 
 In a local Lake project, choose **Impact** to follow **Affected proofs** or
 **Prerequisites** across files. To start from another notebook, click the

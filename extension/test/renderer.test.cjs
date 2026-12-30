@@ -7527,6 +7527,102 @@ test('Claim graph opens proof steps for the selected local claim without startin
   } finally { w.close(); }
 });
 
+test('View proof steps reads a saved recording, waits for comparison and reuses it across views', async () => {
+  const snapshot = projectNotebook();
+  const saved = goalTrace(snapshot.sha256, {saved:true});
+  const requests = [];
+  const w = await renderSnapshot(snapshot, {onProof: message => {
+    requests.push([message.method, message.path]);
+    return requests.length === 1 ? {...saved, nodes:[], freshness:{status:'checking'}, wait_for_update:true} : saved;
+  }});
+  try {
+    const d = w.document;
+    d.querySelector('[data-mode=graph]').click();
+    const view = () => d.querySelector('#graph-detail [data-act=graph-proof-steps]').click();
+    view();
+    assert.match(d.querySelector('.derivation-view').textContent, /Opening saved proof steps/);
+    await new Promise(resolve => setTimeout(resolve, 70));
+    assert.deepEqual(requests, [['GET','/api/proof/trace'], ['GET','/api/proof/trace?wait=1']]);
+    assert.equal(d.activeElement, d.querySelector('[data-act=explore-derivation]'));
+    assert.match(d.querySelector('.derivation-step-list').textContent, /unfold k/);
+    assert.equal(d.querySelector('.derivation-view [data-act=goal]').dataset.refresh, 'true');
+    d.querySelector('[data-act=derivation-layout][data-id=tree]').click();
+    assert.ok(d.querySelector('.derivation-tree'));
+    d.querySelector('[data-act=explore-graph]').click();
+    view();
+    assert.ok(d.querySelector('.derivation-tree'));
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.equal(requests.length, 2);
+    d.querySelector('.derivation-view [data-act=goal]').click();
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.deepEqual(requests.at(-1), ['POST','/api/proof/start'], 'Refresh is still explicit');
+  } finally { w.close(); }
+});
+
+test('View proof steps never records missing or stale goals until explicitly requested', async () => {
+  const snapshot = projectNotebook();
+  for (const [trace, expected] of [
+    [{status:'idle', nodes:[]}, /No saved proof steps/],
+    [goalTrace(snapshot.sha256, {saved:true, freshness:{status:'stale', reason:'recorder_changed'}}), /stale/],
+    [goalTrace('b'.repeat(64), {saved:true}), /saved source changed/],
+  ]) {
+    const requests = [];
+    const w = await renderSnapshot(snapshot, {onProof: message => {
+      requests.push(message.path);
+      return message.path === '/api/proof/start' ? goalTrace(snapshot.sha256) : trace;
+    }});
+    try {
+      const d = w.document;
+      d.querySelector('[data-mode=graph]').click();
+      d.querySelector('#graph-detail [data-act=graph-proof-steps]').click();
+      await new Promise(resolve => setTimeout(resolve, 30));
+      assert.deepEqual(requests, ['/api/proof/trace']);
+      assert.match(d.querySelector('.derivation-view').textContent, expected);
+      assert.equal(d.querySelector('.derivation-view .goal-results'), null);
+      const action = d.querySelector('.derivation-view [data-act=goal]');
+      if (trace.status === 'idle') assert.equal(action.textContent, 'Record proof steps');
+      action.click();
+      await new Promise(resolve => setTimeout(resolve, 30));
+      assert.deepEqual(requests, ['/api/proof/trace', '/api/proof/trace', '/api/proof/start']);
+      assert.ok(d.querySelector('.derivation-step-list'));
+    } finally { w.close(); }
+  }
+});
+
+test('View proof steps can read during a check or inspection but cannot record', async () => {
+  for (const job of ['check', 'inspection']) {
+    const snapshot = projectNotebook();
+    snapshot.preview[job] = {status:'running', source_sha256:snapshot.sha256, message:'In progress'};
+    const requests = [];
+    const w = await renderSnapshot(snapshot, {onProof: message => {
+      requests.push(message.path);
+      return goalTrace(snapshot.sha256, {saved:true});
+    }});
+    try {
+      const d = w.document;
+      d.querySelector('[data-mode=graph]').click();
+      d.querySelector('#graph-detail [data-act=graph-proof-steps]').click();
+      await new Promise(resolve => setTimeout(resolve, 30));
+      assert.deepEqual(requests, ['/api/proof/trace']);
+      assert.ok(d.querySelector('.derivation-step-list'));
+      assert.ok(d.querySelector('.derivation-view [data-act=goal]').disabled);
+    } finally { w.close(); }
+  }
+});
+
+test('View proof steps explains unsaved edits instead of requesting the saved trace', async () => {
+  const requests = [];
+  const w = await renderSnapshot(projectNotebook(), {onProof: message => requests.push(message.path)});
+  try {
+    const d = w.document;
+    d.querySelector('[data-mode=graph]').click();
+    d.body.classList.add('unsaved-lean');
+    d.querySelector('#graph-detail [data-act=graph-proof-steps]').click();
+    assert.match(d.querySelector('.derivation-view').textContent, /Save.*edits/);
+    assert.deepEqual(requests, []);
+  } finally { w.close(); }
+});
+
 test('Explore starts with tactics in source order and keeps the selected step in the tree', async () => {
   const snapshot = projectNotebook();
   const trace = goalTrace(snapshot.sha256);
