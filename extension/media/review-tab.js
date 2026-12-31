@@ -221,7 +221,7 @@
   function coverage(data) {
     const check = data?.preview?.check;
     if (!check && data?.project_withheld?.through_line) return 'Partial check through line ' + data.project_withheld.through_line;
-    if (!check) return 'No full check recorded';
+    if (!check) return 'No full check this session';
     if (check.source_sha256 && check.source_sha256 !== data.sha256) return 'Check predates saved edits';
     if (check.status !== 'checked_snapshot') return 'Check incomplete · ' + check.status;
     if (check.through_line != null) return 'Partial check through line ' + check.through_line;

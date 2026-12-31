@@ -1472,9 +1472,10 @@ test('Source can jump to a visible line and use one tab stop for its line links'
     go(12);
     assert.equal(d.activeElement, tabbable()[0]);
     assert.equal(d.activeElement.dataset.line, '12');
-    assert.deepEqual(scrolls.at(-1), ['12', 'nearest']);
+    assert.deepEqual(scrolls.at(-1), ['12', 'center']);
     d.activeElement.dispatchEvent(new w.KeyboardEvent('keydown', {key: 'ArrowDown', bubbles: true, cancelable: true}));
     assert.equal(d.activeElement.dataset.line, '13');
+    assert.deepEqual(scrolls.at(-1), ['13', 'nearest']);
     await w.glitnirPoll();
     assert.equal(d.activeElement, tabbable()[0]);
     assert.equal(d.activeElement.dataset.line, '13');
@@ -9918,6 +9919,31 @@ test('a saved reader offers source and safe image placeholders without live cont
     assert.match(wb.markdown('![Example](assets/example.png)'),/not included/);
     assert.equal(loads,0);
   } finally {w.close();}
+});
+
+test('Review distinguishes saved results from checks in this session', async () => {
+  const current = projectNotebook();
+  current.preview.check = null;
+  const w = await renderSnapshot(current), d = w.document;
+  try {
+    w.glitnirHost.reviewPoint = async () => ({current, token:'same'});
+    d.querySelector('[data-mode=review]').click();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const tab = d.querySelector('#review-tab');
+    assert.match(tab.textContent, /No full check this session/);
+    assert.doesNotMatch(tab.textContent, /No full check recorded/);
+    const update = async check => {
+      current.preview.check = check;
+      w.glitnirWorkbench.UI.data.preview.check = check;
+      w.glitnirWorkbench.renderReview(true);
+      await new Promise(resolve => setTimeout(resolve, 20));
+    };
+    const full = {status:'checked_snapshot', source_sha256:current.sha256};
+    await update({...full, through_line:14});
+    assert.match(tab.textContent, /Partial check through line 14/);
+    await update(full);
+    assert.doesNotMatch(tab.textContent, /Partial check|No full check/);
+  } finally { w.close(); }
 });
 
 test('Review keeps theorem search focus through freshness updates and explains an empty queue', async () => {
