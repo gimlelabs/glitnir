@@ -221,9 +221,14 @@ def export(tools: GoalTools, text: str, policy: str, variant: str) -> bytes:
             return b"{}\n" + data.partition(b"\n")[2]
         if variant == "invalid-proof":
             lines = data.splitlines(keepends=True)
+            names = {0: ""}
             for i, line in enumerate(lines):
                 item = json.loads(line)
-                if "thm" in item:
+                if "str" in item:
+                    part = item["str"]
+                    prefix = names.get(part["pre"], "?")
+                    names[item["in"]] = (prefix + "." if prefix else "") + part["str"]
+                if "thm" in item and names.get(item["thm"]["name"]) == "Goal.answer":
                     item["thm"]["value"] = item["thm"]["type"]
                     lines[i] = json.dumps(item).encode() + b"\n"
                     return b"".join(lines)
@@ -236,11 +241,14 @@ def direct(tools: GoalTools, left: Path, right: Path) -> str:
     tools.replay(right)
     script = Path(__file__).with_name("CheckSeparation.lean").resolve()
     primitives = tools.stage(tools.helper, ["roots", "empty"]).splitlines()[1:]
-    return tools.stage(
-        tools.tool / "bin/lean",
-        ["--run", str(script), str(left), str(right), *primitives],
-        (script, left, right),
-    ).strip()
+    with scratch_directory("glitnir-fixture-") as work:
+        source = work / script.name
+        source.write_bytes(script.read_bytes())
+        return tools.stage(
+            tools.tool / "bin/lean",
+            ["--run", str(source), str(left), str(right), *primitives],
+            (source, left, right),
+        ).strip()
 
 
 def reference(tools: GoalTools, case: Case, left: bytes, right: bytes) -> None:
@@ -302,6 +310,13 @@ def reference(tools: GoalTools, case: Case, left: bytes, right: bytes) -> None:
         if (
             check.returncode != int(case.expected != "passed")
             or not any(msg in text for msg in diagnostics)
+            or (
+                case.expected == "invalid_proof"
+                and (
+                    b"Lean default exited with 1" not in text
+                    or b"while replaying declaration 'Goal.answer'" not in text
+                )
+            )
             or a.read_bytes() != left
             or b.read_bytes() != right
         ):
@@ -329,9 +344,17 @@ def native(tools: GoalTools, case: Case, a: Path, b: Path) -> str:
             raise ValueError("Missing indirect axiom")
         return "passed"
     except Rejected as exc:
+        if str(exc) == "invalid_proof" and (
+            "while replaying declaration 'Goal.answer'" not in str(exc.__cause__)
+        ):
+            raise
         return str(exc)
     except LeanExit as exc:
-        if "Const not found in solution" not in str(exc):
+        expected = {
+            "missing-root": "Const not found in solution 'outParam'",
+            "missing-target": "Const not found in solution: 'Goal.answer'",
+        }.get(case.label)
+        if exc.code != 1 or not expected or expected not in str(exc):
             raise
         return "incomplete"
 

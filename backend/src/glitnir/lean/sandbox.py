@@ -434,7 +434,16 @@ def confine(
     if data:
         guard = Path(__file__).with_name("_exec_guard.py")
         wrapped += ["--ro-bind", str(guard), str(guard)]
-        command = ["/usr/bin/python3", "-I", "-S", str(guard), *command]
+        roots = [str(path) for path in (*data, *writable)]
+        command = [
+            "/usr/bin/python3",
+            "-I",
+            "-S",
+            str(guard),
+            str(len(roots)),
+            *roots,
+            *command,
+        ]
     for path in [*readable, *data]:
         if path.exists():
             wrapped += ["--ro-bind", str(path), str(path)]

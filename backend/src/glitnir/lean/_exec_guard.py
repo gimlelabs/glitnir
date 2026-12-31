@@ -3,7 +3,14 @@
 import ctypes
 import os
 import sys
+from collections.abc import Callable
 from pathlib import Path
+
+
+def require_noexec(roots: list[str], flags: Callable[[str], int]) -> None:
+    """Require Linux ST_NOEXEC on each data and writable mount after binding."""
+    if not roots or any(not flags(path) & 8 for path in roots):
+        raise ValueError("Goal input and scratch require noexec mounts.")
 
 
 def main(args: list[str]) -> None:
@@ -15,19 +22,29 @@ def main(args: list[str]) -> None:
     if rules < 0:
         raise OSError(ctypes.get_errno(), "Landlock unavailable")
     # LANDLOCK_RULE_PATH_BENEATH uses a packed u64 access mask and s32 fd.
+    count = int(args[0])
+    require_noexec(args[1 : count + 1], lambda path: os.statvfs(path).f_flag)
+    args = args[count + 1 :]
     program = Path(args[0])
     if not program.is_absolute():
         raise ValueError("Expected an absolute trusted program")
-    descriptor = os.open(program, getattr(os, "O_PATH") | os.O_CLOEXEC)
-    rule = (ctypes.c_int32 * 3)(1, 0, descriptor)
-    if (
-        libc.syscall(445, rules, 1, ctypes.byref(rule), 0) != 0
-        or libc.prctl(38, 1, 0, 0, 0) != 0
-        or libc.syscall(446, rules, 0) != 0
-    ):
+    # execve checks both the ELF and its interpreter. Keep all other
+    # programs out of the allowlist. noexec also denies file-backed PROT_EXEC.
+    loader = {
+        "x86_64": "/lib64/ld-linux-x86-64.so.2",
+        "aarch64": "/lib/ld-linux-aarch64.so.1",
+    }[os.uname().machine]
+    for path in (program, Path(loader)):
+        descriptor = os.open(path, getattr(os, "O_PATH") | os.O_CLOEXEC)
+        try:
+            rule = (ctypes.c_int32 * 3)(1, 0, descriptor)
+            if libc.syscall(445, rules, 1, ctypes.byref(rule), 0) != 0:
+                raise OSError(ctypes.get_errno(), "Cannot bind trusted executable")
+        finally:
+            os.close(descriptor)
+    if libc.prctl(38, 1, 0, 0, 0) or libc.syscall(446, rules, 0):
         raise OSError(ctypes.get_errno(), "Could not restrict executable access")
     os.close(rules)
-    os.close(descriptor)
     os.execv(args[0], args)
 
 
