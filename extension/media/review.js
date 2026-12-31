@@ -289,6 +289,7 @@
       const assumptions = record?.axioms?.map(a => a.name).sort();
       const dependencies = record?.uses?.map(use => use.name).sort();
       claims.set(name, {text, ...range, localUses:record?.uses?.filter(use => use.in_notebook).map(use => use.name), ...parts, assumptions, dependencies, status:record?.status, current:record?.current,
+        canonical_type_sha256:record?.canonical_type_sha256, statement_environment_sha256:record?.statement_environment_sha256,
         typeHash:record?.type_sha256, kernel:record?.kernel_statement, shortened:record?.kernel_statement_shortened,
         truncated:record?.uses_truncated, skipped:record?.not_rechecked});
       for (let n = range.start; n <= range.end; n++) lines.delete(n);
@@ -309,7 +310,15 @@
         for (const field of ['assumptions', 'dependencies']) {
           if (JSON.stringify(old[field]) !== JSON.stringify(next[field])) reasons.push('Recorded ' + field + ' changed');
         }
-        if (old.head === next.head && (old.typeHash !== next.typeHash || old.kernel !== next.kernel)) reasons.push('Recorded statement changed');
+        if (old.head === next.head) {
+          const canonical = old.canonical_type_sha256 !== next.canonical_type_sha256;
+          const environment = old.statement_environment_sha256 !== next.statement_environment_sha256;
+          if ((canonical || environment) && (!old.canonical_type_sha256 || !next.canonical_type_sha256 ||
+              !old.statement_environment_sha256 || !next.statement_environment_sha256)) reasons.push('Statement comparison unavailable');
+          else if (canonical) reasons.push('Recorded statement changed');
+          else if (environment) reasons.push('Statement environment changed');
+          else if (old.typeHash !== next.typeHash || old.kernel !== next.kernel) reasons.push('Statement display changed');
+        }
         if (old.truncated !== next.truncated) reasons.push('Dependency coverage changed');
         if (old.status !== next.status || old.skipped !== next.skipped) reasons.push('Last check changed');
       }

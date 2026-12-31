@@ -103,6 +103,7 @@ class CheckState(TypedDict):
     message: str
     theorems: list[Theorem]
     environment_sha256: NotRequired[str]
+    statement_environment_sha256: NotRequired[str]
     toolchain: NotRequired[str]
     module: NotRequired[str]
     non_claims: NotRequired[list[NonClaim]]
@@ -284,6 +285,39 @@ def cut_short(message: str) -> bool:
         or message.startswith(SLOT_BUSY)
         or message.startswith(SLOT_WAIT_TIMED_OUT)
     )
+
+
+def _check_saved_evidence(
+    claims: list[ClaimView], observation: CheckState | None, sha256: str
+) -> None:
+    """Withhold current status when a sidecar contradicts this session's full check."""
+    if (
+        not observation
+        or observation["status"] != "checked_snapshot"
+        or observation.get("source_sha256") != sha256
+        or observation.get("through_line") is not None
+        or observation.get("withheld")
+        or not observation.get("statement_environment_sha256")
+    ):
+        return
+    live = {item["name"]: item for item in observation["theorems"]}
+    unique = len(live) == len(observation["theorems"]) and len(
+        {claim["name"] for claim in claims}
+    ) == len(claims)
+    for claim in claims:
+        item = live.get(claim["name"])
+        if (
+            not unique
+            or not item
+            or claim.get("statement_environment_sha256")
+            != observation["statement_environment_sha256"]
+            or claim.get("canonical_type_sha256") != item.get("canonical_type_sha256")
+            or claim["status"] != item["status"]
+            or claim["axioms"] != item["axioms"]
+            or claim.get("uses") != item.get("uses")
+            or claim.get("uses_truncated") != item.get("uses_truncated")
+        ):
+            claim["current"] = False
 
 
 def _failed_fresh_check(observation: CheckState | None, sha256: str) -> bool:
@@ -722,6 +756,7 @@ def build_snapshot(
                             ]
         except Exception:  # noqa: BLE001 - saved results must not break preview
             project_claims, project_non_claims = [], []
+    _check_saved_evidence(project_claims, observation, sha256)
     _with_use_links(project_claims, path)
     if _failed_fresh_check(observation, sha256):
         # A fresh check of this exact file could not run, so no saved

@@ -28,26 +28,22 @@ def test_review_refuses_outside_lines(tmp_path):
 
 def test_review_stages_without_saving(tmp_path, monkeypatch):
     """Keep canonical comparisons separate from source-bound saved keys."""
-    from types import SimpleNamespace
-
     from glitnir.service import proof_review
 
     source = tmp_path / "Test.lean"
     source.write_text("theorem t : True := by\n  sorry\n")
     sha = hashlib.sha256(source.read_bytes()).hexdigest()
 
-    def check(
-        file, text, *, canonical, dependencies, observed_inputs, saved_sha256, **kwargs
-    ):
+    def check(file, text, *, canonical, dependencies, saved_sha256, **kwargs):
         assert saved_sha256 == sha
         assert file.read_text().endswith("  sorry\n")
-        observed_inputs(SimpleNamespace(environment_identity="inputs"))
         canonical["t"] = "unchanged"
         dependencies["t"] = ["sorryAx"] if "sorry" in text else []
         key = hashlib.sha256(text.encode()).hexdigest()
         return dict(
             source_sha256=key,
             environment_sha256=key,
+            statement_environment_sha256="b" * 64,
             module="Test",
             toolchain="lean",
             resolution={},

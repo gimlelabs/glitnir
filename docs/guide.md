@@ -165,6 +165,19 @@ After checking, select a theorem in **Review** and choose **Set as goal**.
 **Work on** opens the next unfinished prerequisite. To guard the statement,
 choose **Protect theorem** separately. Open **Proof queue** to resume a run.
 
+**Goal checked** means the saved check covers this theorem and its prerequisites,
+and Glitnir found matching project inputs, theorem name and elaborated type.
+A different proof can still match. Changes to imported inputs require review,
+even if the printed theorem looks identical. The comparison includes local
+definitions reached by the statement and can flag unrelated project changes.
+It relies on the saved evidence and your workspace. It does not independently
+verify a proof against a frozen, owner-approved proposition.
+
+Older goals and protections may say **Statement unverified**. Run **Check**,
+inspect the statement and its definitions, then choose **Update goal**.
+For a protected theorem, choose **Unprotect**, then **Protect theorem**.
+These actions replace the previous selection with the one you just inspected.
+
 ### Ask Odin for a proof
 
 In a trusted local VS Code window, Glitnir checks for a saved key or an existing

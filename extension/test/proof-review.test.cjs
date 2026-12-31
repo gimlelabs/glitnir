@@ -4,6 +4,7 @@ const {createHash}=require('node:crypto');
 const {proofEdit,compareProof}=require('../../dist/proof-review');
 const text='import Std\ntheorem sq (n : Nat) : n = n := by\n  sorry\n';
 const digest=s=>createHash('sha256').update(s).digest('hex');
+const pin=claim=>({name:claim.name,canonical_type_sha256:digest(claim.canonical),statement_environment_sha256:digest('inputs')});
 function run(proofPreview='by\n  intro n\n  rfl'){
   return {theorem:'sq',proposition:'∀ n : Nat, n = n',attempts:[{checkId:'a',status:'checked',proofPreview}]};
 }
@@ -20,9 +21,14 @@ test('compare every canonical statement and every pin, including indirect and un
   const names=['sq','direct','indirect',...Array.from({length:260},(_,i)=>'other'+i)];
   const claims=names.map((name,i)=>({name,status:i<3?'admitted':'checked',canonical:digest(name),
     typeHash:digest('printed '+name),start:2,end:3,uses:i===1||i===2?[names[i-1]]:[]}));
-  const before={sha:digest(text),environment:'inputs',claims};
-  const proposed={sha:digest(edit.after),environment:'inputs',claims:claims.map(c=>({...c,status:'checked'}))};
-  const pins=[claims[2],claims.at(-1)];
+  const before={sha:digest(text),environment:digest('inputs'),claims};
+  const proposed={sha:digest(edit.after),environment:digest('inputs'),claims:claims.map(c=>({...c,status:'checked'}))};
+  const pins=[claims[2],claims.at(-1)].map(pin);
+  assert.ok(compareProof(edit,before,proposed,[claims[2]]).issues.length);
+  for (const key of ['canonical_type_sha256','statement_environment_sha256']) {
+    assert.ok(compareProof(edit,before,proposed,[{...pins[0],[key]:digest('other')}]).issues.length);
+  }
+  proposed.claims.at(-1).typeHash=digest('display only');
   const result=compareProof(edit,before,proposed,pins);
   assert.deepEqual(result.issues,[]);
   assert.equal(result.count,263);
@@ -30,7 +36,7 @@ test('compare every canonical statement and every pin, including indirect and un
   for(const change of [
     x=>x.environment='other',x=>x.sha='stale',x=>x.claims.pop(),x=>x.claims[0].end++,
     x=>x.claims[2].status='admitted',x=>x.claims[1].status='assumptions',
-    x=>x.claims[42].canonical=digest('different'),x=>x.claims.at(-1).typeHash=digest('different'),
+    x=>x.claims[42].canonical=digest('different'),
     x=>x.claims[20].name='other1',
   ]){
     const altered=structuredClone(proposed);
@@ -214,15 +220,15 @@ test('incremental acceptance permits only unchanged unrelated admissions',()=>{
   const ax=[{name:'sorryAx',module:'Init.Prelude'}];
   const claims=['sq','dependent','unrelated','done'].map((name,i)=>({name,status:i===3?'checked':'admitted',
     canonical:name,typeHash:digest(name),uses:i===1?['sq']:[],start:2,end:3,dependencies:['sorryAx','Imported.foo'],axioms:i===3?[]:ax}));
-  const before={sha:digest(text),environment:'inputs',claims};
-  const after={sha:digest(edit.after),environment:'inputs',claims:claims.map((c,i)=>i<2?{...c,status:'checked',axioms:[]}:c)};
-  const compare=(x,pins=[claims[1]])=>compareProof(edit,before,x,pins);
+  const before={sha:digest(text),environment:digest('inputs'),claims};
+  const after={sha:digest(edit.after),environment:digest('inputs'),claims:claims.map((c,i)=>i<2?{...c,status:'checked',axioms:[]}:c)};
+  const compare=(x,pins=[pin(claims[1])])=>compareProof(edit,before,x,pins);
   const ok=compare(after);
   assert.deepEqual(ok.issues,[]);
   assert.equal(ok.checked,3);
   assert.equal(ok.improved,2);
   assert.deepEqual(ok.remaining,['unrelated']);
-  assert.ok(compare(after,[claims[2]]).issues.length);
+  assert.ok(compare(after,[pin(claims[2])]).issues.length);
   for(const mutate of [
     c=>c[0].status='admitted',c=>c[3].status='admitted',c=>c[2].uses=['sq'],
     c=>c[2].axioms.push({name:'newAxiom'}),c=>delete c[2].axioms,c=>c[2].status='assumptions',

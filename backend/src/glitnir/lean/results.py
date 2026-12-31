@@ -78,6 +78,7 @@ class Checked(TypedDict):
     status: Literal["checked_snapshot"]
     source_sha256: str
     environment_sha256: str
+    statement_environment_sha256: NotRequired[str]
     toolchain: str
     module: str
     theorems: list[Theorem]

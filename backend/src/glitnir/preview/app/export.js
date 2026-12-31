@@ -34,8 +34,12 @@
       const flags = [];
       if (pin) {
         flags.push('Protected');
-        if (!pin.typeHash || !row.type_sha256) flags.push('Statement unverified');
-        else if (pin.typeHash !== row.type_sha256) flags.push('Statement changed');
+        const complete = [pin, row].every(item =>
+          [item.canonical_type_sha256, item.statement_environment_sha256]
+            .every(value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)));
+        if (!complete) flags.push('Statement unverified');
+        else if (pin.canonical_type_sha256 !== row.canonical_type_sha256) flags.push('Statement changed');
+        else if (pin.statement_environment_sha256 !== row.statement_environment_sha256) flags.push('Statement environment changed');
       }
       if (row.uses_truncated) flags.push('Incomplete dependencies');
       if (!row.axioms) flags.push('Assumptions unavailable');

@@ -14,7 +14,7 @@ import {sourceCell, sourceTactic, cellAtLine} from './navigation';
 import {validationCommand} from './validation-command';
 import {planSnapshot, planToken, proofPlan} from './proof-plan';
 import {ResearchGoal, researchGoal, researchNext} from './research';
-import {markReviewed, ProtectedTheorem, ReviewMarks, ReviewPoint, reviewProgress, reviewSource, updateProtection} from './review';
+import {markReviewed, ProtectedTheorem, ReviewMarks, ReviewPoint, reviewProgress, reviewSource, reviewTokens, updateProtection} from './review';
 import {forgetOdinKey, restoreGimle} from './odin-key';
 import {OdinKeyRejected, verificationPool} from './odin';
 import {GimleWindow, OdinSession} from './odin-session';
@@ -542,10 +542,7 @@ export function activate(context: vscode.ExtensionContext) {
           const pins = context.workspaceState.get<ProtectedTheorem[]>(pinKey, []);
           const goalKey = 'research.v1.' + uri.toString();
           const focus = context.workspaceState.get<ResearchGoal>(goalKey);
-          const goalToken = createHash('sha256').update(JSON.stringify([current.sha256,focus,
-            current.project_claims.map(row=>[row.name,row.type_sha256])])).digest('hex');
-          const comparisonId = createHash('sha256').update(JSON.stringify([current, previous?.history])).digest('hex');
-          const token = createHash('sha256').update(JSON.stringify([comparisonId, pins, focus])).digest('hex');
+          const {goalToken, comparisonId, token} = reviewTokens(current, previous, pins, focus);
           const progress = reviewProgress(current, stored?.marks ?? []);
           let json: object = {};
           if (action === 'read') {

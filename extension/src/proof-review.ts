@@ -2,7 +2,7 @@ import {execFile} from 'node:child_process';
 import {createHash} from 'node:crypto';
 
 import {localProof} from './odin-local';
-import type {ProtectedTheorem} from './review';
+import {hasIdentity, type ProtectedTheorem} from './review';
 
 export const digest = (value:string) => createHash('sha256').update(value).digest('hex');
 export type ProofEdit = ReturnType<typeof proofEdit>;
@@ -145,9 +145,14 @@ export function compareProof(edit:ProofEdit, before:Observation, after:Observati
     for (const user of users.get(name) ?? []) if (!impact.has(user)) impact.set(user,depth+1);
   }
   const protectedNames = new Set(pins.map(p=>p.name));
-  for (const {name,typeHash} of pins) {
-    if (!typeHash || old.get(name)?.typeHash !== typeHash || next.get(name)?.typeHash !== typeHash ||
-        next.get(name)?.status !== 'checked') issues.push('Protected theorem failed · ' + name);
+  for (const pin of pins) {
+    const {name, canonical_type_sha256, statement_environment_sha256} = pin;
+    const original = old.get(name), proposal = next.get(name);
+    if (!hasIdentity(pin) || !original || proposal?.status !== 'checked' ||
+        statement_environment_sha256 !== before.environment || statement_environment_sha256 !== after.environment ||
+        canonical_type_sha256 !== digest(original.canonical) || canonical_type_sha256 !== digest(proposal.canonical)) {
+      issues.push('Protected theorem failed · ' + name);
+    }
   }
   const remaining:string[] = [];
   let improved = 0;

@@ -29,6 +29,7 @@ def test_claim_record_optional_keys_match_the_validator():
         "type",
         "type_sha256",
         "canonical_type_sha256",
+        "statement_environment_sha256",
         "type_shortened",
         "uses",
         "uses_truncated",

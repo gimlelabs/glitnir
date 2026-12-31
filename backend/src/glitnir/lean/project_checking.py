@@ -908,6 +908,19 @@ def _replay(
     )
 
 
+def statement_environment(snapshot: ProjectSnapshot, environment: _Environment) -> str:
+    """Bind captured imports and resolution independently of the edited file."""
+    if not snapshot.environment_identity:
+        raise ValueError("Missing statement environment. Check again.")
+    components = [
+        snapshot.environment_identity,
+        environment.resolution,
+        environment.module,
+        TOOLCHAIN,
+    ]
+    return hashlib.sha256(json.dumps(components).encode()).hexdigest()
+
+
 def _observe(
     frozen: _Frozen,
     environment: _Environment,
@@ -965,7 +978,7 @@ def _observe(
             observation["statement_expansion"] = theorem["statement_expansion"].copy()
         observations.append(observation)
     added_modules = replayed.added_modules
-    return {
+    result: Checked = {
         "status": "checked_snapshot",
         "source_sha256": frozen.digest,
         "environment_sha256": frozen.identity,
@@ -1005,6 +1018,12 @@ def _observe(
             + "Statements are interpreted by the selected Lean frontend."
         ),
     }
+    # Ordinary replay can still be displayed without offering a pinnable identity.
+    if frozen.snapshot.environment_identity:
+        result["statement_environment_sha256"] = statement_environment(
+            frozen.snapshot, environment
+        )
+    return result
 
 
 @contextmanager
