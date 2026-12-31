@@ -9,7 +9,7 @@ import stat
 import threading
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -149,7 +149,9 @@ class GoalStore:
         finally:
             db.close()
 
-    def stage(self, goal: FrozenGoal) -> None:
+    def stage(
+        self, goal: FrozenGoal, *, gate: Callable[[], int] | None = None
+    ) -> int | None:
         """Atomically publish a proposal without authorizing it."""
         with self._transaction() as db:
             db.execute(
@@ -165,6 +167,7 @@ class GoalStore:
                 ),
             )
             self._read(db, goal.id)
+            return gate() if gate else None
 
     @staticmethod
     def _read(db: sqlite3.Connection, key: str) -> FrozenGoal:
@@ -210,7 +213,24 @@ class GoalStore:
         with self._transaction() as db:
             return self._current(db, scope)[:2]
 
-    def select(self, scope: str, expected: int, key: str | None) -> int:
+    def specification(self, key: str) -> str:
+        """Read only display text for revocation, never verifier input."""
+        with self._transaction() as db:
+            row = db.execute(
+                "SELECT specification FROM goals WHERE id=?", (key,)
+            ).fetchone()
+            if not row:
+                raise ValueError("Goal unavailable.")
+            return str(row[0])
+
+    def select(
+        self,
+        scope: str,
+        expected: int,
+        key: str | None,
+        *,
+        gate: Callable[[], int] | None = None,
+    ) -> int:
         """Trusted UI action only. Compare and swap the reviewed selection."""
         with self._transaction() as db:
             generation, old, approval = self._current(db, scope)
@@ -246,6 +266,8 @@ class GoalStore:
                         uuid.uuid4().hex,
                     ),
                 )
+            if gate:
+                gate()
             return generation + 1
 
     def approved(self, scope: str, generation: int, key: str) -> tuple[FrozenGoal, str]:
@@ -272,7 +294,7 @@ class GoalStore:
         proof: bytes = b"",
         solution: bytes = b"",
         provenance: bytes = b"",
-    ) -> None:
+    ) -> int:
         """Commit a local result only while its approval remains active."""
         with self._transaction() as db:
             current, active, approval = self._current(db, scope)
@@ -313,7 +335,10 @@ class GoalStore:
             )
             if cancel.is_set() or time.monotonic() >= deadline:
                 raise ValueError("Check stopped before publication.")
-            goal_high_water()
+            bound = goal_high_water()
+            if cancel.is_set() or time.monotonic() >= deadline:
+                raise ValueError("Check stopped before publication.")
+            return bound
 
     def latest(self, scope: str, *, success: bool = False) -> dict[str, Any] | None:
         """Read historical evidence, never granting a current-file status."""

@@ -81,3 +81,16 @@ test('approval requires a modal action and persists only a reference', async t=>
   assert.equal(e.state.size,1);
   assert.match([...e.state.values()][0],/^[a-f0-9-]{36}$/);
 });
+
+test('retirement uses metadata even while the Lean slot is busy', async t=>{
+  const e=await editor(t);
+  const ops=[];
+  e.api.confirm=true;
+  await e.run(4,async request=>{
+    ops.push(request.op);
+    if(request.op==='inspect') throw Error('busy');
+    if(request.op==='retire') assert.equal(request.generation,3);
+    return {goal_id:key,generation:3,specification:spec};
+  });
+  assert.deepEqual(ops,['selection','retire']);
+});

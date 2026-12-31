@@ -90,3 +90,22 @@ def test_release_report_binds_gates_and_evidence() -> None:
     ):
         with pytest.raises(ValueError):
             check(dict(report, **wrong), identity)
+
+
+def test_sample_exited_verifier(monkeypatch, tmp_path: Path) -> None:
+    """An exited verifier can remain visible with zero RSS until reaped."""
+    import subprocess
+    from types import SimpleNamespace
+
+    import pytest
+
+    from glitnir.lean.goal_resources import ResourceLimit
+
+    script = Path(__file__).parents[1] / "scripts/check_local_goals.py"
+    sample = runpy.run_path(str(script))["_sample"]
+    monkeypatch.setattr(subprocess, "check_output", lambda *a, **k: b"42 1 0\n")
+    process = SimpleNamespace(pid=42, poll=lambda: 0)
+    assert sample(process, tmp_path)[0] == 0
+    process.poll = lambda: None
+    with pytest.raises(ResourceLimit):
+        sample(process, tmp_path)

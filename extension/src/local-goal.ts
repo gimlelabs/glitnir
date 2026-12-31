@@ -172,7 +172,7 @@ export async function localGoal(api:API, context:vscode.ExtensionContext, call= 
   }
   const doc = window.activeTextEditor?.document;
   const version = doc?.version;
-  const view = await call({op:'inspect',scope});
+  const view = await call({op:action === actions[4] || action === actions[5] ? 'selection' : 'inspect',scope});
   const {generation,goal_id} = view;
   if (action === actions[5]) {
     if (goal_id) throw Error('Retire the goal first.');
@@ -187,7 +187,7 @@ export async function localGoal(api:API, context:vscode.ExtensionContext, call= 
       {modal:true,detail:review(view)}, 'Open skeleton') === 'Open skeleton') await show(view.skeleton,'lean4');
   } else if (action === actions[4]) {
     if (await window.showWarningMessage('Retire this goal and preserve its history?',
-      {modal:true,detail:review(view)}, 'Retire') === 'Retire') await call({op:'retire',...binding});
+      {modal:true,detail:view.specification + '\n\nGoal ID ' + goal_id}, 'Retire') === 'Retire') await call({op:'retire',...binding});
   } else if (action === actions[2]) {
     if (!doc) throw Error('Open the saved standalone proof.');
     const source = await saved(doc);
