@@ -275,9 +275,9 @@
     if (previous) previous.tabIndex = -1;
     link.tabIndex = 0;
   });
-  function focusSourceLink(link) {
+  function focusSourceLink(link, block = 'nearest') {
     link.focus({preventScroll: true});
-    link.scrollIntoView?.({block: 'nearest', inline: 'nearest'});
+    link.scrollIntoView?.({block, inline: 'nearest'});
   }
   source.addEventListener('keydown', event => {
     if (!event.target.matches(`${sourceLineLink}, tr[data-source-line]`) || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -316,7 +316,7 @@
         foldProof(reader.byLine.get(line).owner, false);
         updateFoldControl();
       }
-      focusSourceLink(link);
+      focusSourceLink(link, 'center');
     } else if (UI.hideSourceComments && UI.data.cells.some(cell => line >= cell.start && line <= cell.end)) {
       message.textContent = `Line ${line} is hidden. Show comments to jump to it.`;
     } else {
