@@ -6,6 +6,7 @@ import platform
 import signal
 import sqlite3
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -14,7 +15,9 @@ from typing import Any
 
 from glitnir.lean.failures import CommandFailure
 from glitnir.lean.goal_checker import LIMIT, GoalTools, Rejected, unique_object, wrapper
+from glitnir.lean.observer import goal_high_water
 from glitnir.lean.sandbox import SandboxUnavailable
+from glitnir.lean.scratch import sweep_stale_scratch
 from glitnir.service.goal_store import SCHEMA, FrozenGoal, GoalStore, canonical, digest
 
 _FIELDS = {
@@ -135,6 +138,7 @@ def _verify(
         "receipt": receipt,
         "stage_ms": tools.times.summary(),
         "bytes": len(solution),
+        "rss_bound": goal_high_water(),
     }
 
 
@@ -171,6 +175,7 @@ def dispatch(
         goal = FrozenGoal.create(spec, challenge, policy)
         if cancel.is_set() or time.monotonic() >= tools.deadline:
             raise ValueError("Freeze stopped.")
+        bound = goal_high_water()
         store.stage(goal)
         return dict(
             previous=key,
@@ -182,6 +187,7 @@ def dispatch(
             skeleton=wrapper(spec, "by sorry"),
             stage_ms=tools.times.summary(),
             bytes=len(challenge),
+            rss_bound=bound,
         )
     if op == "history":
         return {"latest": store.latest(scope, success=True)}
@@ -195,6 +201,7 @@ def dispatch(
                 specification=goal.specification,
                 **_tools(cancel).inspect(goal.challenge, goal.policy),
             )
+            goal_high_water()
         return view
     expected = request["generation"]
     if expected != generation:
@@ -207,6 +214,7 @@ def dispatch(
     if op == "approve":
         selected = store.load(request["goal_id"])
         _tools(cancel).inspect(selected.challenge, selected.policy)
+        goal_high_water()
         return dict(
             generation=store.select(scope, expected, selected.id), goal_id=selected.id
         )
@@ -215,6 +223,23 @@ def dispatch(
     if op == "retire":
         return dict(generation=store.select(scope, expected, None))
     return _verify(store, scope, generation, key, request["source"], cancel)
+
+
+def bounded_scratch(directory: str | None) -> str:
+    """Require a private scratch root on a filesystem capped at eight GiB."""
+    if not directory or not Path(directory).is_dir():
+        raise ValueError("A bounded verifier scratch volume is required.")
+    path = Path(directory)
+    info = path.stat()
+    volume = os.statvfs(path)
+    if (
+        path != path.resolve()
+        or info.st_uid != os.getuid()
+        or info.st_mode & 0o077
+        or not 0 < volume.f_blocks * volume.f_frsize <= 8 * 1024**3
+    ):
+        raise ValueError("Unsafe or oversized verifier scratch volume.")
+    return str(path)
 
 
 def main() -> None:
@@ -234,6 +259,9 @@ def main() -> None:
             "--owner"
         ]:
             raise ValueError("Approval requires the owner interface.")
+        if request.get("op") in ("freeze", "verify", "approve", "inspect"):
+            tempfile.tempdir = bounded_scratch(os.environ.get("GLITNIR_GOAL_SCRATCH"))
+            sweep_stale_scratch()
         store = GoalStore(Path.home().resolve() / ".glitnir-goals")
         store.collect(int(time.time()))
         reply = dispatch(store, request, cancel)

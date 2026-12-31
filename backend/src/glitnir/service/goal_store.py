@@ -17,6 +17,7 @@ from typing import Any
 
 from glitnir.lean.environment import LEAN_AXIOM_ALLOWLIST
 from glitnir.lean.goal_checker import REVISION
+from glitnir.lean.observer import goal_high_water
 from glitnir.lean.project_inspection import TOOLCHAIN
 
 SCHEMA = "glitnir.goal/v1"
@@ -312,6 +313,7 @@ class GoalStore:
             )
             if cancel.is_set() or time.monotonic() >= deadline:
                 raise ValueError("Check stopped before publication.")
+            goal_high_water()
 
     def latest(self, scope: str, *, success: bool = False) -> dict[str, Any] | None:
         """Read historical evidence, never granting a current-file status."""

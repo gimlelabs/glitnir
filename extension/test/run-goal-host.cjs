@@ -7,7 +7,7 @@ const path = require('node:path');
 const {execFileSync} = require('node:child_process');
 
 const {GLITNIR_TEST_VSIX, ELAN_HOME, GLITNIR_GOAL_PYTHON, GLITNIR_GOAL_JUDGE,
-  GLITNIR_GOAL_SHA256} = process.env;
+  GLITNIR_GOAL_SHA256, GLITNIR_GOAL_SCRATCH} = process.env;
 for (const setting of [GLITNIR_TEST_VSIX, ELAN_HOME, GLITNIR_GOAL_PYTHON, GLITNIR_GOAL_JUDGE]) {
   assert.ok(path.isAbsolute(setting));
 }
@@ -20,7 +20,7 @@ try {
   for (const action of ['freeze','reopen']) {
     execFileSync(process.execPath,[path.join(__dirname,'goal-host.cjs'),root,action],{
       env:{HOME:home,GLITNIR_GOAL_PREVIEW:'1',ELAN_HOME,GLITNIR_GOAL_PYTHON,
-        GLITNIR_GOAL_JUDGE,GLITNIR_GOAL_SHA256,PATH:'/usr/bin:/bin'},
+        GLITNIR_GOAL_JUDGE,GLITNIR_GOAL_SHA256,GLITNIR_GOAL_SCRATCH,PATH:'/usr/bin:/bin'},
       cwd:root,timeout:700000,stdio:'inherit',
     });
   }

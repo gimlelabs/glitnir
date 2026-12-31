@@ -419,7 +419,10 @@ def _capture(
             ),
             text=check.text,
             store=store,
+            deadline=GOAL_DEADLINE.get(),
         )
+    if GOAL_DEADLINE.get() is not None and snapshot.bytes > 4 * 1024**3:
+        raise SnapshotError("Standalone toolchain snapshot exceeds its budget.")
     digest = hashlib.sha256(snapshot.source.read_bytes()).hexdigest()
     if digest != check.text_sha256:
         raise SnapshotError("Saved source changed; refresh and retry.")

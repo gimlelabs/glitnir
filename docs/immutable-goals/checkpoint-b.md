@@ -74,6 +74,27 @@ shasum -a 256 "$bundle/judge"
 cat "$bundle/build.json"
 ```
 
+Provision private scratch on a separate filesystem with at most 8 GiB
+capacity. A directory on a larger disk, a symlink, another owner's directory
+or a directory open to other users fails closed. For an isolated rehearsal,
+create a disposable APFS image with a unique, absolute mount point.
+
+```sh
+lab="$(mktemp -d /private/tmp/glitnir-volume.XXXXXXXX)"
+mkdir "$lab/mount"
+hdiutil create -quiet -type SPARSE -size 8g -fs APFS -volname GlitnirTest "$lab/scratch"
+hdiutil attach -nobrowse -owners on -mountpoint "$lab/mount" "$lab/scratch.sparseimage"
+mkdir -m 700 "$lab/mount/jobs"
+export GLITNIR_GOAL_SCRATCH="$lab/mount/jobs"
+df -h "$GLITNIR_GOAL_SCRATCH"
+```
+
+This covers temporary jobs. The private home separately holds durable
+toolchain caches and goal history. After all checks and child processes
+exit, unset the preview variables, detach with
+`hdiutil detach "$lab/mount"` and discard the test image. Never mount a
+submitted image or share the directory with a proof author.
+
 Compare the digest to the trusted build output and record it independently.
 For this local rehearsal only, export that recorded value as
 `GLITNIR_GOAL_SHA256`, set `GLITNIR_GOAL_JUDGE` to the absolute path of
@@ -112,8 +133,20 @@ pin="$GLITNIR_GOAL_SHA256"
 out="$(mktemp -d)"
 "$python" backend/scripts/check_goal_corpus.py "$judge" "$pin" "$out/pairs" --generate
 cmp docs/immutable-goals/corpus.json "$out/pairs/index.json"
+"$python" backend/scripts/check_goal_isolation.py
+"$python" backend/scripts/check_goal_recovery.py
 "$python" backend/scripts/check_local_goals.py "$judge" "$pin" "$out/runs"
+"$python" backend/scripts/check_local_goals.py "$judge" "$pin" "$out/bench" --samples 20
 ```
+
+Run the functional suite and the benchmark separately against the same
+installed verifier. The latter copies only the approved store into a fresh
+home for each pair. A cold verification must replay its import closure. A warm
+one must reuse that cache and verify a different proof. The nearest-rank p95
+uses the 19th of 20 sorted end-to-end times, including startup. Keep the
+per-operation stage times, exports, sampled home and scratch allocations,
+process tree RSS and conservative acceptance bound. A cold home leaves the
+OS page cache intact. These numbers characterize this fixture and machine.
 
 The two original-name negative controls use a separate test-only Lean
 driver. It checks the unmodified name `separation.identity` against each
@@ -130,28 +163,60 @@ Metadata validation, duplicate keys, 1 MiB record limits and full consumption
 of the source term are stricter local input checks. The scripts report failure
 on missing stages or an unexpected verdict.
 
+The Linux workflow uses a bounded noexec tmpfs for data and verifies mount
+flags after binding. The live probe tests both execution and executable
+mappings. The stock CLI gives only a kernel exit summary for an ill-typed
+proof. Require the exact summary, a valid control and the native kernel's
+diagnostic naming `Goal.answer` on those same invalid bytes. Linux is a
+comparison reference only. The local service remains macOS arm64 only.
+
 The restart harness loads the packaged JavaScript from a local VSIX in
 two separate Node processes with a shared temporary home. It scripts the
 VS Code controls and workspace state. Each verifier action launches a new
 installed Python process. Run `node extension/test/run-goal-host.cjs` with
 the above environment plus `ELAN_HOME` and an absolute `GLITNIR_TEST_VSIX`.
 The ordinary installed-extension host suite checks opening the exact untitled
-skeleton in a real editor with a fixture reply. Neither test establishes that
-a whole VS Code application restart preserves its workspace state.
+skeleton in a real editor with a fixture reply. For a full restart set
+`VSCODE_EXECUTABLE_PATH` to the Code executable and run
+`node extension/test/run-goal-restart.cjs`. This installs the VSIX in an
+isolated profile and loads its goal module in a test driver. Two separate
+applications use the driver's real workspace storage, real untitled and
+saved documents and the installed verifier. Prompts are scripted. This
+tests the packaged workflow separately from command registration.
 
-The [qualification record](releases.json) is deliberately empty. A future
-qualified record must bind OS version, architecture, toolchain revision,
-kernel set, helper digest, verifier build digest, package checksums and test
-report. Revoked build digests take precedence over a qualified entry. Approval
-of a release and code to consume its authenticated allowlist remain separate
-work. Preview actions never consult a workspace-supplied release record.
+## C3 review gate
 
-Before enabling any build, require Linux parity, measured cold and warm
-p95, aggregate memory and scratch enforcement, cancellation and destructive
-failure tests, native data-only mapping denials, a verified release artifact
-and an upgrade and rollback rehearsal. The preview limits streams, writable
-stages and wall time, samples aggregate process RSS during Lean stages and
-records sampled disk usage in the rehearsal. Samples can miss short spikes.
-Linux's execution guard alone does not establish a ban on executable mappings.
-Linux remains limited to comparator testing. No claim is made about a
-user's installed release until those checks pass.
+The [release list](releases.json) stays empty. No service or editor path
+reads it. Use the offline audit tool only with independently verified inputs.
+
+```sh
+"$python" backend/scripts/audit_goal_release.py "$bundle" "$wheel" "$vsix" "$report"
+"$python" backend/scripts/audit_goal_release.py "$bundle" "$wheel" "$vsix" "$report" \
+  --list docs/immutable-goals/releases.json --pin "$trusted_current_list_sha256"
+```
+
+The first invocation proposes an entry only after a complete passing
+`glitnir.goal.report/v1` for the installed verifier, wheel and VSIX.
+The second compares the measured entry to an exact allowlist entry and
+rejects revoked builds. The current list digest must come from the trusted
+reviewer independently of the files under review. Keeping an old pin would
+also keep the old revocation state. The audit checks report contents and
+binding. A reviewer still needs to authenticate the evidence. Neither
+command changes the list, ships a release or enables verification.
+
+Rehearse clean install, upgrade, rollback and restoration with the actual
+pinned wheel and VSIX pairs in a disposable profile. Preserve the approved
+store. Check the same challenge, previous receipt and fresh results across
+transitions. Test a missing and a superseded judge against the current pin.
+Both must block goal verification and leave ordinary headless checks usable.
+
+The scratch filesystem limits bytes even between polls. The verifier
+checks the 600-second deadline during snapshot capture, sweeps abandoned
+jobs at startup, samples aggregate RSS during Lean stages and rejects a
+missing or excessive post-run high-water measurement. The latter adds the
+parent peak to four times the largest reaped child peak, covering a Lean
+process, its supervisor, caffeinate and the sampler. This is conservative
+for the fixed one-shot process layout. It can reject a small job if one
+child has a large peak. It cannot stop a brief physical memory excess
+before exit. Treat a requirement for hard live containment as an open
+release gate. Any budget miss requires explicit review.

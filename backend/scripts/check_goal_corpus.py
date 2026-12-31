@@ -251,6 +251,15 @@ def direct(tools: GoalTools, left: Path, right: Path) -> str:
         ).strip()
 
 
+def stock_rejection(text: bytes) -> bool:
+    """Require the exact Linux Lake summary without any sandbox diagnostics."""
+    return text.splitlines() == [
+        b"Running Lean default kernel on solution",
+        b"Lean default kernel rejected the solution",
+        b"error: Lean default exited with 1",
+    ]
+
+
 def reference(tools: GoalTools, case: Case, left: bytes, right: bytes) -> None:
     """Compare the very same exports with Lake's sandbox enabled on Linux."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -310,13 +319,7 @@ def reference(tools: GoalTools, case: Case, left: bytes, right: bytes) -> None:
         if (
             check.returncode != int(case.expected != "passed")
             or not any(msg in text for msg in diagnostics)
-            or (
-                case.expected == "invalid_proof"
-                and (
-                    b"Lean default exited with 1" not in text
-                    or b"while replaying declaration 'Goal.answer'" not in text
-                )
-            )
+            or (case.expected == "invalid_proof" and not stock_rejection(text))
             or a.read_bytes() != left
             or b.read_bytes() != right
         ):
@@ -390,6 +393,13 @@ def corpus(tools: GoalTools, folder: Path, generate: bool, stock: bool) -> None:
         if verdict != case.expected:
             raise ValueError("Wrong comparator outcome for " + case.label)
         if stock and case.expected in ("passed", POLICY, DRIFT, "invalid_proof"):
+            if case.expected == "invalid_proof":
+                # Lake reports only a child exit. Independently require the
+                # native Goal.answer diagnostic and a clean stock control.
+                original = (folder / records["refl"][1]).read_bytes()
+                if sha(original) != records["refl"][1]:
+                    raise ValueError("Invalid kernel control digest")
+                reference(tools, Case("kernel-control", EQ, REFL), left, original)
             reference(tools, case, left, right)
 
 

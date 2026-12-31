@@ -228,3 +228,67 @@ def test_budget_overrun_cannot_report_success() -> None:
         _job_rss(sample, 5)
     with pytest.raises(ValueError, match="memory"):
         _job_rss(sample + b"104 102 8388608\n", 100)
+
+
+def test_peak_budget_catches_short_lived_children() -> None:
+    """A child that exited between polls still consumes the acceptance budget."""
+    from glitnir.lean.observer import goal_memory_bound
+
+    assert goal_memory_bound(20, 10) == 60
+    with pytest.raises(ValueError, match="memory"):
+        goal_memory_bound(1, 2 * 1024**3)
+    with pytest.raises(ValueError):
+        goal_memory_bound(10, 0)
+
+
+def test_goal_scratch_requires_bounded_volume(tmp_path: Path) -> None:
+    """Scratch space cannot silently fall back to the ordinary system disk."""
+    from glitnir.service.local_goals import bounded_scratch
+
+    with pytest.raises(ValueError):
+        bounded_scratch(None)
+    with pytest.raises(ValueError):
+        bounded_scratch(str(tmp_path / "missing"))
+
+
+def test_linux_requires_non_executable_data(tmp_path: Path) -> None:
+    """A plain read-only mount does not prove that executable mappings fail."""
+    from glitnir.lean._exec_guard import require_noexec
+
+    with pytest.raises(ValueError):
+        require_noexec([], lambda _: 0)
+    with pytest.raises(ValueError):
+        require_noexec([str(tmp_path)], lambda _: 0)
+    require_noexec([str(tmp_path)], lambda _: 8)
+
+
+def test_approval_requires_measured_inspection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An incomplete resource check cannot activate a staged proposal."""
+    from glitnir.service import local_goals
+
+    store = GoalStore(tmp_path / "goals")
+    goal = FrozenGoal.create(SPEC, b"example", "empty")
+    store.stage(goal)
+    monkeypatch.setattr(
+        local_goals, "_tools", lambda _: type("Tools", (), {"inspect": lambda *_: {}})
+    )
+
+    def missing() -> int:
+        raise ValueError("unmeasured")
+
+    monkeypatch.setattr(local_goals, "goal_high_water", missing)
+    with pytest.raises(ValueError, match="unmeasured"):
+        local_goals.dispatch(
+            store,
+            dict(
+                schema="glitnir.goal/v1",
+                op="approve",
+                scope="demo",
+                goal_id=goal.id,
+                generation=0,
+            ),
+            threading.Event(),
+        )
+    assert store.selection("demo") == (0, None)

@@ -2,6 +2,9 @@
 
 import hashlib
 import json
+import math
+import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -28,8 +31,16 @@ def _sample(pid: int, root: Path) -> tuple[int, int]:
     return total, int(du.stdout.split()[0]) * 1024
 
 
-def exercise(helper: Path, pin: str, output: Path) -> None:
+def p95(values: list[float]) -> float:
+    """Return the nearest-rank empirical p95 without interpolation."""
+    return sorted(values)[math.ceil(0.95 * len(values)) - 1]
+
+
+def exercise(helper: Path, pin: str, output: Path, samples: int = 0) -> None:
     """Require the exact expected outcome of each stage. Write no production state."""
+    if samples and samples < 20:
+        raise ValueError("Qualification requires at least 20 runs per cache state")
+    scratch = Path(os.environ["GLITNIR_GOAL_SCRATCH"])
     output.mkdir(parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory() as tmp:
         env = {
@@ -38,6 +49,7 @@ def exercise(helper: Path, pin: str, output: Path) -> None:
             "TMPDIR": tmp,
             "ELAN_HOME": str(_toolchain().parents[1]),
             "GLITNIR_GOAL_PREVIEW": "1",
+            "GLITNIR_GOAL_SCRATCH": os.environ["GLITNIR_GOAL_SCRATCH"],
             "GLITNIR_GOAL_JUDGE": str(helper),
             "GLITNIR_GOAL_SHA256": pin,
         }
@@ -61,13 +73,13 @@ def exercise(helper: Path, pin: str, output: Path) -> None:
                     "glitnir.service.local_goals",
                     *(["--owner"] if owner else []),
                 ],
-                cwd=tmp,
+                cwd=env["HOME"],
                 env=env,
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
             )
-            peak = disk = 0
+            peak = disk = volume = 0
             payload_bytes: bytes | None = json.dumps(request).encode()
             try:
                 while True:
@@ -76,7 +88,8 @@ def exercise(helper: Path, pin: str, output: Path) -> None:
                         break
                     except subprocess.TimeoutExpired:
                         payload_bytes = None
-                        rss, size = _sample(process.pid, Path(tmp))
+                        rss, size = _sample(process.pid, Path(env["HOME"]))
+                        volume = max(volume, shutil.disk_usage(scratch).used)
                         peak, disk = max(peak, rss), max(disk, size)
                         if (
                             max(peak, disk) > 8 * 1024**3
@@ -90,6 +103,12 @@ def exercise(helper: Path, pin: str, output: Path) -> None:
                     process.kill()
                     process.wait()
             reply: dict[str, Any] = json.loads(stdout)
+            reply["measurement"] = dict(
+                seconds=time.monotonic() - start,
+                sampled_tree_bytes=peak,
+                sampled_home_bytes=disk,
+                sampled_scratch_bytes=volume,
+            )
             receipt = reply.get("receipt", {})
             status = receipt.get(
                 "reason", receipt.get("status", reply.get("status", "ok"))
@@ -106,6 +125,9 @@ def exercise(helper: Path, pin: str, output: Path) -> None:
                 flush=True,
             )
             (output / (label + ".json")).write_bytes(stdout)
+            (output / (label + ".metrics.json")).write_text(
+                json.dumps(reply["measurement"])
+            )
             if status != expected:
                 raise RuntimeError(str(reply)[:600])
             return reply
@@ -126,6 +148,53 @@ def exercise(helper: Path, pin: str, output: Path) -> None:
         binding = dict(generation=active["generation"], goal_id=key)
         if call("reopen", "inspect")["goal_id"] != key:
             raise RuntimeError("The frozen goal did not survive restart.")
+        if samples:
+            totals: dict[str, list[float]] = {"cold": [], "warm": []}
+            builds = set()
+            for index in range(samples):
+                with tempfile.TemporaryDirectory() as home:
+                    # Carry across only the immutable goal and its authorization.
+                    shutil.copytree(
+                        Path(tmp) / ".glitnir-goals", Path(home) / ".glitnir-goals"
+                    )
+                    env["HOME"] = env["TMPDIR"] = home
+                    for state, proof in (
+                        ("cold", "Nat.zero_ne_one"),
+                        ("warm", "by intro h; cases h"),
+                    ):
+                        text = first["skeleton"].replace("by sorry", proof)
+                        result = call(
+                            f"{state}-{index:02}",
+                            "verify",
+                            source=text,
+                            expected="verified",
+                            **binding,
+                        )
+                        receipt = result["receipt"]
+                        builds.add(receipt["verifier_build_sha256"])
+                        if (
+                            len(builds) != 1
+                            or receipt["assignment"]["goal_id"] != key
+                            or receipt["assignment"]["source_sha256"]
+                            != hashlib.sha256(text.encode()).hexdigest()
+                            or receipt["challenge_sha256"]
+                            != first["manifest"]["challenge_sha256"]
+                            or receipt["used_axioms"] != []
+                            or not 0 < result["rss_bound"] <= 8 * 1024**3
+                            or ("replay_imports" in result["stage_ms"])
+                            != (state == "cold")
+                        ):
+                            raise RuntimeError(
+                                "Unexpected binding, cache or resource evidence"
+                            )
+                        totals[state].append(result["measurement"]["seconds"])
+            summary = {k: p95(v) for k, v in totals.items()}
+            (output / "p95.json").write_text(
+                json.dumps(dict(samples_per_state=samples, **summary))
+            )
+            if summary["cold"] > 300 or summary["warm"] > 60:
+                raise RuntimeError("Verification p95 exceeds release budget")
+            return
         for label, term, verdict in [
             ("direct", "Nat.zero_ne_one", "verified"),
             ("cases", "by intro h; cases h", "verified"),
@@ -203,4 +272,12 @@ def exercise(helper: Path, pin: str, output: Path) -> None:
 
 
 if __name__ == "__main__":
-    exercise(Path(sys.argv[1]).resolve(), sys.argv[2], Path(sys.argv[3]))
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("helper", type=Path)
+    parser.add_argument("pin")
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--samples", type=int, default=0)
+    args = parser.parse_args()
+    exercise(args.helper.resolve(), args.pin, args.output, args.samples)

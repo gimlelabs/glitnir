@@ -119,6 +119,29 @@ def _job_rss(rows: bytes, pid: int) -> int:
     return total
 
 
+def goal_memory_bound(parent: int, child: int) -> int:
+    """Bound even unsampled peaks in the one-shot macOS goal process.
+
+    At most one Lean process, one supervisor, one caffeinate and one ps run
+    concurrently. Seatbelt denies forks. Darwin propagates the largest reaped
+    descendant high-water mark to RUSAGE_CHILDREN. Use it for all four slots.
+    """
+    total = parent + 4 * child
+    if min(parent, child) <= 0 or total > 8 * 1024**3:
+        raise SnapshotError("Missing or excessive standalone memory high-water mark.")
+    return total
+
+
+def goal_high_water() -> int:
+    """Require kernel accounting after reaping the job's supervised children."""
+    import resource
+
+    return goal_memory_bound(
+        resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+        resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss,
+    )
+
+
 def _check_goal_memory() -> None:
     """Sample numeric process metadata only, outside the sandboxed child."""
     try:

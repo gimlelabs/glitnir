@@ -53,7 +53,7 @@ export async function requestGoal(request:Request, token?:vscode.CancellationTok
   if (['approve', 'retire', 'delete'].includes(request.op)) args.push('--owner');
   const env:NodeJS.ProcessEnv = {HOME:homedir(), PATH:'/usr/bin:/bin', PYTHONUTF8:'1'};
   for (const name of ['ELAN_HOME', 'GLITNIR_GOAL_PREVIEW', 'GLITNIR_GOAL_JUDGE',
-    'GLITNIR_GOAL_SHA256', 'GLITNIR_UNSANDBOXED']) env[name] = process.env[name];
+    'GLITNIR_GOAL_SHA256', 'GLITNIR_GOAL_SCRATCH', 'GLITNIR_UNSANDBOXED']) env[name] = process.env[name];
   const input = JSON.stringify({...request, schema});
   if (Buffer.byteLength(input) > 1024**2 || token?.isCancellationRequested) throw Error('Request stopped.');
   return new Promise((resolve, reject) => {

@@ -54,7 +54,7 @@ def main() -> None:
         shutil.copyfile("/usr/bin/true", data)
         data.chmod(0o700)
         python = Path("/usr/bin/python3")
-        readable = []
+        readable: list[Path] = []
         if sys.platform == "darwin":
             python = Path(sys.executable).resolve()
             readable.append(python.parents[1])
