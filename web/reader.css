@@ -1,0 +1,14 @@
+.header-status-row > span { font-size: .9em; }
+.bar-right > span { overflow-wrap: anywhere; }
+.insp-section input[readonly] { width: 100%; margin-top: .5rem; }
+/* Keep the revision visible while following links in a wide reader. */
+@media (min-width: 1000px) and (min-height: 640px) {
+  .bar { position: sticky; top: 0; z-index: 10; }
+  .bar-right > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .bar-right { min-width: 0; max-width: 100%; }
+  .cell, #source tr { scroll-margin-top: 96px; }
+  .rail, .inspector, #outline-resize, .proof-graph-layout > .proof-graph-detail {
+    top: 96px;
+    max-height: calc(100vh - 100px);
+  }
+}

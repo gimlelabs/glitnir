@@ -158,7 +158,10 @@ test('header views and Explore controls reflow in narrow panels', {skip: !chrome
     const style = d.createElement('style'); style.textContent = readFileSync(path.join(media, 'app.css'), 'utf8'); d.head.append(style);
     d.getElementById('check-project').hidden = false;
     d.getElementById('panel-show').hidden = false;
-    d.querySelector('.bar-right').insertAdjacentHTML('afterbegin', '<button class="secondary">Edit in VS Code ↗</button>');
+    d.querySelector('#check-project').insertAdjacentHTML('afterend', '<button class="secondary">Edit in VS Code ↗</button>');
+    d.getElementById('insp-title').textContent = 'example_024';
+    d.getElementById('insp-sub').innerHTML = 'theorem · Kernel checked<br>Inputs unverified';
+    d.getElementById('insp').innerHTML = '<div class="focus"><div class="eq"><p>The sum of the first 24 odd numbers.</p></div></div>';
     const file = path.join(directory, 'header.html'); writeFileSync(file, '<!doctype html>' + d.documentElement.outerHTML); dom.window.close();
     client = await pageClient(await devtools(child));
     await client.send('Page.enable');
@@ -167,6 +170,32 @@ test('header views and Explore controls reflow in narrow panels', {skip: !chrome
     const evaluate = async expression => (await client.send('Runtime.evaluate', {expression, returnByValue: true})).result.value;
     for (const width of [1440, 1100, 1051, 1050, 900, 500, 360]) {
       await client.send('Emulation.setDeviceMetricsOverride', {width, height: 800, deviceScaleFactor: 1, mobile: false});
+      const widths = await evaluate(`(() => {
+        const workspace = document.getElementById('workspace');
+        const panel = workspace.querySelector('.inspector'), rail = workspace.querySelector('.rail');
+        const measure = () => document.getElementById('reading-view').getBoundingClientRect().width;
+        const normal = measure();
+        panel.hidden = true;
+        workspace.classList.add('no-panel');
+        const closed = measure();
+        workspace.classList.add('focused-view', 'reading-mode');
+        rail.hidden = true;
+        const reading = measure();
+        workspace.classList.remove('no-panel', 'focused-view', 'reading-mode');
+        panel.hidden = rail.hidden = false;
+        return {normal, closed, reading};
+      })()`);
+      assert.ok(widths.reading >= widths.closed && widths.reading >= widths.normal, JSON.stringify(widths));
+      if (width > 1120) assert.ok(widths.reading > widths.closed, JSON.stringify(widths));
+      if (width >= 900) {
+        const layout = await evaluate(`(() => {
+          const box = selector => document.querySelector(selector).getBoundingClientRect();
+          const centre = selector => box(selector).top + box(selector).height / 2;
+          return {offset: centre('#panel-hide') - centre('#insp-title'), gap: box('#insp .eq p').top - box('.insp-head .who').bottom};
+        })()`);
+        assert.ok(Math.abs(layout.offset) <= 3, JSON.stringify(layout));
+        assert.ok(layout.gap >= 6 && layout.gap <= 16, JSON.stringify(layout));
+      }
       for (const name of ['Demo.lean', 'AnExtremelyLongNotebookFilenameThatMustNotDisplaceTheViewSwitcher.lean']) {
         await evaluate(`document.getElementById('file-name').textContent = ${JSON.stringify(name)}`);
         const box = await evaluate(`(() => {
@@ -213,6 +242,34 @@ test('header views and Explore controls reflow in narrow panels', {skip: !chrome
         })()`);
         assert.equal(fitted, true, `${width}: ${mapWidth}×${mapHeight} graph fits both dimensions`);
       }
+    }
+    await evaluate(`(() => {
+      const style = document.createElement('style');
+      style.textContent = ${JSON.stringify(readFileSync(path.join(media, 'preview.css'), 'utf8'))};
+      document.head.append(style);
+      document.querySelector('.bar-right').insertAdjacentHTML('beforeend',
+        '<div class="gimle-account"><button class="secondary">a-very-long-account-name-for-testing ⌄</button><div class="gimle-options">Signed in</div></div>');
+    })()`);
+    for (const width of [1440, 1100, 900, 680, 620, 601, 500, 360]) {
+      await client.send('Emulation.setDeviceMetricsOverride', {width, height: 800, deviceScaleFactor: 1, mobile: false});
+      const fits = await evaluate(`(() => {
+        const check = document.getElementById('check-project');
+        const before = check.getBoundingClientRect().width;
+        check.setAttribute('aria-busy', 'true');
+        const stable = check.getBoundingClientRect().width === before &&
+          getComputedStyle(check, '::before').animationName === 'check-spin';
+        check.removeAttribute('aria-busy');
+        const button = document.querySelector('.gimle-account button');
+        const menu = document.querySelector('.gimle-options').getBoundingClientRect();
+        const options = document.getElementById('notebook-view-options');
+        options.open = true;
+        const more = options.querySelector('.view-options-panel').getBoundingClientRect();
+        options.open = false;
+        return stable && more.width > 0 && more.left >= 0 && more.right <= innerWidth &&
+          getComputedStyle(button).display === 'block' && menu.left >= 0 && menu.right <= innerWidth &&
+          button.getBoundingClientRect().right <= innerWidth && document.documentElement.scrollWidth <= innerWidth;
+      })()`);
+      assert.ok(fits, `${width}: account name truncates and both menus fit`);
     }
   } finally {
     await stopBrowser(child, closed, client);

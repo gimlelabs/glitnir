@@ -86,8 +86,9 @@ export function heldWhileDirty(path: string, method: string, dirty: boolean): bo
   return dirty && method === 'POST' && !STOP_PATHS.includes(path);
 }
 
-/** Exact queries of the reads that name one thing: a decision candidate names only its key. */
+/** Exact query shapes for proof updates and individual job or candidate reads. */
 const QUERIES: Record<string, RegExp> = {
+  '/api/proof/trace': /^(?:\?wait=1)?$/,
   '/api/decide/candidate': /^\?key=[0-9a-f]{64}$/,
   // A poll for one view job names only its id.
   '/api/view/job': /^\?id=[0-9a-f]{32}$/,
@@ -100,7 +101,7 @@ const QUERIES: Record<string, RegExp> = {
  */
 export function validateRequest(path: string, method: string, body?: string): string {
   const allowed: Record<string, string[]> = {
-    '/api/notebook': [], '/api/lean/jobs': [], '/api/proof/trace': [], '/api/export/styles': [], '/api/view': ['cell', 'line'],
+    '/api/notebook': [], '/api/lean/jobs': [], '/api/export/styles': [], '/api/view': ['cell', 'line'],
     '/asset': ['path', 'sha256'], '/api/linked': ['path'], '/api/research': ['claim'],
   };
   const post = ['/api/proof/start', '/api/proof/cancel', '/api/project/inspect', ...Object.keys(BODIES)];

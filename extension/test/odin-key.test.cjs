@@ -45,7 +45,11 @@ test('verified production key is reused only after opt-in and can be forgotten',
   assert.equal((await connect()).account.login,'reader');
   assert.equal(calls.length,1);
   await client.forgetOdinKey(secrets);
-  fake.window.showQuickPick=async options=>options[0]==="Sign in with Gimle"?options[1]:options[0];
+  fake.window.showQuickPick=async options=>{
+    if (options[0] === 'Sign in with Gimle') return options[1];
+    assert.match(options[0],/this window until disconnected/);
+    return options[0];
+  };
   await connect();
   assert.equal(calls.length,2);
   assert.equal(values.size,0);
@@ -132,7 +136,7 @@ test('Open run remembers a verified key for Ask Odin without exposing it in the 
   const id=randomUUID();
   let passwords=0, picks=0;
   fake.window.showInputBox=async options=>{
-    if (!options.password) return id;
+    assert.ok(options.password, 'Opening Odin must not ask for a run ID');
     ++passwords;
     assert.match(options.validateInput('gimle_odin_bad'),/setup#keys/);
     return valid;
@@ -146,18 +150,40 @@ test('Open run remembers a verified key for Ask Odin without exposing it in the 
     assert.equal(opts.method,'GET');
     if (url.endsWith('/me')) return Response.json({login:'reader',id:'user'});
     if (url.endsWith('/runners')) return Response.json({runners:[{agents:['Demo'],name:'Mac',status:'connected'}]});
+    if (url.endsWith('/runs')) return Response.json({runs:[{id,theorem:'demo',proof_status:'checking',submitted_at:123,source:'private input'}]});
+    if (url.endsWith('/workers')) return Response.json([{headless:true,status:'Ready'}]);
     assert.equal(url,production+'/v1/odin/runs/'+id);
     return Response.json({id,theorem:'demo',proposition:'1 = 1',state:'queued',attempts:[]});
   });
-  const session=new OdinSession(false,secrets);
-  const view=await session.handle('open',dir,file,()=>false);
+  const accountWindow = {};
+  const initial = new OdinSession(false,secrets,undefined,accountWindow);
+  assert.deepEqual(await initial.handle('signIn',dir,file,()=>false),{login:'reader'});
+  initial.dispose();
+  const session=new OdinSession(false,secrets,undefined,accountWindow);
+  const lookups = t.mock.method(secrets,'get');
+  const directory=await session.handle('open',dir,file,()=>false);
+  assert.deepEqual(directory,{login:'reader',pool:'ready',runs:[{id,theorem:'demo',status:'checking',at:123000}]});
+  global.fetch.mock.mockImplementationOnce(async()=>{throw new TypeError('offline');});
+  assert.deepEqual(await session.handle('runs',dir,file,()=>false),{refreshUnavailable:true});
+  assert.deepEqual(await session.handle('runs',dir,file,()=>false),directory);
+  assert.equal(lookups.mock.callCount(),0,'a second notebook reuses this window’s sign-in');
+  const view=await session.handle({kind:'central',id},dir,file,()=>false);
   assert.equal(view.id,id);
   assert.ok(!JSON.stringify(view).includes(valid));
+  await session.handle('disconnect',dir,file,()=>false);
+  await assert.rejects(session.handle({kind:'central',id},dir,file,()=>false),/Open Odin/);
   session.dispose();
   assert.equal(values.get(client.odinSecret),valid);
   const next=new OdinSession(false,secrets);
   const sha=createHash('sha256').update(source).digest('hex');
   assert.equal(await next.handle({kind:'ask',sha,line:1,name:'demo',seconds:60},dir,file,()=>false),null);
+  const delayed = new OdinSession(false,secrets,{list:()=>[],remember:async()=>{delayed.disconnect();}});
+  await delayed.handle('open',dir,file,()=>false);
+  assert.equal(await delayed.handle({kind:'central',id},dir,file,()=>false),null);
+  await assert.rejects(delayed.handle('refresh',dir,file,()=>false),/Open an Odin run/);
+  const other = new OdinSession(false,secrets);
+  await other.handle('open',dir,file,()=>false);
+  await assert.rejects(other.handle({kind:'central',id:randomUUID()},dir,file,()=>false),/Open Odin/);
   assert.equal(passwords,1);
   assert.equal(picks,1);
 });
@@ -262,4 +288,47 @@ test('review cancellation token is single-use and cannot stop a later review',as
     assert.deepEqual(await pending,{cancelled:true});
     previous=current;
   }
+});
+
+test('silent restore honours saved-key precedence, never prompts and tolerates missing credentials',async t=>{
+  const {secrets,values,calls,controller}=fixture(t);
+  const broker=require('../../dist/gimle-login');
+  let probes=0;
+  t.mock.method(broker,'existingLogin',async()=>{probes++;return undefined;});
+  fake.window.showQuickPick=async()=>assert.fail('silent restore prompted');
+  values.set(client.odinSecret,valid);
+  const result=await client.restoreGimle(secrets,controller.signal);
+  assert.equal(result.account.login,'reader');
+  assert.equal(probes,0);
+  global.fetch.mock.mockImplementation(async()=>{throw new Error('offline');});
+  assert.equal(await client.restoreGimle(secrets,controller.signal),undefined);
+  assert.equal(values.get(client.odinSecret),valid);
+  values.clear();
+  assert.equal(await client.restoreGimle(secrets,controller.signal),undefined);
+  assert.equal(probes,1);
+  assert.equal(calls.length,0);
+});
+
+test('silent CLI probe stops on missing credentials and cancels a late device challenge', {skip:process.platform==='win32'}, async t=>{
+  const {EventEmitter}=require('node:events');
+  const broker=require('../../dist/gimle-login');
+  const commands=[];
+  let status=1, killed=false;
+  fake.env={openExternal:()=>assert.fail('silent restore opened the browser')};
+  fake.window.showInformationMessage=()=>assert.fail('silent restore prompted');
+  t.mock.method(require('node:child_process'),'spawn',(_,args,opts)=>{
+    commands.push(args);
+    const child=Object.assign(new EventEmitter(),{stdio:[null,null,null,new EventEmitter()],exitCode:null,kill(){killed=true;}});
+    if (args[0]==='whoami') {
+      assert.equal(opts.stdio,'ignore');
+      queueMicrotask(()=>child.emit('close',status));
+    } else queueMicrotask(()=>child.stdio[3].emit('data',Buffer.from('ABCD-1234-EF12\n')));
+    return child;
+  });
+  const signal=new AbortController().signal;
+  assert.equal(await broker.existingLogin(signal),undefined);
+  assert.deepEqual(commands,[['whoami']]);
+  status=0;
+  assert.equal(await broker.existingLogin(signal),undefined);
+  assert.ok(killed);
 });

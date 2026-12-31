@@ -92,7 +92,8 @@ test('the packaged VS Code page gives the export script a local URI and script n
     const sourceButton = page.window.document.getElementById('open-source');
     assert.match(sourceButton.textContent, /Edit in VS Code/);
     assert.ok(sourceButton.classList.contains('secondary'));
-    assert.ok(sourceButton.closest('.bar-right'));
+    assert.equal(sourceButton.closest('.bar-right').firstElementChild.id, 'check-project');
+    assert.equal(sourceButton.previousElementSibling.id, 'check-project');
     assert.equal(page.window.document.getElementById('editor-state').hidden, true);
     assert.equal(page.window.document.documentElement.dataset.theme, 'light', 'notebook paper stays light even when the host prefers dark');
     assert.equal(page.window.document.querySelector('.crumbs span').textContent, 'Glitnir');

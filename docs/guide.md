@@ -1,380 +1,50 @@
 # Glitnir user guide
 
-See the [setup guide](../extension/media/setup.md) to install Glitnir.
+Press **F1** in VS Code and run **Glitnir: Welcome**.
+If you need help installing Glitnir or Lean, see [setup](../extension/media/setup.md).
+
+- **Try Glitnir** opens a local copy of a proof about odd numbers. Choose **Set Up** if prompted. With Lean 4.36.0 installed, choose **Check** and look for **Proof verified**. Choose **Full notebook** to explore the proof.
+- **Create a notebook** asks where to save a new `.lean` file. The example counts seats in two rows.
+- **Open a notebook** lets you pick an existing Lean file. You can also right-click one in Explorer and choose **Open in Glitnir**. Only trust folders you recognise.
 
 ## Using the preview
 
-Right-click a `.lean` file in Explorer and choose **Open in Glitnir**, or run
-**Glitnir: Open in Glitnir** from the Command Palette.
+**Notebook** shows the explanation and the claims. Select a claim to inspect it.
 
-- **Notebook** renders the explanations and claim cards. Select a claim to open
-  its Inspector. Use Contents or **Find a claim** to jump to a statement.
-- **Source** shows the saved Lean file. **Edit in VS Code** opens the source editor.
-  Use **Go to line** to focus a line number. Use the up and down arrow keys to
-  move between visible lines and Enter to open a line in **Notebook**.
-- **Explore** shows recorded claim relationships and any authored proof atlas.
+**Source** shows the saved Lean file. Search the outline for a theorem or choose **Fold proofs** to scan statements. Hover over a linked name or focus it with Tab to preview a local declaration. Follow the link to jump there, or select a line number to return to **Notebook**.
 
-Saving refreshes the preview. **More → Follow live edits** controls whether it
-scrolls to changes. **Needs review** lists claims that need attention. Use
-**Previous** and **Next** to visit them.
+Red marks flag `sorry` and `admit`. Look for **!** beside folded proofs. These are reading aids. Use **Check** to verify the proofs.
 
-**Reading mode** hides Contents and the Inspector. Use the arrows beside it
-to revisit claims. In Contents, search by section title or Lean name.
-Hover over a linked claim in a card to preview its statement.
-
-In **Explore → Claim graph**, larger notebooks have a searchable list grouped
-by section. When there are no recorded links, the list replaces the diagram.
-**Read explanation** jumps to a matching numbered heading when the match is
-unique. A heading match does not establish a proof dependency.
-
-Select an imported claim and choose **Show dependencies**. You can expand
-several notebooks from the same project. Each file has a matching label
-and tint. Arrows connect shared lemmas across the expanded notebooks.
-Select **×** beside a filename to collapse just that file, or **Open notebook**
-to read the selected proof. The graph uses saved results without rerunning
-Lean. Glitnir only reads another notebook when you ask it to.
-
-In the claim graph and derivation tree, choose **Fit width** to follow a
-long proof vertically or **Fit all** for an overview. Select a claim or tactic
-to bring it into view. Drag empty space to pan. Pinch or hold Ctrl or ⌘
-while scrolling to zoom around the pointer. The percentage resets zoom to
-100%. Choose **⛶** to fill the editor and press **Esc** to return.
-
-For induction proofs, **Tree** can show named cases when Lean records their
-tactics without linking the goals. Indentation then shows nested tactics.
-Select a step to read its goals and jump to the source.
-
-## Finding claims across notebooks
-
-In VS Code, open a local Lake project and go to **Explore → Claim graph**.
-Choose **Search project** to find a saved claim across notebooks or **Show
-impact** for the selected claim. The starting point is purple. Direct users
-have a solid blue outline and indirect users have a dashed outline. Select a
-node to see its file, distance and connections, then choose **Open source**.
-**Back to notebook graph** restores your previous selection.
-
-In the Command Palette, run
-**Glitnir: Find Project Claim** and type a claim name, filename or saved
-status. Select a result to open its Lean source.
-
-**Glitnir: Show Claim Impact** lists direct and indirect users of a claim.
-An indirect result names the previous claim on a shortest path.
-Both commands read saved Glitnir checks on disk. They skip nested projects
-and dependencies under `.lake`. Missing, truncated or outdated records can
-leave gaps. Recheck affected files before relying on a result.
-
-## Rechecking affected proofs
-
-In an impact graph, choose **Recheck affected proofs**. Review the file order
-and confirm in VS Code. Glitnir checks the whole starting notebook and each
-known downstream notebook once, using recorded dependencies. Partial graphs
-can miss uses. Save your Lean files and rebuild changed Lake imports first.
-Recheck uses existing compiled imports. It does not rebuild dependencies automatically.
-
-Use **Cancel** in the progress notification to stop. A failed check also
-stops the queue. Completed checks keep their records. Check **Project health**
-for results, including admitted proofs and assumptions. Reopen the impact
-graph to see updated dependencies.
-
-## Project health
-
-In a local Lake notebook, open **More → Project health**. Select a count
-to filter the file list, then choose a filename to open its Lean source.
-**Refresh** reads saved checks from disk without running Lean.
-
-The scan compares saved source and recorded local Lean inputs when available.
-These can include other project files beyond direct imports.
-It cannot verify all dependencies, the toolchain or unsaved edits.
-**Unverified after edit** means the source through a claim still matches
-its saved check, but the file changed. Recheck to confirm the result.
-**Current inputs unverified** in the toolbar means Glitnir cannot confirm
-the current source and dependencies match the last check.
-A failed check can still have checked claims before the failure.
-Files without records have unknown claim counts. The scan skips
-nested projects, hidden folders and dependencies under `.lake`.
-
-Choose **Recheck** beside a file to check its saved source after confirmation.
-If imports changed, choose **Build project…** first. Confirm only for a trusted
-project. This runs `lake build` locally outside the checker sandbox and can
-download dependencies. Wait for the task to finish before rechecking.
-
-### Compare a project with Git
-
-In **Project health**, choose **Project changes…** and select HEAD, a local
-branch or a recent commit. Glitnir compares saved Lean files and check records
-with that snapshot. It leaves the working tree alone.
-
-A regression means a previously checked claim with the same name and file now has
-`sorry` or extra assumptions. Anonymous examples are excluded. Missing, stale or incomplete records can leave
-the comparison inconclusive. The comparison does not run Lean or verify imports.
-
-The list shows the regression count per file. **Needs recheck** means the
-current results are missing or outdated. **No comparison** means a recheck
-alone cannot establish a comparison, for example when a file was added or removed.
-
-Choose a file to see claim changes or open a read-only source diff. While the
-diff is active, use **Back to changes** or **Mark reviewed** in the status bar.
-**Mark reviewed** remembers this exact comparison in your workspace.
-Changing the source, saved results or baseline starts a new review for that file.
-An incomplete scan can omit files, including large Git blobs. The list shows
-up to 200 changed files.
-
-## Reviewing edits
-
-In VS Code, choose **Review → Set baseline** before an edit. Search for the
-main theorem and choose **Protect theorem**. After the edit, run **Check**
-and return to **Review**. Start with **Check first**, then follow a recorded
-path to a protected theorem. A proof can inherit an admission or an axiom
-even when its own source is unchanged.
-
-**Go to line** opens the saved source. **Mark reviewed** saves your place
-in this workspace. Reopen Review to resume at the first unread item.
-Changes to a proof or its recorded evidence reset that mark. Rows without
-a mapped claim reset on any saved edit. Replacing or clearing the baseline
-clears all marks. Marking a proof reviewed leaves warnings in place.
-**Next unread** follows the current search. Run a full check when only part
-of the notebook was checked. Unverified inputs still need investigation.
-
-Protection remembers the theorem name and recorded statement fingerprint
-for this workspace and file. Changing the baseline or clearing review
-history keeps protection. Choose **Unprotect** to remove it. Paths use
-recorded references within the notebook and can be incomplete.
-
-**Compare proofs** focuses on the two proof bodies and hides comments.
-Choose **Show full source** to inspect the statements and surrounding text.
-If Glitnir cannot separate both proofs, it keeps the source visible.
-
-In a local Lake project, **Show impact** opens the saved downstream
-dependencies in Explore. They may predate your edits. **Back to Review**
-returns to the selected claim and refreshes its evidence.
-
-Choose **Leave feedback** to draft a request for the selected claim.
-Check the handoff preview before choosing **Copy handoff**. It includes
-the notebook filename, claim, saved hashes, check status, assumptions and
-any recorded path to a protected theorem. Paste it into your agent yourself.
-Glitnir sends nothing and discards drafts when you close the preview.
-
-### Connect to Odin
-
-In a trusted local window on macOS or Linux, choose **Sign in with Gimle**.
-If you previously saved a manual key in VS Code, run **Glitnir: Forget Gimle
-API Key** first. Otherwise that key takes precedence over your CLI account.
-
-Glitnir uses the [Gimle CLI](https://app.gimlelabs.com/account/setup) at
-`~/.local/bin/gimle`. If you’re signed in already, it uses that account.
-Otherwise, enter the code shown in VS Code in your browser within five minutes.
-Leave both worker options off if you only want to submit or review proofs.
-The CLI saves the login in the OS credential store. VS Code keeps the client
-key in memory for the connection. Disconnect and run `gimle logout` to remove
-the shared login locally. Revoke access in Setup to end existing access.
-
-For a remote window or manual setup, choose **Use an API key**.
-In [Gimle CLI and API keys](https://app.gimlelabs.com/account/setup#keys),
-choose **Create key** and give it a name such as *Glitnir VS Code*.
-Paste the full client API key into the VS Code password prompt. Odin runner
-keys (`gimle_odin_`) and Glitnir worker keys (`gimle_worker_`) are for the
-processes that perform the work.
-
-After Gimle verifies the key, choose **Use once** or **Remember securely in
-VS Code**. Remembered keys use VS Code SecretStorage and work across notebooks.
-**Disconnect** ends a connection without deleting the saved key.
-Run **Glitnir: Forget Gimle API Key** from the Command Palette to remove it
-and disconnect all previews in this window. Other windows may still have
-active connections. Revoke the key in Gimle Setup to disable it everywhere.
-
-### Ask Odin for a proof
-
-Select a theorem in **Review** and choose **Ask Odin…**. Arithmetic statements
-can span several lines and use explicit natural number arguments such as
-`(a b : Nat)` or `(left : Nat) (right : Nat)`. Glitnir closes the goal over
-these arguments in order. Check that the preview matches your intention.
-
-Standalone requests omit local definitions and lemmas. If the proof needs
-them, choose **Open Odin run…** for an existing Lake run or use **Leave
-feedback** to copy a handoff.
-
-Check the standalone goal and choose 5–300 seconds per agent. Select
-**Choose agents…** and sign in if prompted. Glitnir finds your
-connected runners that support agent selection. If several appear, choose
-one list, then select up to four agents together and press Enter. Any matching
-runner can take the job. A busy runner may queue it. If none appear, start or
-update your Odin runner and choose agents again.
-
-Review the account, destination and selected agents. **Start run** sends
-the theorem name, proposition, agent names, timeout and request ID. It can
-start paid work. No proof, other notebook text or project files are sent.
-
-Use **Refresh** to see attempts. Standalone Lean can interpret notation
-differently from your project. A worker check leaves the notebook and its
-local warnings unchanged. Save the run ID to reopen it later. Disconnecting
-does not stop remote work. If submission is uncertain, check Odin before
-trying again. Identical requests in the same preview reuse the same run ID.
-
-### Read an Odin Prover run
-
-In **Review**, choose **Open Odin run…**. Paste a Gimle Prover link or run ID
-and sign in if prompted. The extension
-reads your account, the run and its linked checks from `https://api.gimlelabs.com`.
-It sends no notebook content.
-Choose **Disconnect**, close the preview or run **Glitnir: Disconnect All Odin Runs**
-to end the connection. You can disconnect from the Command Palette even with unsaved edits.
-
-**Refresh** reads the latest results. Each attempt shows the proposed proof
-when Glitnir recognizes Odin’s wrapper. Expand **Verification block** to inspect
-the exact Lean block sent to the worker, including generated declarations.
-**Run details** shows the server, run ID and last refresh. While an attempt is
-pending, **Refresh** also checks your verification workers. An Odin runner proposes
-proofs. A separate Glitnir worker must be connected to verify them.
-
-For a **Worker checked** standalone or matching Lake proof, choose **Try proof locally** and
-confirm. Glitnir checks the full goal with the saved lines before the matching
-theorem in the local Lean sandbox. The declaration must follow at least one
-line and match the arithmetic goal exactly. The trial skips later claims and
-leaves the notebook and check records untouched.
-
-### Review and apply an Odin proof
-
-Choose **Review proof** to compare the saved notebook with the proposed edit.
-The declaration must end in `:= by` followed by a line containing only
-two spaces and `sorry`. Glitnir preserves the statement and removes matching
-`intro` steps for arguments the theorem already binds. The preview lists
-local lemmas used by the proposed proof.
-
-For an existing Lake run, Glitnir requires the same saved source, relative
-file path, manifest and insertion point immediately before the theorem.
-The goal may refer to a definition from earlier in that file. Glitnir
-checks the proof locally with those earlier declarations in scope.
-
-During either local review check, **Cancel review** leaves the file unchanged.
-You can review the same attempt again. Cancelling a local review does not
-stop a remote Odin run.
-
-Inspect the diff and the dependent theorems. Glitnir checks both versions in
-the local sandbox, compares every canonical Lean statement and checks all
-protected statements against their pins. Every proposed claim must pass
-kernel checking, including claims outside the affected chain.
-
-**Apply and check** asks for confirmation, revalidates the proposal, saves
-the edit and checks the saved file. The confirmation counts the checked
-claims, the removed admission and protected theorems. Review marks stay unchanged. If checking
-fails after saving, inspect the file and choose **Retry check**. **Undo proof
-edit** asks before restoring the admission and rechecks the notebook. These
-actions require the same unchanged editor and review session.
-
-For Lake runs, Glitnir compares the saved file, project-relative path and Lake
-manifest at refresh. Matching those inputs does not establish that the local
-environment or the theorem is unchanged. Standalone runs have no notebook binding.
-
-Opening an existing run is read-only. Applying a proof is a separate, confirmed action.
-
-### Changes dialog
-
-**Changes** shares the same baseline as **Review**.
-
-In a project notebook, read the saved file and choose **Changes → Mark notebook
-reviewed**. After you or an agent saves edits, reopen **Changes** to compare
-claims with that version. Expand a row to compare source, assumptions and
-recorded dependencies. Minus and plus signs show removed and added lines.
-Select **unchanged lines** to show more context.
-Expand **Recorded Lean results** to compare assumptions and check status.
-**Check** never replaces your review point.
-
-For a changed claim with a saved check in a local Lake project, choose
-**Show impact** to see downstream proofs in Explore. **Back to Changes**
-returns to the comparison. If a check or the review point changed while
-you were away, Glitnir refreshes the comparison.
-
-The labels describe source differences and saved Lean results. They cannot
-tell who edited a proof or establish that two statements are equivalent.
-Inspect the full source for changes in notation, imports or definitions.
-Review points are local to the VS Code workspace and file. Glitnir retains
-one source copy with claim data (up to 1 MB) and up to 20 dates and hashes.
-**Clear review history** removes both.
-
-## Checking
-
-Choose **Check**. In VS Code, Glitnir saves edits to the open notebook first.
-It then elaborates the file in a sandbox
-and independently replays its declarations in Lean's kernel. Checking requires
-Lean 4.36.0. In a Lake project, build the dependencies first with `lake build`.
-For Mathlib, run `lake exe cache get` before building.
-
-| Claim status | Meaning |
-| --- | --- |
-| **Kernel checked** | The proof uses only Lean's standard axioms. |
-| **Contains sorry** | The proof depends on `sorry`. |
-| **Additional assumptions** | The proof depends on extra axioms. Inspect the list. |
-
-Select a claim and choose **Check lines 1–…** to check through that claim.
-Save your edits before using this action. Later claims retain their prior results,
-marked **Not rechecked**. Unsupported
-commands such as `#eval` and `#check` stop the check at that point. A stopped
-or failed check gives no new verdict for unfinished claims. When Lean returns
-a checked prefix, Glitnir drops the old result for the failing command and
-shows later saved results as out of date until they are checked again.
-
-Glitnir saves the verdicts in `<Notebook>.glitnir.json`. Its optional
-`<Notebook>.glitnir-inputs.json` records the inputs used to compare freshness.
-Keep the notebook and verdicts together in Git. The input map is regenerable
-and can be large. Without it, readers see **Inputs unverified**.
-Running **Check** regenerates the map.
-
-**Last check** summarizes Lean's saved verdicts. **Input verification** reports
-what Glitnir can establish about whether those verdicts apply to the current
-inputs. The preview compares inputs in the background without rerunning Lean.
-Each comparison is a sample.
-
-A theorem can show **Kernel checked** and **Inputs unverified** together.
-Lean accepted the proof when this claim was last checked. With the input map,
-Glitnir can tell whether the compiled files have changed since then. In a Lake
-project, Glitnir lacks a build record tying those files to their sources and data.
-For example, a library's source may have changed while its compiled copy
-stayed the same. Repeating **Check** alone cannot resolve this for Lake
-projects, even when the notebook has no imports.
-
-| Freshness | Meaning |
-| --- | --- |
-| **Checking freshness** | Comparison is running. Known changes still show as out of date. |
-| **Out of date** | A captured input or the saved source for the result changed. |
-| **Inputs unverified** | Provenance is incomplete. Lake builds stay unverified even when captured bytes match. |
-| **Current** | For a supported loose-file check, the saved source and captured toolchain inputs match. |
-
-Loose-file checks that use `include_str` or similar file or environment reads
-stay unverified because those reads are outside the captured inputs. If Glitnir cannot read a
-verdicts file, it displays new results without saving them. Move the old file
-aside to resume saving.
-
-### Imports and caches
-
-**More → Project details** shows a Lake project’s toolchain and local dependencies.
-
-The first check replays imported libraries. This can take many minutes for
-Mathlib. Later checks reuse the replay while its inputs match. Changes to the
-replay program or environment format can invalidate saved results and caches.
+Choose **Edit in VS Code** to change the file.
+Save to refresh the preview. Use **More → Follow live edits** to follow an agent’s work.
 
 ## Inspecting a proof
 
-Select a claim and choose **Show proof steps** to see its tactics and the goals
-before and after each step. In **Explore → Claim graph**, select a claim and
-choose **View proof steps** to open its **Derivation**. If it has no recording
-yet, choose **Show proof steps** there. **Steps** lists tactics in source order
-with nested branch headings. In **Tree**, select a case heading to fold or
-reopen its branch. **Expand all** reopens every case.
-Select a tactic to see its source and goals. Use **Previous step** and **Next step**, or
-the left and right arrow keys on a tactic, to walk through the proof.
-**Surrounding source** highlights its line. For supported transitions,
-Glitnir summarizes changes in the printed goals. Expand **Full Lean goals
-and context** for the complete recording. In a narrow **Steps** pane, use **Details** and
-**Back to steps** to move between the tactic and its goals.
+Choose **Create a notebook** on the welcome screen and save the example about seats.
 
-Use **Refresh** to record the proof again. The latest ready or partial recording lives in
+1. Choose **Check**, then **Explore → Claim graph**. An arrow runs from a result to the proof that uses it.
+2. Select `extra_seats`. It uses `seats_in_two_rows` to count the seats after each row grows by one.
+3. Choose **View proof steps**. If there’s no recording yet, choose **Record proof steps** in **Derivation**. **Refresh** records the proof again.
+4. Select a tactic in **Steps** to compare goals before and after it. Watch the proof double the longer row and then expand the product.
+
+In proofs that split into cases, switch to **Tree** and select a case heading to fold its branch.
+
+Recorded goals are separate from check results. Loose files show historical goals.
+The graph can miss dependencies, including those used only by unfolding a definition.
+
+<details>
+<summary>Saved proof recordings and freshness codes</summary>
+
+The latest ready or partial recording lives in
 `<Notebook>.glitnir-observations.json`. Glitnir compares recorded inputs before
 showing matched goals. Stale goals stay hidden. Loose-file observations are
 historical. Review tactic text, goals and diagnostics for source or local paths
 before sharing the recording.
 
-If a different proof recorder wrote the saved goals, rename the observations
-file before recording new steps. This keeps the original available.
+After an upgrade, **Show proof steps** can rerun Lean and replace a compatible
+recording even if the source is unchanged. Copy the observations file first if
+you want to keep it. If Glitnir reports an incompatible recorder format,
+rename the file before recording new steps.
 
 Tools can read a saved observation with:
 
@@ -395,10 +65,7 @@ has a 300-second deadline, plus any cleanup time.
 | `unverified` | Object | Source matches, but loose-file dependencies were not captured; goals are historical. |
 | `unavailable` | Object or `null` | A validated observation is historical if comparison failed; an unreadable source or invalid sidecar yields `null`. |
 
-Check results are independent of the recording. **Explore** shows a recorded
-statement's uses and users. Authored proof atlases offer a reading route and
-a statement graph, with **Search proof** and navigation history. The recorded
-graph can omit dependencies used only by unfolding.
+</details>
 
 ## The notebook format
 
@@ -407,21 +74,14 @@ claim cards. Lean docstrings describe the declaration immediately below them.
 Use `$…$` and `$$…$$` for KaTeX math.
 
 ```lean
-/-!
-# A first notebook
+/-! # Two rows of seats
 
-Explain the idea, then state and prove it.
+Each row has $n$ seats. We can count by adding or by doubling.
 -/
 
-theorem hello : True := by
-  trivial
+theorem seats_in_two_rows (n : Nat) : n + n = 2 * n := by
+  rw [Nat.two_mul]
 ```
-
-Use a standalone `![Caption](assets/figure.png)` to embed an image and
-`[Next](Next.lean)` to link a neighboring notebook. To check a linked notebook,
-choose **Open in its own preview**. Use
-[the authoring skill](../skills/glitnir-notebooks/SKILL.md) for annotation IDs
-and directive syntax.
 
 ### Reading levels
 
@@ -430,27 +90,60 @@ equal or higher rank. Its first paragraph is the summary. **Show through**
 opens progressively deeper folded explanations, starting at **Overview**.
 Each notebook keeps its own choices until the preview closes.
 
-## Extension packages
+## Checking
 
-For the optional Gimle and Forseti providers, see [setup](../extension/media/setup.md#gimle-and-forseti).
-`-- @view` draws a model, `-- @evidence` runs a simulation, and `-- @decide`
-proposes a block for Glitnir to check. Saved records can be edited. Choose
-**Accept** to review the proposed code in a read-only tab. Choose **Insert
-and Save** only if you trust the code, then run **Check** on the updated
-notebook. Drawings and
-simulations leave proof verdicts unchanged. In a Lake project, matching inputs
-still show an **Unverified** note. If evidence or a decision says **Not compared**,
-check the saved file and run it again.
+In **Notebook**, **Source** and **Explore**, **Check** saves and checks only
+the open notebook. Use **Impact → Recheck** to check affected notebooks.
 
-## Export and history
+Glitnir runs Lean and replays the
+declarations in Lean’s kernel. **Last check** shows the saved verdicts.
 
-**More → Export HTML** writes a self-contained snapshot with its saved Lean
-source and the results available at export time. To include a Derivation, open
-**Show proof steps** first, then choose **More → Export HTML with proof steps**.
-This includes recorded tactics and goals for all claims with matching source
-and Lean inputs. Review the goals before sharing. The offline copy cannot recheck them.
-Export linked notebooks first and into the same folder to preserve their links.
-**More → History** shows recent Git commits and diffs.
+| Claim status | Meaning |
+| --- | --- |
+| **Kernel checked** | The proof uses only Lean's standard axioms. |
+| **Contains sorry** | The proof depends on `sorry`. |
+| **Additional assumptions** | The proof depends on extra axioms. Inspect the list. |
+
+For a long file, save first and choose **Check lines 1–…** on a claim.
+Later claims are **Not rechecked**. A stopped check gives no new verdict for unfinished claims.
+
+**Input verification** tells you whether those verdicts still apply.
+A proof can be **Kernel checked** and still have **Inputs unverified**.
+For example, a Lake library’s source may have changed since it was compiled.
+Rebuild changed imports before checking again.
+
+| Freshness | Meaning |
+| --- | --- |
+| **Comparing inputs…** | Comparison is running. Known changes still show as out of date. |
+| **Out of date** | A captured input or the saved source for the result changed. |
+| **Inputs not verified** or **Inputs unverified** | Glitnir cannot confirm all the inputs used by Lean. |
+| **Build not verified** | The recorded files match, but Glitnir cannot confirm how Lake compiled the imports. Check uses existing builds, so this label can remain after a successful check. |
+| **Current** | For a supported loose-file check, the saved source and captured toolchain inputs match. |
+
+Glitnir saves the verdicts in `<Notebook>.glitnir.json`. Its optional
+`<Notebook>.glitnir-inputs.json` records the inputs used to compare freshness.
+Keep the notebook and verdicts together in Git. The input map is regenerable
+and can be large. Without it, readers see **Inputs unverified**.
+Running **Check** regenerates the map.
+
+### Imports and caches
+
+In a Lake project, run `lake build` first. For Mathlib, run `lake exe cache get` before building.
+
+**More → Project details** shows a Lake project’s toolchain and local dependencies.
+
+The first check replays imported libraries. This can take many minutes for
+Mathlib. Later checks reuse the replay while its inputs match. Changes to the
+replay program or environment format can invalidate saved results and caches.
+
+## Reviewing edits
+
+1. Before editing, choose **Review → Review options → Set baseline**. If you already protect theorems, look under **Baseline and export**.
+2. Search for the main theorem and choose **Protect theorem** to remember its statement.
+3. After editing, run **Check**. In **Review**, start with **Check first**. Follow dependencies to see whether a new `sorry` or axiom affects a protected proof.
+4. Use **Go to line** to read the source. **Mark reviewed** saves your place. Warnings stay visible. Choose **Next unread** to continue.
+
+**Changes** uses the same baseline. In a project notebook, **Changes → Mark notebook reviewed** sets the version to compare against later edits.
 
 ## Coding agents
 
@@ -465,6 +158,186 @@ latest self-reported name, time and summary only when both versions match.
 Anyone with file access can write a report. It does not verify authorship or
 affect Lean results. Keep `*.lean.glitnir-session.json` out of Git and delete
 the file to remove the report.
+
+## Follow a research goal
+
+After checking, select a theorem in **Review** and choose **Set as goal**.
+**Work on** opens the next unfinished prerequisite. To guard the statement,
+choose **Protect theorem** separately. Open **Proof queue** to resume a run.
+
+### Ask Odin for a proof
+
+In a trusted local VS Code window, Glitnir checks for a saved key or an existing
+[Gimle CLI](https://app.gimlelabs.com/account/setup) login when the first notebook opens.
+If your name doesn’t appear beside **Lean jobs**, choose **Sign in with Gimle**.
+A saved key takes precedence. Run **Glitnir: Forget Gimle API Key** to switch to the CLI.
+
+Open your account menu to see the verification worker status. If none is connected,
+choose **Connect a worker** to open setup. The menu also links to Odin Prover and
+Glitnir Verify. **Disconnect window**
+clears the connection from all notebooks in this window. Your saved login stays
+available. Local proof checks and Review work without signing in.
+
+To request a proof, select a theorem in **Review** and choose **Ask Odin…**.
+
+Check the goal and choose **Inspect what will be shared** before confirming.
+
+- **Goal only** sends the theorem name, closed proposition, selected agents, time limit and request ID.
+- **Lake project** lets a proof use earlier local definitions. It also sends the entire saved file, including comments, relative path, insertion line, project alias and manifest hash to Gimle. Matching runners and verifiers can read it. Agents may share checkout context with their providers.
+
+Select **Choose agents…** and review the account, agents and time limit.
+Each attempt may cost money. Disconnecting leaves remote work running.
+
+### My runs
+
+Once signed in, choose **Review → Open Odin**. **My runs** lists your
+ten most recent Odin runs across devices. Select one to inspect the attempts.
+**Opened here** marks a run previously submitted or opened here on this device.
+**Same theorem name** is a search hint. Check the statement before using a proof.
+Use **Paste run link…** for older runs.
+
+Active runs refresh every 15 seconds while Review is visible. A message above the
+results tells you when a worker has checked a proposal. You can also choose
+**Refresh**. If the connection drops, refresh before using a proof.
+
+An Odin runner proposes a proof. A separate Glitnir worker verifies it.
+**Worker checked** is the result for that proposal. Use **Check** for your
+current notebook. Opening a run never submits your file or starts a new job.
+**Disconnect** clears the run from Review and leaves remote work running.
+
+### Review and apply an Odin proof
+
+Choose **Review proof** to compare the saved notebook with the proposed edit.
+The declaration must end in `:= by` followed by a line containing only
+two spaces and `sorry`. Glitnir preserves the statement and removes matching
+`intro` steps for arguments the theorem already binds. The preview lists
+local lemmas used by the proposed proof.
+
+Check the diff and affected theorems. Glitnir checks both versions locally,
+compares their statements and checks protected theorems. New admissions and
+regressions block the change. Review **Unchanged unfinished claims** separately.
+If the file or Lake project changed, check the inputs again before proceeding.
+
+**Cancel review** leaves the file alone. **Apply and check** asks for confirmation,
+saves the change and checks the file. If that check fails, the edit is already
+saved. Choose **Retry check** or **Undo proof edit** in the same session before editing further.
+
+## Finding claims across notebooks
+
+Open **Explore → Claim graph** and type in **Find a claim**. Search includes
+notebook claims beyond the drawing limit. **Focus** shows the selected claim
+and its direct connections. **Full graph** returns to the notebook graph.
+
+In the inspector, **Saved result** describes the recorded check. Expand
+**Inputs** to see why a comparison is uncertain. **View proof steps**
+opens the selected theorem in Derivation and loads any saved recording
+without starting a new recording. If none exists, choose **Record proof steps**
+to record it. Use **Refresh** to replace a stale recording.
+**Show in Notebook** takes you to the statement.
+
+In a local Lake project, choose **Impact** to follow **Affected proofs** or
+**Prerequisites** across files. To start from another notebook, click the
+search field and choose **Search project**.
+
+### Rechecking affected proofs
+
+In **Impact → Affected proofs**, **Recheck notebook** checks the whole saved
+file immediately. For multiple files, **Recheck 3 notebooks** (for example)
+shows the order first. Choose **Recheck** to start or **Cancel** to go back.
+
+The starting claim determines which notebooks to check, even when you select
+another node. The count includes known dependents beyond the visible graph.
+Incomplete records can miss uses. Save your Lean files and rebuild changed Lake
+imports first. Glitnir uses the existing builds and stops at the first failure.
+You can cancel a running check in the inspector or the VS Code notification.
+
+### Project health
+
+In a local Lake notebook, open **More → Project health**. Select a count
+to filter the file list, then choose a filename to open its Lean source.
+**Refresh** reads saved checks from disk without running Lean.
+
+In **Project health**, choose **Project changes…** and select HEAD, a local
+branch or a recent commit. Glitnir compares saved Lean files and check records
+with that snapshot. It leaves the working tree alone.
+
+## Extension packages
+
+For the optional Gimle and Forseti providers, see [setup](../extension/media/setup.md#gimle-and-forseti).
+`-- @view` draws a model, `-- @evidence` runs a simulation, and `-- @decide`
+proposes a block for Glitnir to check. Saved records can be edited. Choose
+**Accept** to review the proposed code in a read-only tab. Choose **Insert
+and Save** only if you trust the code, then run **Check** on the updated
+notebook. Drawings and
+simulations leave proof verdicts unchanged. In a Lake project, matching inputs
+still show an **Unverified** note. If evidence or a decision says **Not compared**,
+check the saved file and run it again.
+
+## Share a notebook
+
+1. Save your changes. In the rendered notebook, press **F1** and run **Glitnir: Share Notebook to Gimle…**. Sign in and choose a project on a server with sharing enabled.
+2. Review the upload before confirming. It includes the complete saved source, prose, results and any matching recorded goals. If the file matches Git, it also includes the commit and relative path. Later edits stay local until you share again.
+3. In Gimle **Projects**, choose **Manage access** on that revision. Enter the reader’s GitHub username with or without `@` and grant read or comment access. They need to have signed in to Gimle with GitHub.
+4. Select a claim and choose **Claim link**. The reader can open it in a browser or paste it into **Glitnir: Open Shared Claim…** in a trusted VS Code window. For first-time sign-in, open a Glitnir notebook preview first. The link alone grants no access.
+
+In the browser, choose **Discuss claim** in the inspector to start a conversation. **Glitnir: Project Discussions…** lists unread threads, mentions and assignments across notebooks. All readers of a revision can see its comments.
+
+The shared view shows saved results. Run a fresh check on the local project in VS Code. See [discussion history and access across revisions](../web/README.md#project-discussions).
+
+## Propose and review a proof
+
+1. The owner runs **Glitnir: Share Lake Project Revision…** in VS Code. In the workspace, choose **Manage access**, enter a GitHub username and select **Can propose proofs and add notes**.
+2. Starting with a local copy of that revision, edit one theorem or lemma with a `by` proof. Keep the statement, other declarations and Lake inputs unchanged. Save and check the project.
+3. Run **Glitnir: Share Lake Project Revision…**, choose the shared project and the revision you started from. Review the file list before choosing **Submit proof proposal**. This sends the whole saved snapshot.
+4. The owner opens **Glitnir: Open Project Workspace…** or the project in Gimle. Choose **Review revision** and inspect the proof, assumptions and dependent claims. **Accept proof** updates the shared revision. **Decline** preserves the proposal in history. Both decisions require a reason. Neither changes local files or independently verifies the proof.
+
+If the shared project has moved, compare both versions and submit your edit against the new base. Blocked proposals need a new check and a fresh submission.
+
+Open **Memory** to search questions, failed attempts, counterexamples and decisions across revisions you can access. Select an entry to revisit its claim or proof comparison. Decision reasons are shared with the proposer. Notes stay on the revision where they were added.
+
+## Work on a shared revision
+
+Open **Glitnir: Open Project Workspace…** or open the project in Gimle.
+The project owner can choose a claim in the current revision and then
+**Protect statement** to require independent checks before accepting a proof.
+
+- **Ask Odin** sends the entire saved Lean file to the selected runner for a single proof. Enter the Lake project name configured on that runner. Check the preview and cost warning. After the candidate passes its first check, choose **Create proposal** to see the change.
+- **Start study** compares two teams. Set a limit of 3–16 proof attempts across all rounds. Research turns can incur additional costs. In **Research**, read the reports, cancel a running study or resume at a checkpoint.
+- **Verify revision** asks an enrolled worker to replay the project. Owners can grant a reader a limited number of checks under **Manage access → Checks**. Access and allowances are specific to one revision.
+
+Review the proposal and its dependencies. An Odin proposal or a change to
+a protected project needs a successful independent replay before acceptance.
+A checked candidate alone is insufficient. **View receipt** shows what was
+checked, including assumptions and revision identifiers. Queue time ends when a
+worker takes the job. Worker time includes any wait for its local Lean process.
+The worker currently supports self-contained Lean 4.36 libraries with a
+default Lake TOML configuration. Projects with external packages still need
+local checks.
+
+After accepting, the owner can choose **Apply locally…** in VS Code. Choose
+the matching checkout, review the diff and confirm the edit. Save and run
+**Check** for fresh local results. Auto Save may save immediately. If the
+checkout has changed, compare the revisions and reconcile your edits first.
+
+**Export revision** saves private Lean sources, configuration and available
+verification evidence. Review the complete bundle before sharing. You can
+[prepare an offline project](../web/README.md#prepare-a-portable-project)
+without uploading anything.
+
+## Export and history
+
+**More → Export HTML** writes a self-contained snapshot with its saved Lean
+source and the results available at export time. To include a Derivation, open
+**Show proof steps** first, then choose **More → Export HTML with proof steps**.
+This includes recorded tactics and goals for all claims with matching source
+and Lean inputs. Review the goals before sharing. The offline copy cannot recheck them.
+Open **Proof summary** in the HTML to jump to admissions, skipped checks
+and other results. Ordinary exports omit your protection labels. To include
+them, choose **Review → Baseline and export → Export HTML with protected labels**.
+Missing protected statements appear as a count. The export omits research goals,
+Odin run links and review notes.
+Export linked notebooks first and into the same folder to preserve their links.
+**More → History** shows recent Git commits and diffs.
 
 ## Settings
 

@@ -8,12 +8,19 @@ const {JSDOM} = require('jsdom');
 // the editor host inserts its own two at the marker, as the webview does.
 const {rendererScripts, renderSnapshot} = require('./renderer-fixture.cjs');
 
+function chooseClaim(document, id) {
+  document.querySelector('.graph-search input').focus();
+  document.querySelector('.graph-search input').click();
+  document.querySelector(`.graph-matches [data-graph-id="${id}"]`).click();
+}
+
 test('review queue distinguishes unverified provenance from a missing comparison', async () => {
   const snapshot = projectNotebook();
   for (const claim of snapshot.project_claims) {
     claim.current = null;
     claim.input_verification_message = 'Lake build-input provenance is unverified; captured bytes match.';
   }
+  snapshot.project_claims[0].axioms = [];
   const window = await renderSnapshot(snapshot);
   try {
     const d = window.document;
@@ -22,8 +29,23 @@ test('review queue distinguishes unverified provenance from a missing comparison
     const badges = [...d.querySelectorAll('#doc .project-claim .claim-head')].map(header =>
       [...header.querySelectorAll('.pill')].map(pill => pill.textContent));
     assert.deepEqual(badges, [['Kernel checked', 'Inputs unverified'], ['Contains sorry', 'Inputs unverified']]);
-    const inputs = () => [...d.querySelectorAll('#insp .focus dt')].find(term => term.textContent === 'inputs')?.nextElementSibling.textContent;
-    assert.equal(inputs(), 'unverified');
+    const inspector = d.querySelector('.inspector');
+    assert.equal(inspector.textContent.match(/inputs unverified/gi)?.length, 1);
+    assert.equal(d.querySelector('#insp-sub .pill[data-tone="amber"]').textContent, 'Inputs unverified');
+    assert.equal(inspector.querySelector('.goal-section + .insp-section p').textContent, 'None');
+    const result = inspector.querySelector('#insp-sub .pill');
+    assert.equal(result.textContent, 'Kernel checked');
+    assert.equal(result.dataset.tone, 'green');
+    assert.doesNotMatch(d.querySelector('#insp').textContent, /source and dependencies/);
+    const info = inspector.querySelector('#insp-sub button[aria-describedby]');
+    assert.equal(info.textContent, 'i');
+    const tip = d.getElementById(info.getAttribute('aria-describedby'));
+    assert.ok(tip.hidden);
+    assert.match(tip.textContent, /source and dependencies/);
+    info.focus();
+    assert.equal(tip.hidden, false);
+    info.blur();
+    assert.ok(tip.hidden);
     const lastCheck = d.querySelector('#subline [aria-label="Last check"]');
     const verification = d.querySelector('#subline [aria-label="Current inputs"]');
     assert.match(lastCheck?.textContent || '', /Last check.*1 kernel checked/);
@@ -32,9 +54,13 @@ test('review queue distinguishes unverified provenance from a missing comparison
     assert.doesNotMatch(verification.textContent,/2 unverified/);
     assert.ok(d.querySelectorAll('#doc .pill').length > 0);
     assert.match(d.getElementById('doc').textContent, /Inputs unverified/);
+    snapshot.project_claims[0].not_rechecked = true;
+    await window.glitnirPoll();
+    assert.match(d.querySelector('#insp-sub').textContent, /Saved result.*not rechecked/);
+    delete snapshot.project_claims[0].not_rechecked;
     for (const claim of snapshot.project_claims) delete claim.input_verification_message;
     await window.glitnirPoll();
-    assert.equal(inputs(), 'not compared');
+    assert.match(d.querySelector('#insp-sub').textContent, /not compared/);
     assert.deepEqual(reasons(), ['Not compared', 'Not compared · Contains sorry']);
     assert.deepEqual(window.glitnirWorkbench.UI.data.project_claims.map(claim => claim.status), ['checked', 'admitted']);
   } finally {window.close();}
@@ -1651,8 +1677,12 @@ for (const browser of [false, true]) test(`Source returns to the exact document 
     ]};
   const window = await renderSnapshot(snapshot, {browser});
   const d = window.document;
-  let scrolled;
-  window.HTMLElement.prototype.scrollIntoView = function() { scrolled = this; };
+  let scrolled, behavior;
+  // VS Code handles fragments at window level even when default is prevented.
+  if (!browser) window.addEventListener('click', event => {
+    if (event.target.closest('a[href="#doc"]')) d.getElementById('doc').scrollIntoView({});
+  });
+  window.HTMLElement.prototype.scrollIntoView = function(options) { scrolled = this; behavior = options.behavior; };
   try {
     const second = () => [...d.querySelectorAll('.definition')].find(el => el.textContent.includes('second'));
     second().querySelector('.lines').click();
@@ -1674,6 +1704,7 @@ for (const browser of [false, true]) test(`Source returns to the exact document 
     assert.ok(scrolled.classList.contains('prose'));
     d.querySelector('[data-mode="source"]').click();
     d.querySelector('#source-L9 [data-act="document-line"]').click();
+    assert.equal(behavior, 'instant', 'finish scrolling before a background render replaces the target');
     assert.equal(scrolled.id, 'cell-done');
     assert.equal(d.activeElement, scrolled);
     second().querySelector('.lines').click();
@@ -1818,7 +1849,7 @@ test('reading cards show mathematics once and fold exact statement with proof', 
     assert.doesNotMatch(definition.querySelector('.card-body').textContent, /energy/);
     const example = d.querySelector('.card-example');
     assert.match(example.querySelector('.card-notice').textContent, /Unfinished/);
-    assert.match(example.querySelector('summary').textContent, /Lean source & proof/);
+    assert.match(example.querySelector('summary').textContent, /Show proof/);
     const source = d.querySelector('.claim details.def-lean');
     assert.ok(source && !source.open);
     assert.equal(source.querySelector('pre').textContent, theorem);
@@ -2384,7 +2415,7 @@ test('a failed view keeps the lines of its Lean error, as text', async () => {
   } finally { window.close(); }
 });
 
-test('Check stays in the toolbar across Notebook and Source; the banner shows only notices', async () => {
+test('Check stays in the toolbar across Notebook, Source and Explore; the banner shows only notices', async () => {
   const snapshot = projectNotebook();
   const w = await renderSnapshot(snapshot);
   try {
@@ -2405,10 +2436,97 @@ test('Check stays in the toolbar across Notebook and Source; the banner shows on
     assert.match(banner.textContent, /Could not read saved results/);
 
     d.querySelector('[data-mode="graph"]').click();
-    assert.equal(check.hidden, true);
+    assert.equal(check.hidden, false);
+    assert.match(check.title, /Demo\.lean only/);
+    d.querySelector('[data-act=explore-derivation]').click();
+    assert.equal(check.hidden, false);
     d.querySelector('[data-mode="doc"]').click();
     assert.equal(check.hidden, false);
   } finally { w.close(); }
+});
+
+test('Explore Check saves and checks only the open notebook while inspecting another file in Impact', async () => {
+  const snapshot = projectNotebook();
+  const messages = [];
+  const savedDigest = 'f'.repeat(64);
+  const w = await renderSnapshot(snapshot, {onMessage: m => {
+    messages.push(m);
+    if (m.path === '/api/project/check') snapshot.preview.check = {status:'running', source_sha256:savedDigest, message:'Checking'};
+  }, onPrepareCheck: () => ({status: 200, json: {sha256: savedDigest}})});
+  const d = w.document;
+  try {
+    w.glitnirHost.projectImpact = async () => ({token:'x', direct:1, indirect:0, edges:[[0,1]], nodes:[
+      {name:'base', file:'A.lean', line:5, distance:0, savedStatus:'checked'},
+      {name:'consumer', file:'B.lean', line:7, distance:1, savedStatus:'checked'},
+    ]});
+    d.querySelector('[data-mode=graph]').click();
+    d.querySelector('[data-act=project-impact]').click();
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.ok(d.querySelector('.impact-summary'));
+    const button = d.getElementById('check-project');
+    assert.equal(button.hidden, false);
+    assert.match(button.title, /Demo\.lean only/);
+    button.click();
+    assert.equal(button.getAttribute('aria-busy'), 'true');
+    assert.equal(button.disabled, true);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    const actions = messages.filter(m => m.type === 'prepareCheck' || m.path === '/api/project/check');
+    assert.deepEqual(actions.map(m => m.type), ['prepareCheck', 'request']);
+    assert.deepEqual(JSON.parse(actions[1].body), {sha256:savedDigest});
+    assert.doesNotMatch(d.querySelector('.impact-summary').textContent, /Earlier graph/);
+    assert.equal(button.disabled, true);
+    d.querySelector('[data-act=graph-full]').click();
+    d.querySelector('[data-act=project-impact]').click();
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.ok(d.querySelector('.impact-summary'));
+    snapshot.preview.check = {status:'checked_snapshot', source_sha256:savedDigest, theorems:[],
+      save_error:'Results could not be saved: read-only.'};
+    await w.glitnirPoll();
+    assert.match(d.getElementById('explore-check-notice').textContent, /Results could not be saved: read-only/);
+    assert.doesNotMatch(d.querySelector('.impact-summary').textContent, /Earlier graph/);
+    button.click();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    snapshot.preview.check = {status:'checked_snapshot', source_sha256:savedDigest, theorems:[]};
+    await w.glitnirPoll();
+    assert.match(d.querySelector('.impact-summary').textContent, /Earlier graph/);
+    assert.equal(d.querySelector('[data-act=impact-recheck]'), null);
+  } finally { w.close(); }
+});
+
+test('Explore Check surfaces save failures, cancellations and incomplete results beside the graph', async () => {
+  const snapshot = projectNotebook();
+  const w = await renderSnapshot(snapshot, {onPrepareCheck: () => ({status:409, json:{error:'Could not save'}})});
+  const d = w.document;
+  try {
+    d.querySelector('[data-mode=graph]').click();
+    d.getElementById('check-project').click();
+    await new Promise(resolve => setTimeout(resolve, 40));
+    const feedback = d.getElementById('explore-check-notice');
+    assert.ok(feedback && !feedback.closest('[hidden]'));
+    assert.match(feedback.textContent, /Could not save/);
+  } finally { w.close(); }
+
+  const other = await renderSnapshot(snapshot);
+  try {
+    other.document.querySelector('[data-mode=graph]').click();
+    const feedback = other.document.getElementById('explore-check-notice');
+    for (const [result, message] of [
+      [{status:'unavailable', message:'Lean missing'}, /Lean missing/],
+      [{status:'cancelled', cancelled:true}, /Check cancelled/],
+      [{status:'checked_snapshot', save_error:'Results could not be saved: <unknown>'}, /Results could not be saved: <unknown>/],
+      [{status:'checked_snapshot', source_sha256:'b'.repeat(64)}, /source has changed/],
+      [{status:'checked_snapshot', withheld:{from_line:13, message:'<unknown>'}}, /line 13.*<unknown>/],
+    ]) {
+      snapshot.preview.check = {source_sha256:snapshot.sha256, ...result};
+      await other.glitnirPoll();
+      assert.equal(feedback.closest('[hidden]'), null);
+      assert.match(feedback.textContent, message);
+      assert.equal(feedback.querySelector('unknown'), null);
+    }
+    snapshot.preview.check = {status:'checked_snapshot', source_sha256:snapshot.sha256, theorems:[]};
+    await other.glitnirPoll();
+    assert.equal(feedback.hidden, true);
+  } finally { other.close(); }
 });
 
 test('Check saves a dirty notebook before posting its new digest and loose files hide project details', async () => {
@@ -2423,7 +2541,13 @@ test('Check saves a dirty notebook before posting its new digest and loose files
     assert.equal(window.document.getElementById('inspect-project').hidden, true);
     window.dispatchEvent(new window.MessageEvent('message', {data: {type: 'editorState', dirty: true}}));
     button.click();
+    assert.equal(button.getAttribute('aria-busy'), 'true');
+    assert.equal(button.textContent, 'Check');
+    assert.equal(button.getAttribute('aria-label'), 'Checking…');
     await new Promise(resolve => setTimeout(resolve, 30));
+    assert.equal(button.textContent, 'Check');
+    assert.ok(!button.hasAttribute('aria-busy'));
+    assert.ok(!button.hasAttribute('aria-label'));
     const actions = messages.filter(message => message.type === 'prepareCheck' || message.path === '/api/project/check');
     assert.deepEqual(actions.map(message => message.type), ['prepareCheck', 'request']);
     assert.deepEqual(JSON.parse(actions[1].body), {sha256: savedDigest});
@@ -3437,12 +3561,14 @@ test('routine explainers live behind focusable help icons', async () => {
     assert.equal(d.querySelector('#insp .insp-check > .small'), null);
     const proof = d.querySelector('#insp .goal-section');
     assert.ok(d.querySelector('#insp .focus').compareDocumentPosition(proof) & window.Node.DOCUMENT_POSITION_FOLLOWING);
-    assert.equal(proof.nextElementSibling.querySelector('h5').textContent, 'Assumptions from the last check');
+    assert.equal(proof.nextElementSibling.querySelector('h5').textContent, 'Axioms used');
+    assert.match(proof.nextElementSibling.textContent, /last check/);
     const actions = d.getElementById('insp').lastElementChild;
     assert.deepEqual([...actions.querySelectorAll('[data-act]')].map(button => button.dataset.act), ['check-through']);
     assert.equal(proof.querySelector(':scope > [data-act="goal"]').textContent, 'Show proof steps');
     assert.match(proof.querySelector('[role="tooltip"]').textContent, /See what Lean still needs to prove/);
-    assert.equal(d.querySelector('#insp .goal-section > p'), null, 'proof help stays in the tooltip');
+    assert.equal(proof.querySelector('.goal-intro'), null);
+    assert.match(proof.querySelector('[role="tooltip"]').textContent, /before and after each tactic/);
     assert.ok(d.querySelector('#insp [data-act="check-through"]'));
   } finally { window.close(); }
 });
@@ -3468,6 +3594,7 @@ test('project claims drive the inspector, summary, contents, chips, keys, sectio
     assert.equal(d.querySelector('[data-claim="Demo.k_pos"] .claim').dataset.selected, 'true');
     d.body.dispatchEvent(new window.KeyboardEvent('keydown', {key: 'j', bubbles: true}));
     assert.equal(d.getElementById('insp-title').textContent, 'floor');
+    assert.match(d.querySelector('#insp .axiom-warning').textContent, /depends on sorry/);
     assert.equal(d.querySelector('#insp-sub .pill').dataset.tone, 'amber');
     assert.match(d.querySelector('#insp-sub .pill').textContent, /out of date/);
     assert.equal(d.querySelector('[data-claim="Demo.floor"] .claim').dataset.selected, 'true');
@@ -3685,6 +3812,7 @@ test('saving an observation remains visible and cannot be cancelled from the pre
     d.querySelector('#insp [data-act="goal"]').click();
     await new Promise(resolve => setTimeout(resolve, 30));
     assert.match(d.querySelector('#run-activity .proof-progress-title').textContent, /Saving proof observation/);
+    assert.equal(d.querySelector('#insp .goal-progress').textContent, 'Saving…');
     assert.equal(d.querySelector('#run-activity [data-act="goal-cancel"]').disabled, true);
     assert.equal(messages.filter(message => message.path === '/api/proof/start').length, 0);
   } finally { window.close(); }
@@ -3725,6 +3853,28 @@ test('unverified proof inputs label goals as historical and disable tactic edits
   } finally { window.close(); }
 });
 
+test('Show proof steps replaces an obsolete recorder only for the same saved source', async () => {
+  for (const same of [true, false]) {
+    const snapshot = projectNotebook();
+    const old = goalTrace(same ? snapshot.sha256 : 'f'.repeat(64), {saved: true, nodes: [],
+      freshness: {status: 'stale', reason: 'recorder_changed', message: 'The proof recorder changed.'}});
+    let starts = 0;
+    const window = await renderSnapshot(snapshot, {onProof: message => {
+      if (message.path !== '/api/proof/start') return old;
+      starts++;
+      return goalTrace(snapshot.sha256, {id: 'replacement'});
+    }});
+    try {
+      const d = window.document;
+      assert.equal(starts, 0);
+      d.querySelector('#insp [data-act="goal"]').click();
+      await new Promise(resolve => setTimeout(resolve, 40));
+      assert.equal(starts, same ? 1 : 0);
+      assert.equal(Boolean(d.querySelector('#insp .goal-results')), same);
+    } finally { window.close(); }
+  }
+});
+
 test('proof input comparison polls without starting another observation', async () => {
   const snapshot = projectNotebook();
   const messages = [];
@@ -3757,6 +3907,7 @@ test('stopping while the initial trace read is pending never displays its result
     const d = window.document;
     d.querySelector('#insp [data-act="goal"]').click();
     await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(d.querySelector('#insp .goal-progress').textContent, 'Loading…');
     d.querySelector('#run-activity [data-act="goal-cancel"]').click();
     releaseRead(goalTrace(snapshot.sha256));
     await new Promise(resolve => setTimeout(resolve, 30));
@@ -3875,7 +4026,7 @@ test('the inspector shows a claim’s proof goals at each tactic step as a histo
     assert.equal(insp.querySelector('.goal-complete').dataset.tone, 'green');
     assert.equal(insp.querySelector('.goal-full-tactic code').textContent, 'norm_num');
     assert.match(insp.querySelector('.goal-messages').textContent, /unused variable/);
-    assert.match(insp.querySelector('.goal-recording').textContent, /Recorded from a captured snapshot with Lean 4\.35\.0/);
+    assert.match(insp.querySelector('#help-proof-goals').textContent, /Recorded from a captured snapshot with Lean 4\.35\.0/);
     assert.equal(insp.querySelector('.goal-results details'), null, 'proof details are visible without opening folds');
     const refresh = insp.querySelector('.goal-heading [data-act="goal"]');
     assert.equal(refresh.textContent, 'Refresh');
@@ -3921,8 +4072,11 @@ test('refreshing Inspector goals keeps the previous step visible until new goals
     const picker = insp.querySelector('[data-act="goal-picker"]');
     await window.glitnirPoll();
     assert.equal(insp.querySelector('[data-act="goal-picker"]'), picker);
-    click('goal-cancel'); await settle(820);
+    click('goal-cancel');
+    assert.equal(insp.querySelector('.goal-progress').textContent, 'Cancelling…');
+    await settle(820);
     assert.equal(heading(), 'Goals after step 1');
+    assert.equal(insp.querySelector('.goal-progress'), null);
     assert.match(insp.querySelector('.goal-note').textContent, /cancelled/);
     assert.equal(requests.filter(path => path === '/api/proof/start').length, 1);
     assert.equal(insp.querySelector('[data-act="goal-edit"]'), null, 'the server no longer has the previous recording for exact editing');
@@ -4107,18 +4261,15 @@ test('the Graph view layers recorded direct uses, includes linked claims, and na
     assert.ok(d.querySelector('.proof-edge[data-from="local:Demo.k_pos"][data-to="local:Demo.floor"]'));
     assert.ok(d.querySelector('.proof-edge[data-from="import:ThreeState:settled"][data-to="local:Demo.floor"]'));
 
-    const detailControl = d.querySelector('[data-act="graph-detail-picker"]');
-    detailControl.focus();
-    detailControl.value = 'local:Demo.floor';
-    detailControl.dispatchEvent(new window.Event('change', {bubbles: true}));
-    assert.equal(d.activeElement.dataset.act, 'graph-detail-picker', 'detail focus survives the graph redraw');
+    chooseClaim(d, 'local:Demo.floor');
+    assert.equal(d.activeElement, d.querySelector('#graph-detail h3'), 'selection moves focus to the details');
     assert.match($('graph-detail').textContent, /floor/);
-    assert.match($('graph-detail').textContent, /Demo\.floor/);
+    assert.equal(d.querySelector('.proof-node.chosen').dataset.graphId, 'local:Demo.floor');
     assert.match($('graph-detail').textContent, /Uses.*k_pos.*ThreeState:settled/s);
     assert.match($('graph-detail').textContent, /Used by.*None/s);
     assert.match($('graph-detail').textContent, /only the first uses/);
     window.glitnirWorkbench.render();
-    assert.equal(d.activeElement.dataset.act, 'graph-detail-picker', 'detail focus survives polling');
+    assert.equal(d.activeElement, d.querySelector('#graph-detail h3'), 'detail focus survives polling');
     click(d.querySelector('[data-graph-id="local:Demo.k_pos"]'));
     assert.equal($('graph-view').hidden, false, 'a node selects its details without leaving the graph');
     click(d.querySelector('#graph-detail [data-act="graph-node"]'));
@@ -4152,25 +4303,50 @@ for (const graph of ['claim', 'walkthrough']) {
       const d = window.document;
       d.querySelector('[data-mode="graph"]').click();
       const detail = () => d.getElementById('graph-detail');
-      const badges = () => [...detail().querySelectorAll('.pill')].map(pill => pill.textContent);
-      assert.deepEqual(badges(), ['Previously kernel checked', 'Checking freshness']);
+      const badges = () => [...detail().querySelectorAll('.pill, .graph-verification strong')].map(pill => pill.textContent);
+      const outcome = graph === 'claim' ? 'Kernel checked' : 'Previously kernel checked';
+      assert.deepEqual(badges(), [outcome, graph === 'claim' ? 'Comparing…' : 'Comparing inputs…']);
       assert.ok(detail().textContent.includes(saved.input_verification_message));
       const exported = window.glitnirWorkbench.proofGraphHTML(snapshot, {staticPage: true});
       assert.match(exported, /Not compared/);
-      assert.doesNotMatch(exported, /Checking freshness/);
+      assert.doesNotMatch(exported, /Comparing inputs/);
       snapshot.preview.freshness.status = 'compared';
       saved.input_verification_message = 'Captured bytes match. Build provenance is unverified <example>.';
       await window.glitnirPoll();
-      assert.deepEqual(badges(), ['Previously kernel checked', 'Inputs unverified']);
+      assert.deepEqual(badges(), [outcome, graph === 'claim' ? 'Not verified' : 'Inputs not verified']);
       assert.ok(detail().textContent.includes(saved.input_verification_message));
       assert.equal(detail().querySelector('example'), null);
       assert.doesNotMatch(detail().textContent, /hasn’t been compared/);
       const selected = d.querySelector('.proof-node.chosen');
-      assert.equal(selected.querySelector('.proof-node-meta').textContent, 'Inputs unverified');
-      assert.match(selected.getAttribute('aria-label'), /Inputs unverified/);
+      assert.equal(selected.querySelector('.proof-node-meta').textContent, 'Previously kernel checked');
+      assert.equal(selected.querySelector('.proof-node-inputs').textContent, 'Inputs not verified');
+      assert.match(selected.getAttribute('aria-label'), /Previously kernel checked.*Inputs not verified/);
     } finally { window.close(); }
   });
 }
+
+test('Explore separates Lake build uncertainty from missing records and keeps sorry visible', async () => {
+  const snapshot = projectNotebook();
+  for (const saved of snapshot.project_claims) {
+    saved.current = null;
+    saved.input_verification_message = 'Recorded files match.';
+    saved.lake_build_unverified = true;
+  }
+  const w = await renderSnapshot(snapshot);
+  const d = w.document;
+  try {
+    d.querySelector('[data-mode=graph]').click();
+    const node = () => d.querySelector('[data-graph-name="Demo.floor"]');
+    assert.equal(node().querySelector('.proof-node-meta').textContent, 'Contains sorry');
+    assert.equal(node().querySelector('.proof-node-inputs').textContent, 'Build not verified');
+    assert.match(d.querySelector('.graph-freshness').textContent, /Lake build.*Not verified.*Rebuild changed imports/s);
+    assert.match(d.getElementById('subline').textContent, /Lake build not verified/);
+    snapshot.project_claims[1].current = false;
+    await w.glitnirPoll();
+    assert.equal(node().querySelector('.proof-node-meta').textContent, 'Contains sorry');
+    assert.equal(node().querySelector('.proof-node-inputs').textContent, 'Out of date');
+  } finally { w.close(); }
+});
 
 test('graph inspection preserves recorded uses and qualifies un-compared results', async () => {
   const snapshot = projectNotebook();
@@ -4277,8 +4453,8 @@ test('Explore distinguishes empty dependency records from missing observations',
     const shortcut = d.querySelector('#claim-graph-mobile button');
     assert.equal(shortcut.textContent, 'View claim graph');
     shortcut.click();
-    assert.equal(d.querySelector('[data-act="graph-focus"]').textContent, 'Selected claim');
-    assert.equal(d.querySelector('.proof-graph-detail-picker').firstChild.textContent, 'Choose a claim');
+    assert.equal(d.querySelector('[data-act="graph-focus"]').textContent, 'Focus');
+    assert.equal(d.querySelector('.graph-search input').getAttribute('aria-label'), 'Find a claim');
     assert.deepEqual([...d.querySelectorAll('.proof-graph-toolbar button')].map(button => button.textContent), ['−', '100%', '+', 'Fit width', 'Fit all', '⛶']);
     assert.equal(d.querySelector('#graph-detail dd').textContent, 'No recorded dependencies');
     d.querySelector('[data-act="graph-full"]').click();
@@ -4295,7 +4471,7 @@ test('Explore distinguishes empty dependency records from missing observations',
     snapshot.project_claims[1].uses = [];
     await window.glitnirPoll();
     assert.equal(d.querySelector('.proof-graph-notes'), null);
-    assert.equal(d.activeElement, d.querySelector('[data-act="graph-detail-picker"]'));
+    assert.equal(d.activeElement, d.querySelector('.graph-search input'));
   } finally { window.close(); }
 });
 
@@ -4324,11 +4500,91 @@ test('Explore explains a saved result whose declaration is gone', async () => {
     d.querySelector('[data-mode="graph"]').click();
     const detail = () => d.getElementById('graph-detail');
     assert.equal(detail().querySelector('h3').textContent, 'k_pos');
-    assert.match(detail().textContent, /Previously kernel checked/);
-    assert.match(detail().textContent, /Saved result is out of date/);
+    assert.match(detail().textContent, /Last check.*Kernel checked/s);
+    assert.match(detail().textContent, /Inputs.*Out of date/s);
     d.querySelector('[data-graph-name="Demo.removed"]').dispatchEvent(new window.MouseEvent('click', {bubbles: true}));
     assert.match(detail().textContent, /No matching declaration in this file/);
     assert.equal(detail().querySelector('[data-act="graph-node"]'), null);
+  } finally { window.close(); }
+});
+
+test('graph relation pages let readers select a claim outside the drawing limit', async () => {
+  const snapshot = projectNotebook();
+  for (let i = 0; i < 257; i++) {
+    snapshot.project_claims.push({...snapshot.project_claims[0], name: 'user' + i, uses: [{name: 'Demo.k_pos', module: 'Demo', in_notebook: true}]});
+  }
+  const window = await renderSnapshot(snapshot);
+  try {
+    const d = window.document;
+    window.HTMLElement.prototype.scrollIntoView = () => {};
+    d.querySelector('[data-mode="graph"]').click();
+    for (const scope of ['graph-full', 'graph-focus']) {
+      chooseClaim(d, 'local:Demo.k_pos');
+      d.querySelector(`[data-act="${scope}"]`).click();
+      const range = d.querySelector('#graph-detail [data-act="graph-range"]');
+      assert.equal(range.value, '0', 'changing claims starts on the first page');
+      range.focus();
+      range.value = '240';
+      range.dispatchEvent(new window.Event('change', {bubbles: true}));
+      assert.equal(d.activeElement, range);
+      await window.glitnirPoll();
+      const restored = d.querySelector('#graph-detail [data-act="graph-range"]');
+      assert.equal(restored.value, '240', 'polling preserves the page');
+      assert.equal(d.activeElement, restored);
+      const last = () => d.querySelector('#graph-detail [data-graph-id="local:user256"]');
+      assert.equal(last().textContent, 'user256');
+      last().focus();
+      await window.glitnirPoll();
+      assert.equal(d.activeElement, last(), 'polling keeps the selected relation focused');
+      last().click();
+      assert.equal(d.querySelector('#graph-detail h3').textContent, 'user256');
+      assert.equal(d.activeElement, d.querySelector('#graph-detail h3'));
+    }
+  } finally { window.close(); }
+});
+
+test('polling preserves independent relation pages and clamps shrinking lists', async () => {
+  const snapshot = projectNotebook();
+  const root = snapshot.project_claims[0];
+  const ref = name => ({name, module: 'Demo', in_notebook: true});
+  root.uses = [];
+  const other = {...root, name: 'other'};
+  snapshot.project_claims.push(other);
+  for (let i = 0; i < 50; i++) {
+    root.uses.push(ref('dep' + i));
+    snapshot.project_claims.push({...root, name: 'dep' + i, uses: []});
+    snapshot.project_claims.push({...root, name: 'reader' + i, uses: [ref(root.name), ref(other.name)]});
+  }
+  const window = await renderSnapshot(snapshot);
+  try {
+    const d = window.document;
+    d.querySelector('[data-mode="graph"]').click();
+    const change = (control, value) => {
+      control.focus();
+      control.value = value;
+      control.dispatchEvent(new window.Event('change', {bubbles: true}));
+    };
+    chooseClaim(d, 'local:' + root.name);
+    const range = key => d.querySelector(`#graph-detail [data-act="graph-range"][data-key="${key}"]`);
+    change(range('uses'), '20');
+    change(range('usedBy'), '40');
+    await window.glitnirPoll();
+    assert.equal(range('uses').value, '20');
+    assert.equal(range('usedBy').value, '40');
+    assert.equal(d.activeElement, range('usedBy'));
+    d.querySelector('#graph-detail [data-graph-id="local:reader49"]').focus();
+    snapshot.project_claims.splice(-40);
+    await window.glitnirPoll();
+    assert.equal(range('usedBy').value, '20');
+    assert.ok(d.querySelector('#graph-detail [data-graph-id="local:reader29"]'));
+    assert.equal(d.activeElement, range('usedBy'), 'removed relation returns focus to its range');
+    chooseClaim(d, 'local:other');
+    assert.equal(range('usedBy').value, '0', 'a different claim has its own list');
+    range('usedBy').focus();
+    snapshot.project_claims.splice(-40);
+    await window.glitnirPoll();
+    assert.equal(range('usedBy'), null);
+    assert.equal(d.activeElement, d.querySelector('#graph-detail h3'));
   } finally { window.close(); }
 });
 
@@ -4390,6 +4646,7 @@ test('the Graph view reduces transitive edges, shows unchecked claims, and toler
     assert.match(d.querySelector('[data-graph-name="base"]').getAttribute('aria-label'), /Checked/, 'live checking state does not replace the recorded status');
     assert.equal(d.querySelector('[data-graph-name="result"]').dataset.tone, 'amber');
     assert.match(d.querySelector('[data-graph-name="result"] title').textContent, /result — Out of date/);
+    assert.equal(d.querySelector('[data-graph-name="result"] .proof-node-inputs'), null);
     assert.equal(d.querySelector('[data-graph-name="unchecked"]').dataset.tone, 'muted');
     assert.match(d.getElementById('graph-view').textContent, /Dependency records are unavailable for unchecked/);
     const graphToolbar = d.querySelector('.proof-graph-toolbar');
@@ -4437,6 +4694,25 @@ test('the Graph view bounds dense input and preserves cyclic saved relationships
 
     const lateClaims = Array.from({length: 241}, (_, index) => claim(`late${index}`, index === 240 ? ['late239', 'Other:support'] : []));
     const late = {...dense, claims: lateClaims};
+    const full = JSDOM.fragment(window.glitnirWorkbench.proofGraphHTML(late, {selected: 'local:late240'}));
+    assert.deepEqual([...full.querySelectorAll('#graph-detail dd:first-of-type .graph-relation')].map(b => b.dataset.graphId),
+      ['local:late239', 'import:Other:support']);
+    assert.equal(full.querySelectorAll('.proof-node').length, 240);
+
+    const competing = lateClaims.slice(0, 239);
+    competing[0] = claim('first', ['Other:first']);
+    competing[238] = claim('last', ['Other:last']);
+    const limited = window.glitnirWorkbench.claimGraphModel({...late, claims: competing}, 'last');
+    assert.ok(limited.byId.has('import:Other:last'));
+
+    const fanout = {...dense, claims: [claim('root'), ...Array.from({length: 257}, (_, i) => claim('user' + i, ['root', 'root']))]};
+    for (const focused of [false, true]) {
+      const detail = JSDOM.fragment(window.glitnirWorkbench.proofGraphHTML(fanout, {selected: 'local:root', focused}))
+        .querySelector('#graph-detail dd:last-of-type');
+      assert.match(detail.textContent, /257 recorded · 239 on graph/);
+      assert.equal(detail.querySelectorAll('.graph-relation').length, 20);
+      assert.equal(detail.querySelector('select').lastElementChild.textContent, '241–257');
+    }
     const focused = new JSDOM(window.glitnirWorkbench.proofGraphHTML(late, {selected: 'local:late240', focused: true, fit: true}));
     try {
       const d = focused.window.document;
@@ -4745,7 +5021,9 @@ test('a claim card, the inspector and r check the saved file through that claim'
     assert.equal(button.textContent.trim(), 'Check lines 1–17');
     assert.equal(button.dataset.line, '17');
     assert.match(d.querySelector('#insp .insp-check').textContent, /Later claims keep their previous results/);
-    button.click(); await settle(30);
+    button.click();
+    assert.equal(d.querySelector('#insp [data-act="check-through"]').getAttribute('aria-busy'), 'true');
+    await settle(30);
     assert.deepEqual(checks(), [{sha256, through_line: 17}]);
     assert.equal($('insp-title').textContent, 'floor', 'the claim checked through is selected');
     const inspector = d.querySelector('#insp .insp-check [data-act="check-through"]');
@@ -4805,7 +5083,7 @@ test('after a check through a claim, later claims say they were not rechecked', 
     assert.equal($('project-check').querySelector('.checked-kernel pre').textContent, 'LT.lt 0 Demo.k');
     assert.deepEqual([...d.querySelectorAll('.proof-section .section-statuses .pill')].map(p => p.textContent), ['1 Kernel checked', '1 Contains sorry', '1 Not rechecked']);
     floor.querySelector('.doc-line').click();
-    assert.match($('insp').textContent, /current · not rechecked by the last check/);
+    assert.match($('insp-sub').textContent, /current · not rechecked by the last check/);
     $('export-html').click(); await settle(80);
     const exported = messages.find(m => m.type === 'export');
     assert.match(exported.body, /The last check covered lines 1–14 only, on request/);
@@ -5063,12 +5341,58 @@ test('unverified input provenance is named on cards, summaries and proof graphs'
   try {
     const card = window.document.querySelector(`[data-claim="${saved.name}"]`);
     assert.match(card.textContent, /Inputs unverified/);
-    assert.match(card.textContent, /Build-input provenance is unavailable <unsafe>/);
-    assert.equal(card.querySelector('unsafe'), null, 'the explanation is escaped');
+    const reason = window.document.getElementById('input-verification-reason');
+    assert.match(reason.textContent, /Build-input provenance is unavailable <unsafe>/);
+    assert.equal(reason.querySelector('unsafe'), null, 'the explanation is escaped');
     assert.match(window.document.getElementById('subline').textContent, /1 unverified/i);
     assert.doesNotMatch(card.textContent, /another Lake project/);
     const graph = window.glitnirWorkbench.claimGraphModel(snapshot);
     assert.match(window.glitnirWorkbench.graphStatusHTML(graph.byId.get(`local:${saved.name}`), true), /Inputs unverified/);
+  } finally { window.close(); }
+});
+
+test('proof disclosure stays open and unverified cards stay stable during polling', async () => {
+  const snapshot = projectNotebook();
+  const reason = 'Lake build history unavailable.';
+  for (const claim of snapshot.project_claims) {
+    claim.current = null;
+    claim.input_verification_message = reason;
+  }
+  const window = await renderSnapshot(snapshot);
+  try {
+    const d = window.document;
+    const card = () => d.querySelector('#doc .project-claim');
+    const proof = () => card().querySelector('.card-source details');
+    const summary = proof().querySelector('summary');
+    const styles = d.createElement('style');
+    styles.textContent = readFileSync(path.resolve(__dirname, '../../dist/media/cards.css'), 'utf8');
+    d.head.append(styles);
+    const visible = () => [...proof().querySelectorAll('.show-proof,.hide-proof')]
+      .filter(el => window.getComputedStyle(el).display !== 'none').map(el => el.textContent);
+    assert.deepEqual(visible(), ['Show proof']);
+    assert.match(summary.textContent, /4 lines/);
+    summary.click();
+    assert.ok(proof().open);
+    const original = card().textContent;
+    const detail = d.getElementById('input-verification-reason');
+    assert.equal(detail.textContent, reason);
+    snapshot.preview.freshness = {status: 'checking', message: 'Checking freshness in the background.'};
+    for (const claim of snapshot.project_claims) claim.input_verification_message = snapshot.preview.freshness.message;
+    await window.glitnirPoll();
+    assert.equal(card().textContent, original);
+    assert.ok(proof().open);
+    assert.doesNotMatch(detail.textContent, /Lake build history/);
+    snapshot.preview.freshness = {status: 'compared', message: 'Comparison completed.'};
+    for (const claim of snapshot.project_claims) claim.input_verification_message = reason;
+    await window.glitnirPoll();
+    assert.equal(card().textContent, original);
+    assert.equal(detail.textContent, reason);
+    assert.deepEqual(visible(), ['Hide proof']);
+    proof().querySelector('summary').click();
+    assert.equal(proof().open, false);
+    snapshot.project_claims[0].current = false;
+    await window.glitnirPoll();
+    assert.match(card().textContent, /Out of date/);
   } finally { window.close(); }
 });
 
@@ -5083,7 +5407,8 @@ test('background freshness shows source immediately and settles only after compa
   try {
     assert.ok($('doc').textContent.length > 0);
     assert.equal($('doc').inert, false);
-    assert.equal($('live-status').textContent, 'Checking freshness… Comparing inputs with the last check.');
+    assert.equal($('live-status').textContent, 'Comparing inputs with the last check…');
+    assert.doesNotMatch($('subline').textContent, /unverified|not verified/i);
     assert.match($('doc').textContent, /Inputs unverified/);
     answer = projectNotebook();
     answer.preview.freshness = {status: 'compared', message: 'Freshness comparison completed.'};
@@ -5092,7 +5417,7 @@ test('background freshness shows source immediately and settles only after compa
     assert.doesNotMatch($('doc').textContent, /Inputs unverified/);
     answer = pending;
     await window.glitnirPoll();
-    assert.match($('live-status').textContent, /Checking freshness/);
+    assert.match($('live-status').textContent, /Comparing inputs/);
     assert.equal($('doc').inert, false, 'periodic revalidation keeps reading available');
   } finally { window.close(); }
 });
@@ -5231,6 +5556,30 @@ test('the contents keep long claim names inside the rail and their status dots i
   assert.match(css, /\.rail\{[^}]*padding:18px 14px 18px 14px;/, 'the same space on both sides of the contents');
 });
 
+test('reading mode hides review navigation across polls and restores the current item', async () => {
+  const snapshot = projectNotebook({current: false});
+  const w = await renderSnapshot(snapshot);
+  try {
+    const d = w.document;
+    const style = d.createElement('style');
+    style.textContent = readFileSync(path.resolve(__dirname, '../media/preview.css'), 'utf8');
+    d.head.append(style);
+    w.HTMLElement.prototype.scrollIntoView = () => {};
+    const bar = d.querySelector('.live-bar');
+    const toggle = d.getElementById('reading-mode');
+    const position = d.getElementById('review-position');
+    d.getElementById('next-unresolved').click();
+    assert.equal(position.textContent, 'Item 1 of 1');
+    toggle.click();
+    assert.equal(w.getComputedStyle(bar).display, 'none');
+    await w.glitnirPoll();
+    assert.equal(w.getComputedStyle(bar).display, 'none');
+    toggle.click();
+    assert.notEqual(w.getComputedStyle(bar).display, 'none');
+    assert.equal(position.textContent, 'Item 1 of 1');
+  } finally { w.close(); }
+});
+
 test('n and p step through the project claims that need attention, and steps in Proof steps', async () => {
   const sha = 'a'.repeat(64);
   const names = ['fine', 'stale', 'sorry', 'axioms', 'carried', 'later'];
@@ -5344,7 +5693,7 @@ test('saved results shown as recorded get their own banner state and never read 
     assert.deepEqual([card.querySelector('.pill').textContent, card.querySelector('.pill').dataset.tone], ['As recorded', 'muted']);
     assert.equal(window.document.querySelector('[data-act="evidence-run"], [data-act="check-through"]'), null);
     assert.doesNotMatch($('doc').textContent, /\bCurrent\b|Out of date/);
-    assert.match($('insp').textContent, /as recorded/);
+    assert.match($('insp-sub').textContent, /as recorded/);
     assert.doesNotMatch($('insp').textContent, /\bcurrent\b/);
     // Each current-as-recorded claim says so: card, inspector and contents.
     const claimCard = window.document.querySelector('#doc .project-claim .claim');
@@ -6864,6 +7213,10 @@ test('check progress separates target, stage and elapsed time without inventing 
     w.glitnirWorkbench.UI.checkTiming={sha:snapshot.sha256,through:14,started:74000};
     await w.glitnirPoll();
     assert.equal(d.querySelector('.check-progress-title').textContent,'Checking up to Demo.k_pos');
+    const range = () => d.querySelector('#insp [data-act="check-through"]');
+    assert.equal(range().getAttribute('aria-busy'), 'true');
+    assert.match(range().textContent, /Checking lines 1–14/);
+    assert.equal(d.getElementById('check-project').getAttribute('aria-busy'), 'true');
     const inspect = () => d.querySelector('#insp [data-act="goal"]');
     assert.equal(inspect().disabled,true,'inspection is disabled while a check is running');
     assert.equal(d.querySelector('.check-progress-stage').textContent,'Inspecting project dependencies…');
@@ -6878,8 +7231,48 @@ test('check progress separates target, stage and elapsed time without inventing 
     snapshot.preview.check={status:'unavailable',source_sha256:snapshot.sha256,message:'Stopped',theorems:[]};
     await w.glitnirPoll();
     assert.equal(w.glitnirWorkbench.UI.checkTiming,null);
+    assert.equal(range().hasAttribute('aria-busy'), false);
+    assert.equal(d.getElementById('check-project').textContent, 'Check');
     assert.equal(inspect().disabled,false,'inspection returns after the check stops');
   } finally {w.close();}
+});
+
+test('a check through the last declaration keeps its spinner on that claim only', async () => {
+  const snapshot = projectNotebook();
+  snapshot.cells.pop();
+  const w = await renderSnapshot(snapshot, {browser: (url, options) => {
+    if (url === '/api/project/check' && options?.method === 'POST') {
+      snapshot.preview.check = {status:'running', source_sha256:snapshot.sha256, message:'Checking saved file', theorems:[]};
+      return {ok:true, json:async () => ({queued:[]})};
+    }
+    return {ok:true, json:async () => snapshot};
+  }});
+  try {
+    const d = w.document;
+    const range = () => d.querySelector('#insp [data-act="check-through"]');
+    d.querySelector('[data-claim="Demo.floor"] article').click();
+    range().click();
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.equal(range().getAttribute('aria-busy'), 'true');
+    d.querySelector('[data-claim="Demo.k_pos"] article').click();
+    assert.equal(range().disabled, true);
+    assert.equal(range().hasAttribute('aria-busy'), false);
+  } finally { w.close(); }
+});
+
+test('a pending range check does not follow the line number into edited source', async () => {
+  const snapshot = projectNotebook();
+  let release;
+  const w = await renderSnapshot(snapshot, {browser: (url, options) => options?.method === 'POST' && url === '/api/project/check'
+    ? new Promise(resolve => { release = resolve; }) : {ok:true, json:async () => snapshot}});
+  try {
+    const range = () => w.document.querySelector('#insp [data-act="check-through"]');
+    range().click();
+    assert.equal(range().getAttribute('aria-busy'), 'true');
+    snapshot.sha256 = 'f'.repeat(64);
+    await w.glitnirPoll();
+    assert.equal(range().hasAttribute('aria-busy'), false);
+  } finally { if (release) release({ok:true,json:async()=>({})}); w.close(); }
 });
 
 test('an old poll cannot erase elapsed timing while a check request is pending', async () => {
@@ -6927,6 +7320,54 @@ test('check timing survives an old poll resolving after the start request succee
   }
 });
 
+test('proof progress and unchanged notebook polls keep the reading surface mounted', async () => {
+  const snapshot = projectNotebook();
+  snapshot.preview.freshness = {status: 'checking'};
+  snapshot.lean_job = {kind: 'proof', same_process: true, id: 'existing'};
+  let pollProof, interval;
+  const trace = {status: 'running', id: 'existing', source_sha256: snapshot.sha256, nodes: [], message: 'Preparing'};
+  const w = await renderSnapshot(snapshot, {
+    onPoll: (_, delay) => { interval = delay; },
+    onWindow: window => {
+      const schedule = window.setTimeout.bind(window);
+      window.setTimeout = (fn, delay) => delay === 750 ? (pollProof = fn, 0) : schedule(fn, delay);
+    },
+    onProof: () => trace,
+  });
+  const d = w.document;
+  try {
+    d.querySelector('#insp [data-act="goal"]').click();
+    await new Promise(resolve => setTimeout(resolve, 30));
+    const card = d.querySelector('#doc .project-claim');
+    const cancel = d.querySelector('#run-activity [data-act="goal-cancel"]');
+    cancel.focus();
+    trace.message = 'Recording <tactics>';
+    await pollProof();
+    assert.ok(card.isConnected);
+    assert.equal(d.activeElement, cancel);
+    assert.equal(d.querySelector('.proof-progress-stage').textContent, 'Recording <tactics>…');
+    await w.glitnirPoll();
+    assert.ok(card.isConnected);
+    assert.equal(interval, 4000);
+    w.glitnirWorkbench.UI.drawings.retry = {error: 'Busy', transient: true};
+    await w.glitnirPoll();
+    assert.equal(w.glitnirWorkbench.UI.drawings.retry, undefined);
+    const retried = d.querySelector('#doc .project-claim');
+    snapshot.project_claims[0].current = false;
+    await w.glitnirPoll();
+    assert.ok(!retried.isConnected, 'changed evidence must render even with an unchanged source hash');
+    trace.status = 'saving';
+    await pollProof();
+    assert.ok(d.querySelector('#run-activity [data-act="goal-cancel"]').disabled);
+    trace.status = 'cancelled';
+    snapshot.lean_job = null;
+    await pollProof();
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.equal(w.glitnirWorkbench.UI.data.lean_job, null);
+    assert.match(d.querySelector('#insp').textContent, /Recording cancelled/);
+  } finally { w.close(); }
+});
+
 test('refreshing proof goals shows activity and disables competing checks', async () => {
   const snapshot=projectNotebook();
   snapshot.preview.freshness = {status: 'checking'};
@@ -6941,18 +7382,27 @@ test('refreshing proof goals shows activity and disables competing checks', asyn
   const d=w.document, settle=()=>new Promise(r=>setTimeout(r,30));
   try {
     d.querySelector('#insp [data-act="goal"]').click(); await settle();
-    d.querySelector('#insp [data-act="goal"]').click(); await settle();
+    d.querySelector('#insp [data-act="goal"]').click();
+    assert.equal(d.querySelector('#insp .goal-progress').textContent, 'Refreshing…');
+    await settle();
+    const progress = d.querySelector('#insp .goal-heading .goal-progress');
+    assert.equal(progress.textContent, 'Refreshing…');
+    assert.ok(progress.querySelector('.check-progress-indicator'));
     assert.match(d.querySelector('#run-activity .proof-progress-title').textContent,/Refreshing proof goals/);
     assert.equal(d.getElementById('live-status').hidden, true);
-    assert.match(d.getElementById('freshness-detail').textContent, /Checking freshness/);
+    assert.match(d.getElementById('freshness-detail').textContent, /Comparing inputs/);
     assert.equal(d.getElementById('freshness-detail').hidden, false);
     assert.match(d.querySelector('#run-activity .proof-progress-stage').textContent,/Recording saved tactic goals/);
     assert.equal(d.querySelector('#insp [data-act="check-through"]').disabled,true);
     assert.equal(d.getElementById('check-project').disabled,true);
+    assert.equal(d.getElementById('check-project').hasAttribute('aria-busy'),false);
+    assert.equal(d.querySelector('#insp [data-act="check-through"]').hasAttribute('aria-busy'),false);
     assert.equal(d.querySelector('#insp [data-act="goal"]'),null);
     assert.ok(d.querySelector('#run-activity .proof-progress [data-act="goal-cancel"]'));
     trace = goalTrace(snapshot.sha256, {id: 'refreshing'});
     await pollProof();
+    assert.equal(d.querySelector('#insp .goal-progress'), null);
+    assert.ok(d.querySelector('#insp [data-refresh]'));
     assert.equal(d.getElementById('live-status').hidden, false);
     assert.equal(d.getElementById('freshness-detail').hidden, true);
   } finally {w.close();}
@@ -7098,6 +7548,7 @@ test('proof progress stays in the header across Notebook, Source and Explore', a
   try {
     const d=w.document;
     d.querySelector('#insp [data-act="goal"]').click();await new Promise(r=>setTimeout(r,30));
+    assert.equal(d.querySelector('#insp .goal-progress').textContent, 'Recording…');
     for(const mode of ['doc','source','graph']) {
       d.querySelector(`[data-mode="${mode}"]`).click();
       assert.equal(d.getElementById('run-activity').hidden,false);
@@ -7144,7 +7595,7 @@ test('inference bars follow distinct goal identities and select the recorded bra
 
 test('proof steps show the full tactic and compact recording details without folds', async () => {
   const snapshot=projectNotebook();
-  const trace=goalTrace(snapshot.sha256);
+  const trace=goalTrace(snapshot.sha256, {saved:true});
   trace.nodes[0].text='exact AIFSafety.Cells.Bin3.Slab100.drift_in_mesh';
   const w=await renderSnapshot(snapshot,{onProof:()=>trace});
   try {
@@ -7157,7 +7608,8 @@ test('proof steps show the full tactic and compact recording details without fol
     assert.equal(step.querySelector('.source-link').getAttribute('href'),'#source-L13');
     assert.equal(d.querySelector('[data-act="goal-picker"] option:checked').textContent,'Step 1 of 3 · exact');
     assert.equal(step.querySelector('.goal-full-tactic code').textContent,trace.nodes[0].text);
-    assert.equal(d.querySelector('.goal-recording').textContent,'Recorded from a captured snapshot with Lean 4.35.0');
+    assert.equal(d.querySelector('#insp .goal-recording, #insp .goal-note'), null);
+    assert.match(d.querySelector('#help-proof-goals[hidden]').textContent, /Recorded from a captured snapshot with Lean 4\.35\.0/);
     const tactic=step.querySelector('.goal-full-tactic');tactic.focus();
     await w.glitnirPoll();
     const refreshed=d.querySelector('.goal-full-tactic');
@@ -7182,9 +7634,105 @@ test('Claim graph opens proof steps for the selected local claim without startin
     assert.equal(d.activeElement, d.querySelector('[data-act="explore-derivation"]'));
     assert.ok(!messages.some(message => message.path === '/api/proof/start'));
     d.querySelector('[data-act="explore-graph"]').click();
-    assert.equal(d.querySelector('[data-act="graph-detail-picker"]').value, 'local:Demo.floor');
+    assert.equal(d.querySelector('.proof-node.chosen').dataset.graphId, 'local:Demo.floor');
     d.querySelector('.proof-node[data-kind="imported"]').dispatchEvent(new w.MouseEvent('click', {bubbles: true}));
     assert.equal(d.querySelector('#graph-detail [data-act="graph-proof-steps"]'), null);
+  } finally { w.close(); }
+});
+
+test('View proof steps reads a saved recording, waits for comparison and reuses it across views', async () => {
+  const snapshot = projectNotebook();
+  const saved = goalTrace(snapshot.sha256, {saved:true});
+  const requests = [];
+  const w = await renderSnapshot(snapshot, {onProof: message => {
+    requests.push([message.method, message.path]);
+    return requests.length === 1 ? {...saved, nodes:[], freshness:{status:'checking'}, wait_for_update:true} : saved;
+  }});
+  try {
+    const d = w.document;
+    d.querySelector('[data-mode=graph]').click();
+    const view = () => d.querySelector('#graph-detail [data-act=graph-proof-steps]').click();
+    view();
+    assert.match(d.querySelector('.derivation-view').textContent, /Opening saved proof steps/);
+    await new Promise(resolve => setTimeout(resolve, 70));
+    assert.deepEqual(requests, [['GET','/api/proof/trace'], ['GET','/api/proof/trace?wait=1']]);
+    assert.equal(d.activeElement, d.querySelector('[data-act=explore-derivation]'));
+    assert.match(d.querySelector('.derivation-step-list').textContent, /unfold k/);
+    assert.equal(d.querySelector('.derivation-view [data-act=goal]').dataset.refresh, 'true');
+    d.querySelector('[data-act=derivation-layout][data-id=tree]').click();
+    assert.ok(d.querySelector('.derivation-tree'));
+    d.querySelector('[data-act=explore-graph]').click();
+    view();
+    assert.ok(d.querySelector('.derivation-tree'));
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.equal(requests.length, 2);
+    d.querySelector('.derivation-view [data-act=goal]').click();
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.deepEqual(requests.at(-1), ['POST','/api/proof/start'], 'Refresh is still explicit');
+  } finally { w.close(); }
+});
+
+test('View proof steps never records missing or stale goals until explicitly requested', async () => {
+  const snapshot = projectNotebook();
+  for (const [trace, expected] of [
+    [{status:'idle', nodes:[]}, /No saved proof steps/],
+    [goalTrace(snapshot.sha256, {saved:true, freshness:{status:'stale', reason:'recorder_changed'}}), /stale/],
+    [goalTrace('b'.repeat(64), {saved:true}), /saved source changed/],
+  ]) {
+    const requests = [];
+    const w = await renderSnapshot(snapshot, {onProof: message => {
+      requests.push(message.path);
+      return message.path === '/api/proof/start' ? goalTrace(snapshot.sha256) : trace;
+    }});
+    try {
+      const d = w.document;
+      d.querySelector('[data-mode=graph]').click();
+      d.querySelector('#graph-detail [data-act=graph-proof-steps]').click();
+      await new Promise(resolve => setTimeout(resolve, 30));
+      assert.deepEqual(requests, ['/api/proof/trace']);
+      assert.match(d.querySelector('.derivation-view').textContent, expected);
+      assert.equal(d.querySelector('.derivation-view .goal-results'), null);
+      const action = d.querySelector('.derivation-view [data-act=goal]');
+      if (trace.status === 'idle') assert.equal(action.textContent, 'Record proof steps');
+      action.click();
+      await new Promise(resolve => setTimeout(resolve, 30));
+      assert.deepEqual(requests, ['/api/proof/trace', '/api/proof/trace', '/api/proof/start']);
+      assert.ok(d.querySelector('.derivation-step-list'));
+    } finally { w.close(); }
+  }
+});
+
+test('View proof steps can read during a check or inspection but cannot record', async () => {
+  for (const job of ['check', 'inspection']) {
+    const snapshot = projectNotebook();
+    snapshot.preview[job] = {status:'running', source_sha256:snapshot.sha256, message:'In progress'};
+    const requests = [];
+    const w = await renderSnapshot(snapshot, {onProof: message => {
+      requests.push(message.path);
+      return goalTrace(snapshot.sha256, {saved:true});
+    }});
+    try {
+      const d = w.document;
+      d.querySelector('[data-mode=graph]').click();
+      d.querySelector('#graph-detail [data-act=graph-proof-steps]').click();
+      await new Promise(resolve => setTimeout(resolve, 30));
+      assert.deepEqual(requests, ['/api/proof/trace']);
+      assert.ok(d.querySelector('.derivation-step-list'));
+      assert.ok(d.querySelector('.derivation-view [data-act=goal]').disabled);
+    } finally { w.close(); }
+  }
+});
+
+test('View proof steps explains unsaved edits instead of requesting the saved trace', async () => {
+  const requests = [];
+  const w = await renderSnapshot(projectNotebook(), {onProof: message => requests.push(message.path)});
+  try {
+    const d = w.document;
+    d.querySelector('[data-mode=graph]').click();
+    d.body.classList.add('unsaved-lean');
+    d.querySelector('#graph-detail [data-act=graph-proof-steps]').click();
+    assert.match(d.querySelector('.derivation-view').textContent, /Save.*edits/);
+    assert.deepEqual(requests, []);
   } finally { w.close(); }
 });
 
@@ -7414,7 +7962,7 @@ test('Explore derivation refines a scoped wrapper and keeps backtracking tactics
       picker.dispatchEvent(new w.Event('change', {bubbles: true}));
       assert.match(d.querySelector('.derivation-view').textContent, /No tactics were captured/);
       d.querySelector('[data-act="explore-graph"]').click();
-      assert.equal(d.querySelector('[data-act="graph-detail-picker"]').value, 'local:Demo.floor');
+      assert.equal(d.querySelector('.proof-node.chosen').dataset.graphId, 'local:Demo.floor');
     } finally { w.close(); }
   }
 });
@@ -7458,7 +8006,7 @@ test('Explore discovers a named theorem and inspects its derivation before any c
   w.HTMLElement.prototype.scrollIntoView = () => {};
   try {
     d.querySelector('[data-mode="graph"]').click();
-    assert.equal(d.querySelector('[data-act="graph-detail-picker"]').value, 'local:Demo.k_pos');
+    assert.equal(d.querySelector('.proof-node.chosen').dataset.graphId, 'local:Demo.k_pos');
     assert.match(d.querySelector('#graph-detail').textContent, /No saved result/);
     assert.equal(d.querySelectorAll('.proof-node').length, 1);
     assert.doesNotMatch(w.glitnirWorkbench.proofGraphHTML(snapshot, {staticPage: true}), /Demo\.k_pos/);
@@ -7509,9 +8057,7 @@ test('Forseti Hoare proof keeps both clickable premises above the conclusion', a
   const d = w.document;
   try {
     d.querySelector('[data-mode="graph"]').click();
-    const picker = d.querySelector('[data-act="graph-detail-picker"]');
-    picker.value = 'local:Demo.whole';
-    picker.dispatchEvent(new w.Event('change', {bubbles: true}));
+    chooseClaim(d, 'local:Demo.whole');
     const tab = d.querySelector('[data-act="explore-hoare"]');
     assert.equal(tab.hidden, false);
     tab.click();
@@ -7531,7 +8077,7 @@ test('Forseti Hoare proof keeps both clickable premises above the conclusion', a
     await w.glitnirPoll();
     assert.match(d.getElementById('hoare-details').textContent, /theorem floor/);
     d.querySelector('[data-act="explore-graph"]').click();
-    assert.equal(d.querySelector('[data-act="graph-detail-picker"]').value, 'local:Demo.whole');
+    assert.equal(d.querySelector('.proof-node.chosen').dataset.graphId, 'local:Demo.whole');
     tab.click();
     tab.focus();
     delete snapshot.hoare_proofs['Demo.whole'];
@@ -7553,9 +8099,7 @@ test('Hoare circuit substitution renders an equivalence as a clickable premise',
   const d = w.document;
   try {
     d.querySelector('[data-mode="graph"]').click();
-    const picker = d.querySelector('[data-act="graph-detail-picker"]');
-    picker.value = 'local:Demo.transferred';
-    picker.dispatchEvent(new w.Event('change', {bubbles: true}));
+    chooseClaim(d, 'local:Demo.transferred');
     d.querySelector('[data-act="explore-hoare"]').click();
     assert.equal(d.querySelector('.hoare-rule').textContent, 'Circuit substitution');
     const premise = name => d.querySelector(`.hoare-premises [data-id="${name}"]`);
@@ -7758,6 +8302,9 @@ test('offline reading links matched branch goals to claims and source, omitting 
     const page = await exported('export-goals');
     assert.ok(page.querySelector('.export-outline a[href="#cell-Demo.k_pos"]'));
     assert.ok(page.querySelector('details .snapshot'));
+    assert.match(page.querySelector('.export-review').textContent,/1 admitted/);
+    assert.ok(page.querySelector('.export-review a[href="#cell-Demo.floor"]'));
+    assert.doesNotMatch(page.querySelector('.export-review').textContent,/Protected/);
     assert.ok(page.querySelector('#derivation .export-branch details a[href="#source-L14"]'));
     assert.match(page.querySelector('#derivation').textContent, /⊢ <script>unsafe/);
     assert.equal(page.querySelector('script'), null);
@@ -7837,11 +8384,14 @@ test('linked graph keeps stale and legacy claims distinct and respects keyboard 
     trigger.focus();
     trigger.click();
     assert.equal(d.activeElement.dataset.act, 'graph-expand');
-    d.querySelector('[data-act="graph-detail-picker"]').focus();
+    d.querySelector('.graph-search input').focus();
     finish({json: linked});
     await new Promise(resolve => setTimeout(resolve, 50));
-    assert.equal(d.activeElement.dataset.act, 'graph-detail-picker');
+    assert.equal(d.activeElement, d.querySelector('.graph-search input'));
     assert.match(d.querySelector('#graph-detail').textContent, /out of date/);
+    const stale = d.querySelector('.proof-node[data-graph-id="import:ThreeState:settled"]');
+    assert.equal(stale.querySelector('.proof-node-meta').textContent, 'ThreeState.lean');
+    assert.equal(stale.querySelector('.proof-node-inputs').textContent, 'Out of date');
     select('first');
     assert.equal(d.querySelector('[data-act="graph-expand"]'), null);
     assert.match(d.querySelector('#graph-detail').textContent, /Open notebook.*aren’t available/s);
@@ -7943,6 +8493,7 @@ test('Explore shows project impact, keeps it out of export and restores the orig
       requests.push(body);
       if (body.action === 'recheck') return null;
       return {token:'test', direct:1, indirect:1, partial:true, edges:[[0,1],[1,2]],
+        prerequisites:{token:'up',direct:0,indirect:0,edges:[],nodes:[{name:'base',distance:0,file:'base.lean',line:1}] },
         nodes:['base','middle','result'].map((name,distance)=>({name,distance,file:name+'.lean',line:1,changed:distance===2}))};
     };
     d.querySelector('[data-mode="graph"]').click();
@@ -7957,13 +8508,21 @@ test('Explore shows project impact, keeps it out of export and restores the orig
     assert.match(d.querySelector('.impact-summary').textContent,/1 direct.*1 indirect.*Partial/s);
     assert.equal(d.querySelectorAll('.impact-direct').length,1);
     assert.equal(d.querySelectorAll('.impact-indirect').length,1);
+    act('impact-direction').click();
+    assert.equal(d.activeElement.textContent, 'Prerequisites');
+    assert.equal(d.activeElement.getAttribute('aria-pressed'), 'true');
+    assert.match(d.querySelector('#graph-view').textContent,/toward the starting theorem/);
+    assert.equal(act('impact-recheck'),null);
+    act('impact-direction').click();
     act('impact-recheck').click();
     await new Promise(resolve=>setTimeout(resolve,20));
     assert.deepEqual({...requests.at(-1)}, {action:'recheck',token:'test'});
     assert.doesNotMatch(w.glitnirWorkbench.proofGraphHTML(w.glitnirWorkbench.UI.data,{staticPage:true}), /impact-summary|project-search|result.lean/);
-    act('impact-back').click();
+    assert.equal(act('impact-back'),null);
+    act('graph-full').focus();
+    act('graph-full').click();
     assert.equal(d.querySelector('.proof-node.chosen').dataset.graphId,before);
-    assert.equal(d.activeElement,act('project-impact'));
+    assert.equal(d.activeElement,act('graph-full'));
     act('project-search').click();
     await new Promise(resolve=>setTimeout(resolve,30));
     assert.ok(d.querySelector('.impact-summary'));
@@ -8046,6 +8605,13 @@ test('Changes opens saved impact and returns to the expanded comparison without 
     await tick();
     assert.match(card.textContent, /Notebook changed/);
     w.glitnirWorkbench.UI.data.sha256 = 'a'.repeat(64);
+    button.click();
+    d.dispatchEvent(new w.Event('glitnir-records-changed'));
+    resume(map);
+    await tick();
+    assert.equal(dialog.open, true);
+    assert.equal(d.querySelector('.impact-summary'), null);
+    assert.match(card.textContent, /Saved checks changed/);
     button.click();
     dialog.close();
     resume(map);
@@ -8587,10 +9153,15 @@ test('Review keeps expanded Lean results on the selected claim through evidence 
   } finally { w.close(); }
 });
 
+function connectGimle(w) {
+  w.dispatchEvent(new w.MessageEvent('message',{data:{type:'gimleConnected',login:'reader'}}));
+}
+
 test('Odin shows separate worker attempts without changing Review and drops details on disconnect', async () => {
   const current = projectNotebook();
   const w = await renderSnapshot(current), d = w.document;
   try {
+    connectGimle(w);
     w.glitnirHost.reviewPoint = async () => ({current, pins:[], reviewed:[]});
     const calls = [];
     w.glitnirHost.odinRun = async action => {
@@ -8635,6 +9206,7 @@ test('Odin shows separate worker attempts without changing Review and drops deta
 test('completed Odin trials use the saved digest and keep run details collapsed',async()=>{
   const current=projectNotebook(), w=await renderSnapshot(current), d=w.document;
   try {
+    connectGimle(w);
     w.glitnirHost.reviewPoint=async()=>({current,pins:[],reviewed:[]});
     const calls=[];
     w.glitnirHost.odinRun=async action=>{
@@ -8668,6 +9240,7 @@ test('completed Odin trials use the saved digest and keep run details collapsed'
 test('Odin keeps the expanded check when another agent finishes and handles disconnect during refresh', async () => {
   const current=projectNotebook(), w=await renderSnapshot(current), d=w.document;
   try {
+    connectGimle(w);
     w.glitnirHost.reviewPoint=async()=>({current,pins:[],reviewed:[]});
     const result={id:'12345678',origin:'https://api.gimlelabs.com',login:'reader',theorem:'foo',
       proposition:'True',state:'completed',readAt:Date.now(),attempts:[
@@ -8703,6 +9276,7 @@ test('Odin keeps the expanded check when another agent finishes and handles disc
 test('Ask Odin previews locally and requests agent selection without typed names', async () => {
   const current=projectNotebook(), w=await renderSnapshot(current), d=w.document;
   try {
+    connectGimle(w);
     w.glitnirHost.reviewPoint=async()=>({current,pins:[],reviewed:[]});
     const calls=[];
     w.glitnirHost.odinRun=async action=>{
@@ -8742,6 +9316,7 @@ test('Ask Odin previews locally and requests agent selection without typed names
 test('Odin proof review shows the exact edit, blocks regressions and only sends a host token to apply',async()=>{
   const current=projectNotebook(),w=await renderSnapshot(current),d=w.document;
   try {
+    connectGimle(w);
     w.glitnirHost.reviewPoint=async()=>({current,pins:[],reviewed:[]});
     const calls=[];
     let blocked=true,finish;
@@ -8791,6 +9366,7 @@ test('Odin proof review shows the exact edit, blocks regressions and only sends 
 test('Lake proof controls require a matching source and show the verified helper',async()=>{
   const current=projectNotebook(),w=await renderSnapshot(current),d=w.document;
   try {
+    connectGimle(w);
     w.glitnirHost.reviewPoint=async()=>({current,pins:[],reviewed:[]});
     w.glitnirHost.odinRun=async action=>action.kind==='review' ? {
       declaration:'theorem foo (a b : Nat) :\n  a + b = b + a := by',line:4,replacement:'  exact helper a b',
@@ -8818,6 +9394,7 @@ test('Lake proof controls require a matching source and show the verified helper
 test('cancel only a pending review, retry and show the verified saved result',async()=>{
   const current=projectNotebook(),w=await renderSnapshot(current),d=w.document;
   try {
+    connectGimle(w);
     let late,finish,attempt=0;
     w.glitnirHost.reviewPoint=async()=>({current,pins:[],reviewed:[]});
     w.glitnirHost.odinRun=async (action,progress)=>{
@@ -8844,6 +9421,11 @@ test('cancel only a pending review, retry and show the verified saved result',as
     await click('[data-mode=review]');
     await click('[data-odin-open]');
     await click('[data-review-proof]');
+    let completeRead;
+    const read = w.glitnirHost.reviewPoint;
+    w.glitnirHost.reviewPoint = () => new Promise(resolve => { completeRead = resolve; });
+    w.glitnirWorkbench.UI.data.preview.freshness = {status:'checking'};
+    w.glitnirWorkbench.renderReview(true);
     await click('[data-proof=cancel]');
     const panel=d.querySelector('.odin-run');
     assert.equal(panel.querySelector("[data-proof=cancel]"),null);
@@ -8851,10 +9433,925 @@ test('cancel only a pending review, retry and show the verified saved result',as
     await new Promise(resolve=>setTimeout(resolve,45));
     assert.match(panel.textContent,/Review cancelled/);
     assert.equal(panel.querySelector('[data-proof=apply]'),null);
+    w.glitnirHost.reviewPoint = read;
+    completeRead(await read());
+    await new Promise(resolve=>setTimeout(resolve,30));
     await click('[data-proof=review]');
     assert.equal(panel.querySelector('[data-proof=cancel]'),null);
+    w.glitnirHost.reviewPoint = () => new Promise(resolve => { completeRead = resolve; });
+    w.glitnirWorkbench.UI.data.preview.freshness = {status:'unknown'};
+    w.glitnirWorkbench.renderReview(true);
+    assert.equal(d.querySelector('[data-proof=apply]').disabled, true);
+    w.glitnirHost.reviewPoint = read;
+    completeRead(await read());
+    await new Promise(resolve=>setTimeout(resolve,30));
+    assert.equal(d.querySelector('[data-proof=apply]').disabled, false);
     await click('[data-proof=apply]');
     assert.match(d.querySelector('.odin-run').textContent,/263 claims checked.*1 admission removed.*1 protected theorem preserved/);
     assert.ok(d.querySelector('[data-proof=undo]'));
   } finally {w.close();}
+});
+
+test('Ask Odin Lake requires explicit file sharing and keeps source out of the action',async()=>{
+  const current=projectNotebook(),w=await renderSnapshot(current),d=w.document,calls=[];
+  try {
+    connectGimle(w);
+    w.glitnirHost.reviewPoint=async()=>({current,pins:[],reviewed:[]});
+    w.glitnirHost.odinRun=async a=>{
+      calls.push(a);
+      return a.kind==='preview'?{theorem:'foo',proposition:'oddSum 1 = 1',requiresLake:true,
+        lake:{path:'OddSums.lean',bytes:63299,manifest:'a'.repeat(64),token:'bind'}}:null;
+    };
+    const click=async selector=>{d.querySelector(selector).click();await new Promise(r=>setTimeout(r,40));};
+    await click('[data-mode=review]');await click('[data-ask]');
+    assert.match(d.querySelector('.odin-draft').textContent,/OddSums.lean/);
+    assert.equal(d.querySelector('[data-lake-context]'),null);
+    assert.ok(d.querySelector('[data-share-lake]').getAttribute('aria-describedby'));
+    assert.ok(d.querySelector('[data-send-ask]').disabled);
+    await click('[data-share-lake]');await click('[data-send-ask]');
+    assert.equal(calls[1].lakeToken,'bind');
+    assert.equal(calls[1].source,undefined);
+  }finally{w.close();}
+});
+
+test('Proof queue keeps local gaps separate from saved run links and resumes only on click',async()=>{
+  const current=projectNotebook(),w=await renderSnapshot(current),d=w.document;
+  try {
+    connectGimle(w);
+    const calls=[];
+    w.glitnirHost.reviewPoint=async()=>({current,pins:[],hasRuns:true});
+    w.glitnirHost.odinRun=async action=>{
+      calls.push(action);
+      if(action.kind==='history') return [{id:'reference',theorem:'Demo.floor',at:1}];
+      return {id:'reference',theorem:'Demo.floor',readAt:1,state:'completed',attempts:[]};
+    };
+    const click=async selector=>{
+      d.querySelector(selector).click();
+      await new Promise(resolve=>setTimeout(resolve,45));
+    };
+    await click('[data-mode=review]');
+    await click('.proof-queue summary');
+    assert.match(d.querySelector('.proof-queue [data-claim]').textContent,/Demo.floor/);
+    assert.equal(calls.length,0);
+    await click('[data-history]');
+    assert.equal(calls.shift().kind,'history');
+    w.glitnirWorkbench.renderReview(true);
+    await new Promise(resolve=>setTimeout(resolve,45));
+    assert.ok(d.querySelector('.proof-queue').open);
+    w.dispatchEvent(new w.MessageEvent('message',{data:{type:'odinDisconnected'}}));
+    assert.equal(d.querySelector('[data-resume]'),null);
+    connectGimle(w);
+    await click('[data-history]');
+    assert.equal(calls.shift().kind,'history');
+    await click('[data-resume]');
+    assert.equal(calls[0].kind,'resume');
+    assert.equal(calls[0].id,'reference');
+    assert.match(d.querySelector('.odin-run').textContent,/Demo.floor/);
+  } finally {w.close();}
+});
+
+test('queue only prepares independent assignments and sends the saved plan for revalidation',async()=>{
+  const current=projectNotebook(),w=await renderSnapshot(current),d=w.document;
+  try {
+    connectGimle(w);
+    let ready=false;
+    const calls=[];
+    w.glitnirHost.reviewPoint=async()=>({current,pins:[],planToken:'evidence',plan:[
+      {name:'Demo.floor',ready,waiting:ready?[]:['Demo.k_pos'],unblocks:0}]});
+    let phase;
+    w.glitnirHost.odinRun=async (action,progress)=>{
+      if (action.kind==='ask') {
+        progress?.('Checking saved proof dependencies before sending');
+        phase=d.querySelector('.odin-run').textContent;
+      }
+      calls.push(action);
+      return action.kind==='preview'?{theorem:'Demo.floor',proposition:'True'}:null;
+    };
+    const click=async selector=>{
+      d.querySelector(selector).click();
+      await new Promise(resolve=>setTimeout(resolve,45));
+    };
+    await click('[data-mode=review]');
+    await click('.proof-queue summary');
+    assert.match(d.querySelector('.proof-queue').textContent,/Waiting for Demo.k_pos/);
+    assert.equal(d.querySelector('[data-assign]'),null);
+    ready=true;
+    await click('[data-plan-refresh]');
+    await click('[data-assign]');
+    assert.equal(calls.length,1);
+    await click('[data-send-ask]');
+    assert.equal(calls[1].planToken,'evidence');
+    assert.match(phase,/Checking saved proof dependencies/);
+  } finally {w.close();}
+});
+
+test('only an explicit review export includes protected theorem labels',async()=>{
+  const current=projectNotebook(),w=await renderSnapshot(current,{katex:true}),d=w.document;
+  try {
+    let html;
+    w.glitnirHost.saveHTML=async value=>{html=value;};
+    w.glitnirHost.reviewPoint=async()=>({current,pins:[{name:'Demo.k_pos',typeHash:'private-hash'}]});
+    d.querySelector('[data-mode=review]').click();
+    await new Promise(resolve=>setTimeout(resolve,50));
+    await d.querySelector('[data-export-review]').onclick();
+    const page=new JSDOM(html).window.document;
+    assert.match(page.querySelector('.export-review a[href="#cell-Demo.k_pos"]').parentElement.textContent,/Protected/);
+    assert.doesNotMatch(html,/private-hash/);
+    html=null;
+    w.glitnirHost.prepareHTMLExport=async()=>{
+      w.glitnirHost.reviewPoint=async()=>({current,pins:[],token:'changed'});
+      return {saved:true,siblings:[]};
+    };
+    await d.querySelector('[data-export-review]').onclick();
+    assert.equal(html,null);
+    await d.querySelector('#export-html').onclick();
+    assert.doesNotMatch(new JSDOM(html).window.document.querySelector('.export-review').textContent,/Protected/);
+  } finally {w.close();}
+});
+
+test('offline summary surfaces missing protections and counts stale and skipped records separately',async()=>{
+  const w=await renderSnapshot(projectNotebook(),{katex:true});
+  try {
+    const report=async results=>{
+      const html=await w.glitnirExport({content:w.document.createElement('div'),css:'',results,review:{pins:[{name:'deletedSecret'}]}});
+      assert.doesNotMatch(html,/deletedSecret/);
+      return new JSDOM(html).window.document.querySelector('.export-review summary').textContent;
+    };
+    assert.match(await report([]),/1 protected statement missing/);
+    assert.match(await report([{name:'old',status:'checked',current:false},{name:'skip',status:'admitted',not_rechecked:true}]),
+      /1 outdated.*1 skipped/);
+  } finally {w.close();}
+});
+
+test('research goal resumes the relevant gap and leaves proof submission explicit',async()=>{
+  const current=projectNotebook(),w=await renderSnapshot(current),d=w.document;
+  try {
+    let goal,reads=0;
+    current.project_claims[1].type_sha256='a'.repeat(64);
+    const calls=[];
+    w.glitnirHost.reviewPoint=async(action,token,name)=>{
+      if(action==='goal') {
+        w.glitnirWorkbench.UI.data.project_claims[0].current=false;
+        w.glitnirWorkbench.renderReview(true);
+        await new Promise(resolve=>setTimeout(resolve,10));
+        goal={name,next:'Demo.floor',state:'open'};
+      }
+      if(action==='clearGoal') goal=null;
+      if(action==='read' && goal && ++reads===1){
+        w.glitnirWorkbench.UI.data.project_claims[0].current=true;
+        w.glitnirWorkbench.renderReview(true);
+        await new Promise(resolve=>setTimeout(resolve,10));
+      }
+      return {current,token:'point',pins:[],goal};
+    };
+    w.glitnirHost.odinRun=async action=>calls.push(action);
+    const click=async selector=>{
+      d.querySelector(selector).click();
+      await new Promise(resolve=>setTimeout(resolve,50));
+    };
+    await click('[data-mode=review]');
+    await click('[data-set-goal]');
+    assert.ok(d.querySelector('.research-goal'));
+    assert.ok(reads>=2);
+    await click('[data-mode=source]');
+    await click('[data-mode=review]');
+    assert.match(d.querySelector('.research-goal').textContent,/Demo.floor/);
+    await click('[data-next-proof]');
+    assert.equal(d.querySelector('#review-tab article h2').textContent,'Demo.floor');
+    assert.equal(calls.length,0);
+    await click('[data-clear-goal]');
+    assert.equal(d.querySelector('.research-goal'),null);
+  } finally {w.close();}
+});
+
+test('goal milestone separates successful replay from project freshness and real regressions', async()=>{
+  for (const state of ['unverified','checked','blocked']) {
+    const current=projectNotebook(), name='Demo.k_pos', typeHash='c'.repeat(64);
+    Object.assign(current.project_claims[0],{current:state==='unverified'?null:true,type_sha256:typeHash});
+    current.preview.check={status:'checked_snapshot',source_sha256:current.sha256};
+    const w=await renderSnapshot(current),d=w.document;
+    try {
+      w.glitnirHost.reviewPoint=async()=>({current,token:'point',pins:[{name:state==='blocked'?'Demo.floor':name,typeHash}],goal:{state,name,other:1}});
+      d.querySelector('[data-mode=review]').click();
+      await new Promise(resolve=>setTimeout(resolve,60));
+      const goal=d.querySelector('.research-goal');
+      assert.equal(Boolean(goal.querySelector('.research-milestone')),state!=='blocked');
+      assert.equal(Boolean(goal.querySelector('.goal-freshness')),state==='unverified');
+      assert.equal(d.querySelector('.risk').hidden,state!=='blocked');
+      assert.ok(d.querySelector('details.review-options [data-save]'));
+      assert.ok(d.querySelector('details.review-options [data-export-review]'));
+    } finally {w.close();}
+  }
+});
+
+test('export groups shared freshness once and retains mixed exceptions',async()=>{
+  const w=await renderSnapshot(projectNotebook(),{katex:true});
+  try {
+    const report=async current=>{
+      const results=[{name:'A',current,status:'checked',axioms:[]},{name:'B',current:null,status:'admitted',axioms:[{name:'sorryAx'}]}];
+      const html=await w.glitnirExport({content:w.document.createElement('div'),css:'',results});
+      return new JSDOM(html).window.document.querySelector('.export-review');
+    };
+    const shared=await report(null);
+    assert.equal(shared.querySelectorAll('summary .proof-count').length,2);
+    assert.match(shared.querySelector('p').textContent,/Inputs unverified/);
+    assert.doesNotMatch(shared.querySelector('ol').textContent,/Inputs unverified/);
+    assert.match(shared.querySelector('li').textContent,/B.*Depends on sorry/);
+    const mixed=await report(true);
+    assert.match(mixed.querySelector('li').textContent,/Inputs unverified/);
+    assert.doesNotMatch(mixed.querySelector('li:last-child').textContent,/Inputs unverified/);
+  } finally {w.close();}
+});
+
+test('goal milestone refresh keeps keyboard focus and announces changes to input verification',async()=>{
+  const current=projectNotebook(), w=await renderSnapshot(current),d=w.document;
+  try {
+    let state='checked';
+    w.glitnirHost.reviewPoint=async()=>({current,token:'point',pins:[],goal:{state,name:'Demo.k_pos'}});
+    d.querySelector('[data-mode=review]').click();
+    await new Promise(resolve=>setTimeout(resolve,60));
+    d.querySelector('.review-options').open=true;
+    d.querySelector('[data-save]').focus();
+    state='unverified';
+    w.glitnirWorkbench.UI.data.preview.freshness={status:'checking'};
+    w.glitnirWorkbench.renderReview(true);
+    await new Promise(resolve=>setTimeout(resolve,60));
+    assert.ok(d.querySelector('.goal-freshness'));
+    assert.equal(d.activeElement,d.querySelector('[data-save]'));
+    assert.match(d.querySelector('.goal-announcement').textContent,/saved proof.*unverified/i);
+    await d.querySelector('[data-save]').onclick();
+    assert.equal(d.activeElement,d.querySelector('[data-save]'));
+  } finally {w.close();}
+});
+
+test('export groups missing freshness and flags checked assumptions before expanding',async()=>{
+  const w=await renderSnapshot(projectNotebook(),{katex:true});
+  try {
+    const results=[{name:'A',status:'checked',axioms:[{name:'custom'}]}];
+    const html=await w.glitnirExport({content:w.document.createElement('div'),css:'',results});
+    const page=new JSDOM(html).window.document;
+    assert.match(page.querySelector('.export-status').textContent,/Inputs unverified/);
+    assert.match(page.querySelector('.export-review summary').textContent,/1 checked claim needs review/);
+  } finally {w.close();}
+});
+
+test('proof diagnostics distinguish the error location from the unchecked declaration', async () => {
+  const sha = 'a'.repeat(64);
+  const withheld = {from_line: 11, message: 'line 12: type mismatch'};
+  const check = {status: 'checked_snapshot', source_sha256: sha, withheld, theorems: [],
+    first_lean_error: {line: 14, column: 8, message: 'type mismatch'}};
+  const snapshot = {file: 'A.lean', sha256: sha, checking: [], check_errors: {}, claims: [], links: [], cells: [],
+    project_claims: [], project_withheld: withheld, preview: {mode: 'project', project: {kind: 'loose'}, check}};
+  const window = await renderSnapshot(snapshot);
+  try {
+    const doc = window.document;
+    assert.match(doc.getElementById('project-check').textContent, /line 14, column 8: type mismatch/);
+    assert.match(doc.getElementById('project-check').textContent, /line 11 onward/);
+    const banner = doc.querySelector('#doc > .banner');
+    assert.ok(banner.hidden);
+    doc.querySelector('[data-act="check-dismiss"]').click();
+    assert.ok(!banner.hidden);
+  } finally { window.close(); }
+  snapshot.project_withheld = {...withheld, stale: true};
+  snapshot.preview.check = {status: 'unavailable', source_sha256: sha, cancelled: true, message: 'Project check cancelled while preparing inputs.'};
+  const stopped = await renderSnapshot(snapshot);
+  try {
+    const doc = stopped.document;
+    assert.equal(doc.getElementById('project-check').textContent, 'Check cancelled');
+    const previous = doc.querySelector('#doc > details');
+    assert.equal(previous.querySelector('summary').textContent, 'Previous check');
+    assert.equal(previous.open, false);
+    assert.match(previous.textContent, /type mismatch/);
+    assert.doesNotMatch(doc.getElementById('banner-text').textContent, /could not run|stopped before/);
+  } finally { stopped.close(); }
+});
+
+test('Open Odin lists account runs, verification and an optional link without changing the saved verdict', async () => {
+  const current = projectNotebook(), w = await renderSnapshot(current), d = w.document;
+  try {
+    connectGimle(w);
+    w.glitnirHost.reviewPoint = async () => ({current, pins:[], reviewed:[]});
+    const calls = [];
+    w.glitnirHost.odinRun = async action => {
+      calls.push(action);
+      if (action === 'disconnect') return null;
+      if (action?.kind === 'central') return {id:action.id, fromDirectory:true, theorem:'sum', state:'queued', attempts:[], readAt:Date.now()};
+      return {login:'reader', pool:'offline', runs:action === 'runs' ? [] :
+        [{id:'12345678',at:123000,theorem:'sum',status:'verified'},{id:'abcdef12',at:null,theorem:'other',status:'checking'}]};
+    };
+    const click=async selector=>{d.querySelector(selector).click();await new Promise(r=>setTimeout(r,30));};
+    await click('[data-mode=review]');
+    await click('[data-odin-open]');
+    const panel=d.querySelector('.odin-run');
+    assert.match(panel.textContent,/My runs/);
+    assert.match(panel.textContent,/reader/);
+    assert.match(panel.textContent,/Worker checked/);
+    assert.match(panel.textContent,/Verification pending/);
+    assert.match(panel.textContent,/No verification worker/);
+    assert.match(panel.textContent,/Paste run link/);
+    await click('[data-central]');
+    assert.deepEqual(JSON.parse(JSON.stringify(calls[1])),{kind:'central',id:'12345678'});
+    await click('[data-odin-back]');
+    assert.match(panel.textContent,/No recent runs/);
+    await click('[data-odin-close]');
+    assert.equal(panel.textContent,'');
+  } finally {w.close();}
+});
+
+test('signed out Review keeps local tools and hides account actions until Gimle sign-in', async () => {
+  const current=projectNotebook(), w=await renderSnapshot(current), d=w.document;
+  try {
+    w.glitnirHost.reviewPoint=async()=>({current,pins:[],hasRuns:true,planToken:'plan',plan:[
+      {name:'Demo.floor',ready:true,waiting:[],unblocks:0}]});
+    const calls=[];
+    w.glitnirHost.odinRun=async action=>{calls.push(action);return {login:'reader'};};
+    const click=async selector=>{d.querySelector(selector).click();await new Promise(r=>setTimeout(r,40));};
+    await click('[data-mode=review]');
+    const hidden=()=>{
+      assert.ok(d.querySelector('[data-save]'));
+      assert.equal(d.querySelector('[data-ask],[data-history],[data-assign]'),null);
+      assert.ok(d.querySelector('[data-odin-open]').hidden);
+      assert.equal(d.querySelector('[data-gimle]').textContent,'Sign in with Gimle');
+    };
+    hidden();
+    assert.deepEqual(calls,[]);
+    await click('[data-gimle]');
+    assert.deepEqual(calls,['signIn']);
+    assert.ok(!d.querySelector('[data-odin-open]').hidden);
+    assert.ok(d.querySelector('[data-ask]'));
+    assert.ok(d.querySelector('[data-assign]'));
+    await click('[data-gimle]');
+    assert.ok(d.querySelector('a[href="https://app.gimlelabs.com/account/glitnir"]'));
+    await click('[data-gimle-disconnect]');
+    assert.deepEqual(calls,['signIn','workers','signOut']);
+    w.dispatchEvent(new w.MessageEvent('message',{data:{type:'odinDisconnected'}}));
+    hidden();
+    assert.ok(d.querySelector('.gimle-account [role=alert]').hidden);
+    connectGimle(w);
+    w.dispatchEvent(new w.MessageEvent('message',{data:{type:'odinDisconnected',expired:true}}));
+    hidden();
+    assert.match(d.querySelector('.gimle-account [role=alert]').textContent,/Sign in again/);
+  } finally {w.close();}
+});
+
+test('Gimle menu checks worker availability and links to setup only when offline',async()=>{
+  const w=await renderSnapshot(projectNotebook()), d=w.document;
+  try {
+    let state='offline';
+    connectGimle(w);
+    w.glitnirHost.odinRun=async action=>{assert.equal(action,'workers');return state;};
+    const menu=d.querySelector('[data-gimle]');
+    assert.equal(menu.closest('.gimle-account'), d.querySelector('.bar-right').lastElementChild);
+    assert.equal(d.querySelector('.gimle-options strong').textContent, 'Signed in as @reader');
+    assert.equal(d.querySelector('[data-gimle-disconnect]').textContent,'Disconnect');
+    menu.click();
+    await new Promise(resolve=>setTimeout(resolve,20));
+    const setup=d.querySelector('.gimle-options a[href*="/account/setup/verify"]');
+    assert.equal(setup.hidden,false);
+    menu.click();
+    state='ready';
+    menu.click();
+    await new Promise(resolve=>setTimeout(resolve,20));
+    assert.equal(setup.hidden,true);
+    assert.match(d.querySelector('.gimle-options').textContent,/Verification worker connected/);
+  } finally {w.close();}
+});
+
+test('open runs refresh to a worker-checked notification and stop polling after completion',async()=>{
+  const current=projectNotebook(),w=await renderSnapshot(current),d=w.document;
+  try {
+    connectGimle(w);
+    w.glitnirHost.reviewPoint=async()=>({current,pins:[],reviewed:[]});
+    const calls=[],timers=new Map();
+    const timeout=w.setTimeout.bind(w);
+    w.setTimeout=(fn,ms,...args)=>{
+      if(ms!==15000) return timeout(fn,ms,...args);
+      timers.set(-1,fn); return -1;
+    };
+    const clear=w.clearTimeout.bind(w);
+    w.clearTimeout=id=>{timers.delete(id);clear(id);};
+    w.glitnirHost.odinRun=async action=>{
+      calls.push(action);
+      if(action==='open') return {login:'reader',runs:[{id:'one',theorem:'foo',at:null,status:'checking',linked:true}]};
+      return {id:'one',theorem:'foo',readAt:1,state:'completed',attempts:[{agent:'Local',status:action==='refresh'?'checked':'queued'}]};
+    };
+    const click=async selector=>{d.querySelector(selector).click();await new Promise(r=>setTimeout(r,40));};
+    await click('[data-mode=review]');
+    await click('[data-odin-open]');
+    assert.match(d.querySelector('[data-central]').textContent,/Opened here/);
+    let resolve;
+    const run=w.glitnirHost.odinRun;
+    w.glitnirHost.odinRun=()=>new Promise(r=>{resolve=r;});
+    const pending=timers.get(-1)();
+    assert.ok(d.querySelector('[data-central]').disabled);
+    resolve({refreshUnavailable:true});
+    await pending;
+    assert.match(d.querySelector('.odin-run').textContent,/Showing last results/);
+    assert.ok(d.querySelector('[data-central]').disabled);
+    assert.ok(!d.querySelector('[data-odin-refresh]').disabled);
+    w.glitnirHost.odinRun=async action=>run(action==='runs'?'open':action);
+    await click('[data-odin-refresh]');
+    await click('[data-central]');
+    assert.equal(timers.size,1);
+    const tick=timers.get(-1);
+    timers.clear();
+    await tick();
+    await new Promise(r=>setTimeout(r,30));
+    assert.equal(calls.at(-1),'refresh');
+    assert.match(d.querySelector('[data-odin-notice]').textContent,/foo.*Worker checked/);
+    assert.equal(timers.size,0);
+    w.dispatchEvent(new w.MessageEvent('message',{data:{type:'odinDisconnected'}}));
+    assert.equal(d.querySelector('[data-odin-notice]').textContent,'');
+  } finally {w.close();}
+});
+
+test('Review reports one stale claim and announces a checked proof for a matching theorem',async()=>{
+  const current=projectNotebook({current:false}), w=await renderSnapshot(current), d=w.document;
+  try {
+    connectGimle(w);
+    w.glitnirHost.reviewPoint=async()=>({current,pins:[],reviewed:[]});
+    w.glitnirHost.odinRun=async action=>({id:'run',theorem:'Demo.floor',readAt:1,state:'completed',
+      attempts:[{agent:'Local',status:action==='refresh'?'checked':'queued',checkId:'check',proofPreview:'by positivity'}]});
+    const click=async selector=>{d.querySelector(selector).click();await new Promise(r=>setTimeout(r,40));};
+    await click('[data-mode=review]');
+    assert.match(d.querySelector('.risk').textContent,/1 claim needs a recheck/);
+    await click('[data-odin-open]');
+    await click('[data-odin-refresh]');
+    assert.ok(d.querySelector('[data-odin-notice] + .odin-run'));
+    assert.match(d.querySelector('[data-odin-notice]').textContent,/Demo.floor.*ready for review/);
+  } finally {w.close();}
+});
+
+test('slow Review reads show progress until the comparison arrives',async()=>{
+  const current=projectNotebook(),w=await renderSnapshot(current),d=w.document;
+  try {
+    let finish;
+    w.glitnirHost.reviewPoint=()=>new Promise(resolve=>{finish=resolve;});
+    d.querySelector('[data-mode=review]').click();
+    await new Promise(resolve=>setTimeout(resolve,650));
+    assert.match(d.querySelector('#review-progress').textContent,/Comparing/);
+    finish({current,pins:[],reviewed:[]});
+    await new Promise(resolve=>setTimeout(resolve,50));
+    assert.equal(d.querySelector('#review-progress').textContent,'');
+  } finally {w.close();}
+});
+
+test('a saved reader offers source and safe image placeholders without live controls',async()=>{
+  const snapshot = projectNotebook();
+  snapshot.preview.recorded = true;
+  let loads = 0;
+  const w = await renderSnapshot(snapshot,{browser:true,onWindow:page=>{
+    page.glitnirHost = {
+      capabilities:{edit:false, runLean:false, localAssets:false, recording:false},
+      fetch:page.fetch,asset:async()=>{loads++;},
+    };
+  }});
+  try {
+    const wb=w.glitnirWorkbench;
+    wb.select(snapshot.project_claims[0].name,true,true);
+    assert.equal(w.document.getElementById('notebook-view-options').hidden,true);
+    assert.equal(w.document.querySelector('[data-act="goal"],.source-edit'),null);
+    assert.match(w.document.getElementById('insp').textContent,/No proof steps saved/);
+    assert.match(wb.markdown('![Example](assets/example.png)'),/not included/);
+    assert.equal(loads,0);
+  } finally {w.close();}
+});
+
+test('Review keeps theorem search focus through freshness updates and explains an empty queue', async () => {
+  const current = projectNotebook();
+  current.project_claims[1].status = 'checked';
+  current.project_claims[1].axioms = [];
+  current.cells[4].text = current.cells[4].text.replace('sorry', 'positivity');
+  const w = await renderSnapshot(current), d = w.document;
+  const tick = () => new Promise(resolve => setTimeout(resolve, 20));
+  try {
+    w.glitnirHost.reviewPoint = async () => ({current, token:'same'});
+    d.querySelector('[data-mode=review]').click();
+    await tick();
+    const tab = d.querySelector('#review-tab'), input = tab.querySelector('input');
+    input.focus();
+    input.value = 'k_pos';
+    input.setSelectionRange(1, 3);
+    input.dispatchEvent(new w.Event('input'));
+    w.glitnirWorkbench.UI.data.preview.freshness = {status:'checking'};
+    w.glitnirWorkbench.renderReview(true);
+    await tick();
+    const refreshed = tab.querySelector('input');
+    assert.equal(d.activeElement, refreshed);
+    assert.deepEqual([refreshed.value, refreshed.selectionStart, refreshed.selectionEnd], ['k_pos',1,3]);
+    assert.match(tab.querySelector('.review-list').textContent, /Demo.k_pos/);
+    refreshed.value = '';
+    refreshed.dispatchEvent(new w.Event('input'));
+    assert.doesNotMatch(tab.textContent, /0 of 0 reviewed/);
+    assert.match(tab.querySelector('.review-list').textContent, /Set baseline/);
+    refreshed.value = 'absent';
+    refreshed.dispatchEvent(new w.Event('input'));
+    assert.match(tab.querySelector('.review-list').textContent, /No matching theorems/);
+  } finally { w.close(); }
+});
+
+test('Review stays navigable while a slow refresh guards evidence changes', async () => {
+  const current = projectNotebook(), w = await renderSnapshot(current), d = w.document;
+  const tab = d.querySelector('#review-tab'), wb = w.glitnirWorkbench;
+  const tick = () => new Promise(resolve => setTimeout(resolve, 20));
+  const pending = [], writes = [];
+  const data = {current, token:'same', comparisonId:'same'};
+  try {
+    w.glitnirHost.reviewPoint = async () => data;
+    d.querySelector('[data-mode=review]').click();
+    await tick();
+    w.glitnirHost.reviewPoint = action => {
+      if (action !== 'read') writes.push(action);
+      return new Promise(resolve => pending.push(resolve));
+    };
+    const refresh = status => {
+      wb.UI.data.preview.freshness = {status};
+      wb.renderReview(true);
+    };
+    const input = tab.querySelector('input[type=search]');
+    input.focus();
+    refresh('checking');
+    assert.equal(tab.inert, false);
+    input.value = 'k_pos';
+    input.dispatchEvent(new w.Event('input'));
+    tab.querySelector('.review-row').click();
+    assert.match(tab.querySelector('article h2').textContent, /Demo.k_pos/);
+    assert.ok(!tab.querySelector('[data-jump]').disabled);
+    tab.querySelector('[data-save]').click();
+    assert.deepEqual(writes, []);
+    refresh('unknown');
+    pending.shift()(data);
+    await tick();
+    assert.equal(tab.inert, false);
+    tab.querySelector('[data-save]').click();
+    assert.deepEqual(writes, []);
+    input.focus();
+    input.setSelectionRange(2, 4);
+    pending.shift()(data);
+    await tick();
+    const refreshed = tab.querySelector('input[type=search]');
+    assert.equal(d.activeElement, refreshed);
+    assert.deepEqual([refreshed.value, refreshed.selectionStart, refreshed.selectionEnd], ['k_pos',2,4]);
+    assert.match(tab.querySelector('article h2').textContent, /Demo.k_pos/);
+    assert.equal(tab.querySelector('[data-save]').disabled, false);
+    wb.UI.data.sha256 = 'b'.repeat(64);
+    refresh('checking');
+    assert.equal(tab.inert, true);
+    w.dispatchEvent(new w.MessageEvent('message', {data:{type:'editorState',dirty:true}}));
+    pending.shift()(data);
+    await tick();
+    assert.equal(tab.inert, true);
+  } finally { w.close(); }
+});
+
+test('Review keeps unfiltered navigation and pending impact across freshness changes', async () => {
+  const current = projectNotebook(), w = await renderSnapshot(current), d = w.document;
+  const tab = d.querySelector('#review-tab'), wb = w.glitnirWorkbench;
+  const tick = () => new Promise(resolve => setTimeout(resolve, 20));
+  const data = {current, pins:[{name:'Demo.k_pos'}], comparisonId:'initial'};
+  let finish, impact;
+  try {
+    w.glitnirHost.reviewPoint = async () => data;
+    d.querySelector('[data-mode=review]').click();
+    await tick();
+    w.glitnirHost.reviewPoint = () => new Promise(resolve => { finish = resolve; });
+    w.glitnirHost.projectImpact = () => new Promise(resolve => { impact = resolve; });
+    const row = () => tab.querySelector('.review-row[data-claim="Demo.k_pos"]');
+    wb.UI.data.preview.freshness = {status:'checking'};
+    wb.renderReview(true);
+    row().click();
+    row().focus();
+    tab.querySelector('.review-list').scrollTop = 42;
+    finish({...data,comparisonId:'checking'});
+    await tick();
+    assert.equal(d.activeElement, row());
+    assert.equal(tab.querySelector('.review-list').scrollTop, 42);
+    assert.match(tab.querySelector('article h2').textContent, /Demo.k_pos/);
+    wb.UI.data.preview.freshness = {status:'unknown'};
+    wb.renderReview(true);
+    tab.querySelector('[data-impact]').click();
+    finish({...data,comparisonId:'unverified'});
+    await tick();
+    impact({token:'test', direct:0, indirect:0, edges:[], nodes:[{name:'Demo.k_pos',file:'Demo.lean',distance:0,line:11}]});
+    await tick();
+    assert.match(d.querySelector('.impact-summary').textContent, /Demo.k_pos.*Back to Review/s);
+  } finally { w.close(); }
+});
+
+test('Source reader follows local proofs, previews statements and keeps the original lines', async () => {
+  const snapshot = projectNotebook();
+  snapshot.cells[4].text = '/-- Unproved. -/\ntheorem floor : 0 < k := by\n  exact k_pos -- sorry\n';
+  const w = await renderSnapshot(snapshot);
+  try {
+    const d = w.document;
+    d.querySelector('[data-mode="source"]').click();
+    const search = d.querySelector('#source-search');
+    assert.equal(d.querySelectorAll('#source-outline button').length, 2);
+    search.value = 'floor';
+    search.dispatchEvent(new w.Event('input', {bubbles:true}));
+    assert.equal(d.querySelector('#source-outline button:not([hidden])').textContent, 'Demo.floor');
+    const ref = d.querySelector('#source-L17 .source-ref');
+    assert.equal(ref.textContent, 'k_pos');
+    const tip = d.getElementById('source-preview');
+    ref.dispatchEvent(new w.MouseEvent('mouseover', {bubbles:true}));
+    assert.equal(tip.hidden, false);
+    assert.match(tip.textContent, /Demo.k_pos · L12/);
+    ref.dispatchEvent(new w.MouseEvent('mouseout', {bubbles:true}));
+    assert.equal(tip.hidden, true);
+    ref.focus();
+    assert.match(d.getElementById('source-preview').textContent, /theorem k_pos : 0 < k/);
+    assert.equal(d.querySelectorAll('#source mark').length, 0);
+    ref.click();
+    assert.equal(d.activeElement.id, 'source-L12');
+    assert.equal(d.querySelector('#source-L17 .code').textContent, '  exact k_pos -- sorry');
+    d.querySelector('#source-fold-all').click();
+    assert.equal(d.getElementById('source-L13').hidden, true);
+    d.getElementById('source-L12').dispatchEvent(new w.KeyboardEvent('keydown', {key:'ArrowDown', bubbles:true}));
+    assert.equal(d.activeElement.dataset.line, '15');
+    d.getElementById('source-line-number').value = '14';
+    d.getElementById('source-line-form').dispatchEvent(new w.Event('submit', {bubbles:true, cancelable:true}));
+    assert.equal(d.getElementById('source-L14').hidden, false);
+    await w.glitnirPoll();
+    assert.equal(d.getElementById('source-L17').hidden, true);
+  } finally { w.close(); }
+});
+
+test('Source warnings ignore nested comments, quoted names and strings and survive folding', async () => {
+  const snapshot = projectNotebook();
+  snapshot.cells[4].text = '/-- sorry /- admit -/ -/\ntheorem floor : True := by\n  admit\n';
+  snapshot.cells.push({index:6,kind:'source',start:19,end:22,text:
+    'def «sorry» := r#"admit"#\n/- sorry\n-/ def x := "sorry" -- admit\nexample : True := by sorry'});
+  const w = await renderSnapshot(snapshot);
+  try {
+    const d = w.document;
+    d.querySelector('[data-mode="source"]').click();
+    assert.deepEqual([...d.querySelectorAll('#source mark')].map(m=>m.textContent), ['admit','sorry']);
+    d.querySelector('#source-fold-all').click();
+    assert.ok(d.getElementById('source-L17').hidden);
+    assert.match(d.querySelector('#source-L16 .source-fold').getAttribute('aria-label'), /admit/);
+    assert.ok(d.querySelector('#source-outline .has-placeholder'));
+  } finally { w.close(); }
+});
+
+test('Source keeps binder defaults visible and ignores shadowed local names', async () => {
+  const snapshot = projectNotebook();
+  Object.assign(snapshot.cells[4], {end:19, text:
+    'theorem floor (k_pos : True := by\n  trivial) : True := by\n  have h := k_pos\n  exact h\n\n'});
+  snapshot.cells[5].start = snapshot.cells[5].end = 20;
+  const w = await renderSnapshot(snapshot);
+  try {
+    const d = w.document;
+    d.querySelector('[data-mode="source"]').click();
+    assert.equal(d.querySelector('#source-L17 .source-ref'), null);
+    d.querySelector('#source-fold-all').click();
+    assert.equal(d.getElementById('source-L16').hidden, false);
+    assert.equal(d.getElementById('source-L17').hidden, true);
+  } finally { w.close(); }
+});
+
+test('Source reveals a fresh range once, preserves manual folds and rebinds same-file checks', async () => {
+  const snapshot = projectNotebook();
+  const w = await renderSnapshot(snapshot);
+  try {
+    w.HTMLElement.prototype.scrollIntoView = () => {};
+    const d = w.document;
+    w.glitnirWorkbench.showSourceLines(13, 14);
+    d.querySelector('#source-L12 .source-fold').click();
+    const group = d.querySelector('#source-outline details');
+    group.open = false;
+    await w.glitnirPoll();
+    assert.equal(d.getElementById('source-L13').hidden, true);
+    assert.equal(group.open, false);
+    w.glitnirWorkbench.showSourceLines(13, 14);
+    assert.equal(d.getElementById('source-L13').hidden, false);
+    assert.equal(d.getElementById('source-fold-all').textContent, 'Fold proofs');
+    snapshot.project_claims = [];
+    delete snapshot.cells[3].claim;
+    await w.glitnirPoll();
+    assert.equal(d.getElementById('source-L12').dataset.tone, undefined);
+  } finally { w.close(); }
+});
+
+test('proof completion waits immediately for an update when the service supports it', async () => {
+  const snapshot = projectNotebook(), paths = [];
+  const trace = goalTrace(snapshot.sha256);
+  const window = await renderSnapshot(snapshot, {onProof: message => {
+    paths.push(message.path);
+    if (paths.length === 1) return {...trace, wait_for_update: true, nodes: [], freshness: {status: 'checking'}};
+    return trace;
+  }});
+  try {
+    const d = window.document;
+    d.querySelector('#insp [data-act="goal"]').click();
+    await new Promise(resolve => setTimeout(resolve, 200));
+    assert.deepEqual(paths, ['/api/proof/trace', '/api/proof/trace?wait=1']);
+    assert.ok(d.querySelector('#insp .goal-results'));
+  } finally { window.close(); }
+});
+
+test('Explore finds claims outside the drawing limit and returns from impact to the notebook graph', async () => {
+  const snapshot = projectNotebook();
+  snapshot.preview.project.kind = 'lake';
+  const base = snapshot.project_claims[0];
+  for (let i = 0; i < 261; i++) snapshot.project_claims.push({...base, name:'example_' + i,
+    uses:[{name:base.name, module:'Demo', in_notebook:true}]});
+  const w = await renderSnapshot(snapshot);
+  const d = w.document;
+  try {
+    w.glitnirHost.projectImpact = async body => ({token:'x', direct:0, indirect:0, edges:[],
+      nodes:[{name:body.name, file:'Demo.lean', line:5, distance:0}]});
+    d.querySelector('[data-mode="graph"]').click();
+    const act = name => d.querySelector('[data-act="' + name + '"]');
+    const input = d.querySelector('#graph-view header input[type=search]');
+    assert.ok(input);
+    input.focus();
+    input.value = 'example_260';
+    input.dispatchEvent(new w.Event('input'));
+    await w.glitnirPoll();
+    assert.equal(d.activeElement.value, 'example_260');
+    assert.match(d.querySelector('#graph-results details:not([hidden]) summary').textContent, /1 of /);
+    d.activeElement.dispatchEvent(new w.KeyboardEvent('keydown', {key:'Escape', bubbles:true}));
+    await w.glitnirPoll();
+    assert.equal(d.querySelector('#graph-results').hidden, true);
+    d.activeElement.dispatchEvent(new w.KeyboardEvent('keydown', {key:'ArrowDown', bubbles:true}));
+    assert.equal(d.activeElement.dataset.graphId, 'local:example_260');
+    d.activeElement.dispatchEvent(new w.KeyboardEvent('keydown', {key:'Enter', bubbles:true}));
+    const next = d.querySelector('.graph-search input');
+    next.focus();
+    next.value = 'example_259';
+    next.dispatchEvent(new w.Event('input'));
+    next.dispatchEvent(new w.KeyboardEvent('keydown', {key:'Enter', bubbles:true}));
+    assert.equal(d.querySelector('#graph-results').hidden, true);
+    assert.equal(d.querySelector('#graph-detail h3').textContent, 'example_259');
+    chooseClaim(d, 'local:example_260');
+    assert.equal(d.querySelector('#graph-detail h3').textContent, 'example_260');
+    act('graph-focus').click();
+    assert.equal(act('graph-focus').getAttribute('aria-pressed'), 'true');
+    act('project-impact').click();
+    await new Promise(resolve => setTimeout(resolve,30));
+    assert.equal(act('project-impact').getAttribute('aria-pressed'), 'true');
+    assert.equal(act('graph-full').getAttribute('aria-pressed'), 'false');
+    assert.ok(act('impact-recheck').closest('#graph-detail'));
+    assert.equal(act('impact-back'), null);
+    act('graph-full').click();
+    assert.equal(d.querySelector('.impact-summary'), null);
+    assert.equal(d.querySelector('#graph-detail h3').textContent, 'example_260');
+  } finally { w.close(); }
+});
+
+test('Explore inspector distinguishes saved outcomes, comparison details and partial checks', async () => {
+  const snapshot = projectNotebook();
+  const saved = snapshot.project_claims[0];
+  saved.current = null;
+  saved.input_verification_message = 'Build inputs <unknown>';
+  const w = await renderSnapshot(snapshot);
+  const d = w.document;
+  try {
+    d.querySelector('[data-mode=graph]').click();
+    const detail = () => d.querySelector('#graph-detail');
+    const result = () => detail().querySelector('.graph-result');
+    const inputs = () => detail().querySelector('.graph-freshness');
+    assert.match(result().textContent, /Last check.*Kernel checked/s);
+    assert.equal(inputs().open, false);
+    assert.match(inputs().querySelector('summary').textContent, /Inputs.*Not verified/s);
+    assert.equal(inputs().querySelector('unknown'), null);
+    inputs().open = true;
+    await w.glitnirPoll();
+    assert.equal(inputs().open, true);
+    assert.match(inputs().textContent, /Build inputs <unknown>/);
+    assert.ok(d.querySelector('.proof-graph-stage').compareDocumentPosition(detail()) & w.Node.DOCUMENT_POSITION_FOLLOWING);
+    d.querySelector('[data-act=graph-skip]').click();
+    assert.equal(d.activeElement, detail().querySelector('h3'));
+    inputs().querySelector('summary').focus();
+    saved.current = true;
+    await w.glitnirPoll();
+    assert.match(inputs().textContent, /Matched/);
+    assert.equal(d.activeElement, detail().querySelector('h3'));
+    assert.deepEqual([...detail().querySelectorAll('.graph-detail-actions button')].map(b => b.dataset.act),
+      ['graph-proof-steps', 'graph-node']);
+    chooseClaim(d, 'local:Demo.floor');
+    assert.match(result().textContent, /Contains sorry/);
+    assert.equal(result().querySelector('[data-tone=green]'), null);
+    saved.not_rechecked = true;
+    saved.current = false;
+    await w.glitnirPoll();
+    chooseClaim(d, 'local:Demo.k_pos');
+    assert.match(result().textContent, /Earlier check/);
+    assert.match(inputs().textContent, /Out of date/);
+    assert.equal(result().querySelector('[data-tone=green]'), null);
+  } finally { w.close(); }
+});
+
+test('Impact inspector names the root of a recheck independently from the inspected proof', async () => {
+  const snapshot = projectNotebook();
+  const w = await renderSnapshot(snapshot);
+  const d = w.document;
+  try {
+    w.glitnirHost.projectImpact = async () => ({token:'x', direct:1, indirect:0, edges:[[0,1]], nodes:[
+      {name:'base', file:'A.lean', line:5, distance:0, savedStatus:'checked'},
+      {name:'consumer', file:'B.lean', line:7, distance:1, savedStatus:'admitted', changed:true},
+    ]});
+    d.querySelector('[data-mode=graph]').click();
+    d.querySelector('[data-act=project-impact]').click();
+    await new Promise(resolve=>setTimeout(resolve,30));
+    const detail = () => d.querySelector('#graph-detail');
+    assert.match(detail().textContent, /Saved result.*Kernel checked.*Not compared/s);
+    chooseClaim(d, 'impact:1');
+    assert.match(detail().textContent, /consumer.*Contains sorry.*Source changed or not rechecked/s);
+    assert.match(detail().querySelector('.impact-check').textContent, /base/);
+    const recheck = detail().querySelector('[data-act=impact-recheck]');
+    assert.match(recheck.textContent, /base/);
+    recheck.focus();
+    detail().scrollTop = 90;
+    d.dispatchEvent(new w.Event('glitnir-records-changed'));
+    assert.equal(detail().scrollTop, 0);
+    assert.equal(detail().querySelector('[data-act=impact-recheck]'), null);
+    assert.match(detail().textContent, /Earlier graph/);
+    assert.equal(d.activeElement, detail().querySelector('h3'));
+  } finally { w.close(); }
+});
+
+test('Impact inspector discards a pending map when saved checks change', async () => {
+  const w = await renderSnapshot(projectNotebook());
+  const d = w.document;
+  try {
+    let finish;
+    w.glitnirHost.projectImpact = () => new Promise(resolve => { finish = resolve; });
+    d.querySelector('[data-mode=graph]').click();
+    d.querySelector('[data-act=project-impact]').click();
+    d.dispatchEvent(new w.Event('glitnir-records-changed'));
+    finish({token:'old', direct:0, indirect:0, edges:[], nodes:[
+      {name:'obsolete', file:'A.lean', line:5, distance:0, savedStatus:'checked'},
+    ]});
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.equal(d.querySelector('.impact-summary'), null);
+    assert.equal(d.querySelector('[data-act=impact-recheck]'), null);
+  } finally { w.close(); }
+});
+
+test('Impact shows the full recheck scope, progress and cancellation for the active plan', async () => {
+  const messages = [];
+  const w = await renderSnapshot(projectNotebook(), {onMessage:m=>messages.push(m)});
+  const d = w.document;
+  try {
+    const act = name => d.querySelector('[data-act="'+name+'"]');
+    const report = progress => w.dispatchEvent(new w.MessageEvent('message',
+      {data:{type:'recheckProgress',progress}}));
+    let count = 1;
+    w.glitnirHost.projectImpact = async () => ({token:'plan',recheckCount:count,partial:true,
+      direct:0,indirect:0,edges:[],nodes:[{name:'base',file:'A.lean',line:1,distance:0}]});
+    d.querySelector('[data-mode=graph]').click();
+    act('project-impact').click();
+    await new Promise(resolve=>setTimeout(resolve,30));
+    assert.match(act('impact-recheck').textContent,/Recheck notebook/);
+    assert.match(d.querySelector('.impact-check').textContent,/incomplete/i);
+    const progress = {token:'plan',run:'run1',current:1,total:1,file:'A.lean'};
+    act('impact-recheck').focus();
+    d.querySelector('#graph-detail').scrollTop = 90;
+    report(progress);
+    assert.equal(d.activeElement,act('impact-cancel'));
+    assert.equal(d.querySelector('#graph-detail').scrollTop,90);
+    assert.equal(act('impact-recheck'),null);
+    assert.match(d.querySelector('.impact-check [role=status]').textContent,/Rechecking.*A.lean/s);
+    act('impact-cancel').click();
+    assert.ok(messages.some(m=>m.type==='cancelRecheck' && m.run==='run1'));
+    report({...progress,cancelling:true});
+    assert.match(d.querySelector('.impact-check [role=status]').textContent,/Cancelling/);
+    assert.equal(act('impact-cancel').getAttribute('aria-disabled'),'true');
+    report(null);
+    assert.ok(act('impact-recheck'));
+    act('graph-full').click();
+    count = 3;
+    act('project-impact').click();
+    await new Promise(resolve=>setTimeout(resolve,30));
+    assert.match(act('impact-recheck').textContent,/Recheck 3 notebooks/);
+    report({...progress,current:2,total:3,file:'B.lean'});
+    assert.match(d.querySelector('.impact-check').textContent,/2 of 3.*B.lean/s);
+    assert.equal(d.querySelector('#run-activity [data-act=impact-cancel]'), null);
+    d.querySelector('[data-mode=doc]').click();
+    const header = d.getElementById('run-activity');
+    assert.equal(header.hidden, false);
+    assert.match(header.textContent,/2 of 3.*B.lean/s);
+    header.querySelector('[data-act=impact-cancel]').click();
+    assert.equal(messages.filter(m=>m.type==='cancelRecheck' && m.run==='run1').length,2);
+    report(null);
+    assert.equal(header.hidden, true);
+  } finally { w.close(); }
+});
+
+test('Impact progress replaces only its own duplicate Started elsewhere notice', async () => {
+  const snapshot = projectNotebook();
+  snapshot.lean_job = {kind:'check',file:'A.lean',same_process:false,impact_recheck:true};
+  const w = await renderSnapshot(snapshot);
+  try {
+    const d = w.document;
+    const activity = d.getElementById('shared-lean-activity');
+    d.dispatchEvent(new w.CustomEvent('glitnir-recheck-progress',{detail:{
+      token:'plan',run:'run1',current:1,total:2,file:'A.lean',
+    }}));
+    assert.equal(activity.textContent,'');
+    snapshot.lean_job = {kind:'check',file:'A.lean',same_process:false};
+    await w.glitnirPoll();
+    assert.match(activity.textContent,/Started elsewhere/);
+  } finally { w.close(); }
 });

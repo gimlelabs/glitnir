@@ -4,7 +4,7 @@ import * as vscode from 'vscode';
 import {EditorIntegration} from './editor-integrations';
 
 /** Reuse the packaged browser renderer with local resources and a narrow CSP. */
-export function previewHtml(webview: vscode.Webview, media: vscode.Uri, atlasPosition = '', integrations: EditorIntegration[] = [], starter = false): string {
+export function previewHtml(webview: vscode.Webview, media: vscode.Uri, atlasPosition = '', integrations: EditorIntegration[] = [], starter = false, saved?: {body:unknown;revision:string;index:number;base:string}): string {
   const nonce = randomBytes(24).toString('hex');
   const resource = (name: string) => webview.asWebviewUri(vscode.Uri.joinPath(media, name)).toString();
   let html = readFileSync(vscode.Uri.joinPath(media, 'index.html').fsPath, 'utf8');
@@ -22,7 +22,15 @@ export function previewHtml(webview: vscode.Webview, media: vscode.Uri, atlasPos
       + (integration.scripts ?? []).map(name => `<script nonce="${nonce}" src="${asset(name)}"></script>`).join('');
   }).join('');
   html = html.replace('<!-- extension scripts -->', () => pluginAssets);
+  if (saved) {
+    // Shared data is inert. Never load the local editor bridge or plugin scripts here.
+    const data = JSON.stringify(saved.body).replaceAll('<','\\u003c');
+    const meta = `<meta name="glitnir-desktop-link" data-revision="${saved.revision}" data-index="${saved.index}" data-base="${encodeURIComponent(saved.base)}">`;
+    return html.replace('</head>',()=>meta+`<link rel="stylesheet" href="${resource('reader.css')}"></head>`)
+      .replace('<!-- host scripts -->',()=>`<script type="application/json" id="revision" nonce="${nonce}">${data}</script>`+script('reader.js'));
+  }
   html = html.replace('<!-- host scripts -->', script('bridge.js') + script('review.js') + script('review-tab.js'));
+  html = html.replace('</body>', script('activity.js') + script('discussion.js') + '</body>');
   if (starter) {
     const hash = createHash('sha256').update(readFileSync(vscode.Uri.joinPath(media, 'OddSum.lean').fsPath)).digest('hex');
     html = html.replace('</head>', `<meta name="starter-source" content="${hash}"><link rel="stylesheet" href="${resource('starter.css')}"></head>`);
@@ -33,8 +41,8 @@ export function previewHtml(webview: vscode.Webview, media: vscode.Uri, atlasPos
   }
   html = html.replace('</head>', `<link rel="stylesheet" href="${resource('preview.css')}"></head>`);
   html = html.replace('<body>', '<body class="glitnir-preview"><div id="editor-state" role="status" hidden></div>');
-  html = html.replace('<div class="bar-right">', `<div class="bar-right">
-      <button id="open-source" class="secondary" type="button" title="Edit the selected section in the VS Code source editor">Edit in VS Code <svg class="ic" aria-hidden="true" viewBox="0 0 24 24"><path d="M14 3h7v7M21 3l-10 10M10 3H3v18h18v-7"/></svg></button>
-      <button id="next-unresolved" class="secondary" type="button" hidden>Next unresolved <span aria-hidden="true">↓</span></button>`);
+  html = html.replace('<details id="notebook-view-options"', `<button id="open-source" class="secondary" type="button" title="Edit the selected section in the VS Code source editor">Edit in VS Code <svg class="ic" aria-hidden="true" viewBox="0 0 24 24"><path d="M14 3h7v7M21 3l-10 10M10 3H3v18h18v-7"/></svg></button>
+      <button id="next-unresolved" class="secondary" type="button" hidden>Next unresolved <span aria-hidden="true">↓</span></button>
+      $&`);
   return html;
 }

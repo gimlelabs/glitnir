@@ -133,7 +133,9 @@ def replay_report(
         or not isinstance(value.get("theorems"), list)
         or not all(
             isinstance(item, dict)
-            and set(item) == {"name", "axioms"}
+            and set(item) in ({"name", "axioms"}, {"name", "axioms", "dependencies"})
+            and isinstance(item.get("dependencies", []), list)
+            and all(isinstance(dep, str) for dep in item.get("dependencies", []))
             and isinstance(item["name"], str)
             and isinstance(item["axioms"], list)
             and all(_axiom_entry(axiom) for axiom in item["axioms"])

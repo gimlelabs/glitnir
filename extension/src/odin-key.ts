@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 
-import {sharedLogin} from './gimle-login';
+import {existingLogin, sharedLogin} from './gimle-login';
 import {odinAccount, OdinKeyRejected, production} from './odin';
 
 export const odinSecret = 'glitnir.odin.production.clientKey';
@@ -26,6 +26,22 @@ function validateKey(text:string): string | undefined {
   return 'Paste the full Gimle client API key, including the gimle_ prefix.';
 }
 
+/** Restore only previously authorised production access. Failure leaves local Review available. */
+export async function restoreGimle(secrets:vscode.SecretStorage, signal:AbortSignal) {
+  try {
+    await writes;
+    if (signal.aborted || !vscode.workspace.isTrusted) return;
+    const saved = await secrets.get(odinSecret);
+    const key = saved ?? await existingLogin(signal);
+    if (!key || validateKey(key) || signal.aborted || !vscode.workspace.isTrusted) return;
+    const account = await odinAccount(production,key,signal);
+    if (!signal.aborted && vscode.workspace.isTrusted) return {account,key,origin:production};
+  } catch {
+    // Offline, locked credential store or missing CLI. Explicit sign-in can retry.
+    return;
+  }
+}
+
 /** Authenticate in the host. A test server must never receive a remembered production credential. */
 export async function connectOdin(origin:string, secrets:vscode.SecretStorage, signal:AbortSignal, token:vscode.CancellationToken) {
   const active = () => !signal.aborted && vscode.workspace.isTrusted;
@@ -38,7 +54,7 @@ export async function connectOdin(origin:string, secrets:vscode.SecretStorage, s
     try { saved = await storage.get(odinSecret); }
     catch {
       storage = undefined;
-      void vscode.window.showWarningMessage('VS Code secure storage is unavailable. Use a client key for this connection only.');
+      void vscode.window.showWarningMessage('VS Code secure storage is unavailable. Use a client key for this window only.');
     }
     if (!active()) return;
     if (storage && saved && !validateKey(saved)) {
@@ -90,9 +106,9 @@ export async function connectOdin(origin:string, secrets:vscode.SecretStorage, s
   const account = await odinAccount(origin,key,signal);
   if (storage && active()) {
     const remember = 'Remember securely in VS Code';
-    const choice = await vscode.window.showQuickPick(['Use once',remember],{
+    const choice = await vscode.window.showQuickPick(['Use in this window until disconnected',remember],{
       title:'Gimle · ' + account.login, ignoreFocusOut:true,
-      placeHolder:'Remember this key for other notebooks? Remove it with Glitnir: Forget Gimle API Key.',
+      placeHolder:'Remembering the key also makes it available in future windows.',
     },token);
     if (!choice || !active()) return;
     if (choice === remember) {
@@ -100,7 +116,7 @@ export async function connectOdin(origin:string, secrets:vscode.SecretStorage, s
         await writeSecret(async () => {
           if (active()) await secrets.store(odinSecret,key);
         });
-      } catch { void vscode.window.showWarningMessage('VS Code could not save the key. Using it for this connection only.'); }
+      } catch { void vscode.window.showWarningMessage('VS Code could not save the key. Using it for this window only.'); }
     }
   }
   if (active()) return {key,account};

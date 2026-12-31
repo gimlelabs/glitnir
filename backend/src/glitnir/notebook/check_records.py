@@ -248,8 +248,10 @@ class ClaimView(TypedDict):
     axioms: list[Axiom]
     current: bool | None
     input_verification_message: NotRequired[str]
+    lake_build_unverified: NotRequired[bool]
     type: NotRequired[str]
     type_sha256: NotRequired[str]
+    canonical_type_sha256: NotRequired[str]
     type_shortened: NotRequired[Literal[True]]
     uses: NotRequired[list[UseView]]
     uses_truncated: NotRequired[Literal[True]]
@@ -441,6 +443,8 @@ def records_from_check(
             "prefix_sha256": _sha("\n".join(lines[:last])),
             "proposition_sha256": theorem["proposition_sha256"],
         }
+        if "canonical_type_sha256" in theorem:
+            claim["canonical_type_sha256"] = theorem["canonical_type_sha256"]
         theorem_type = theorem.get("type")
         if isinstance(theorem_type, str):
             claim["type"] = _shortened(theorem_type)
@@ -627,6 +631,8 @@ def claim_views(
         }
         if "type" in claim:
             view["type"] = claim["type"]
+        if "canonical_type_sha256" in claim:
+            view["canonical_type_sha256"] = claim["canonical_type_sha256"]
         if "type_sha256" in claim:
             view["type_sha256"] = claim["type_sha256"]
         if claim.get("type_shortened") is True:

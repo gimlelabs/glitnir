@@ -960,6 +960,9 @@ def _observe(
             "start_line": first,
             "end_line": last,
             "example": theorem["name"] in reported.examples,
+            "canonical_type_sha256": hashlib.sha256(
+                theorem["canonical"].encode()
+            ).hexdigest(),
             "proposition_sha256": hashlib.sha256(
                 (frozen.identity + "\0" + theorem["canonical"]).encode()
             ).hexdigest(),
@@ -1077,6 +1080,7 @@ def _check_text(
     stages: StageTimes | None = None,
     job_kind: str = "check",
     canonical: dict[str, str] | None = None,
+    dependencies: dict[str, list[str]] | None = None,
 ) -> Checked:
     """Check one LF-normalised source text under a private project snapshot.
 
@@ -1105,6 +1109,11 @@ def _check_text(
         reported = _report(check, frozen, environment, read)
         replayed = _replay(check, frozen, environment, reported)
         result = _observe(frozen, environment, compiled, reported, replayed)
+        if dependencies is not None:
+            for entry in replayed.replayed["theorems"]:
+                if "dependencies" not in entry:
+                    raise ValueError("Missing replay dependency evidence.")
+                dependencies[entry["name"]] = entry["dependencies"]
         if canonical is not None:
             # Compare across two source snapshots only after checking their
             # environment identities. Saved proposition keys remain source-bound.

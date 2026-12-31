@@ -89,18 +89,19 @@ export async function searchProject(active: vscode.Uri | undefined, impact: bool
 /** Retain the displayed map while its replacement is in flight. The webview
  * supplies only a per-preview token and integer, never a filesystem path. */
 export function projectImpactSession(uri: vscode.Uri, current: () => boolean,
-    recheck?: (root:string, plan:RecheckPlan) => void) {
-  const maps = new Map<string,{root:string; claims:ProjectClaim[]; plan:RecheckPlan | Error}>();
+    recheck?: (root:string, plan:RecheckPlan, token:string) => void) {
+  const maps = new Map<string,{pair:string; root:string; claims:ProjectClaim[]; plan:RecheckPlan | Error}>();
   let busy = false;
   return async (body: {action?:string; token?:string; id?:number; module?:string; name?:string}) => {
     if (!current() || !vscode.workspace.isTrusted) throw new Error('Preview unavailable.');
     if (body?.action === 'recheck') {
-      const shown = body.token && maps.get(body.token);
-      if (!shown || !recheck || await workspaceRoot(uri) !== shown.root || !current()) {
+      const token = body.token;
+      const shown = token && maps.get(token);
+      if (!token || !shown || !recheck || await workspaceRoot(uri) !== shown.root || !current()) {
         throw new Error('Reopen the impact graph before rechecking.');
       }
       if (shown.plan instanceof Error) throw shown.plan;
-      recheck(shown.root,shown.plan);
+      recheck(shown.root,shown.plan,token);
       return null;
     }
     if (body?.action === 'source') {
@@ -119,25 +120,31 @@ export function projectImpactSession(uri: vscode.Uri, current: () => boolean,
       const project = await loadProject(uri);
       if (!project || !current()) return null;
       const {root,index} = project;
-      const file = body.module === undefined
-        ? path.relative(root, await realpath(uri.fsPath)).split(path.sep).join('/')
-        : index.modules.get(body.module);
+      const notebookFile = path.relative(root, await realpath(uri.fsPath)).split(path.sep).join('/');
+      const file = body.module === undefined ? notebookFile : index.modules.get(body.module);
       const start = body.action === 'search'
         ? (await pickClaim(index, 'Explore claim impact'))?.claim
         : index.claims.find(c => c.file === file && c.name === body.name);
       if (!start && body.action === 'impact') throw new Error('No matching saved check. Check the notebook or search the project.');
       if (!start || await workspaceRoot(uri) !== root || !current()) return null;
       const map = impactMap(index,start);
+      const upstream = impactMap(index,start,240,true);
       const byFile = new Map(index.claims.map(c => [JSON.stringify([c.file,c.name]),c]));
       const claims = map.nodes.map(c => byFile.get(JSON.stringify([c.file,c.name]))!);
-      for (const token of maps.keys()) if (token !== body.token) maps.delete(token);
+      const paired = body.token && maps.get(body.token)?.pair;
+      for (const token of maps.keys()) if (token !== body.token && token !== paired) maps.delete(token);
       const token = randomUUID();
       // Preserve source navigation even when cyclic records prevent a safe order.
       let plan: RecheckPlan | Error;
       try { plan = recheckPlan(index,start); }
       catch (error) { plan = error instanceof Error ? error : new Error(String(error)); }
-      maps.set(token, {root, claims, plan});
-      return {...map, token};
+
+      const upstreamClaims = upstream.nodes.map(c => byFile.get(JSON.stringify([c.file,c.name]))!);
+      const other = randomUUID();
+      maps.set(token,{pair:other,root,claims,plan});
+      maps.set(other,{pair:token,root,claims:upstreamClaims,plan:new Error('Select affected proofs before rechecking.')});
+      const scope = plan instanceof Error ? {recheckError:plan.message} : {recheckCount:plan.files.length};
+      return {...map, ...scope, token, notebookFile, prerequisites:{...upstream,token:other,notebookFile}};
     } finally { busy = false; }
   };
 }

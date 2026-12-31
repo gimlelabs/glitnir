@@ -9,7 +9,7 @@ const {previewPage} = require('./webview-page.cjs');
 
 const media = path.resolve(__dirname, '../../dist/media');
 const app = path.resolve(__dirname, '../../backend/src/glitnir/preview/app');
-const WORKBENCH = ['workbench.js', 'figures.js', 'reading.js', 'inspector.js', 'atlas.js', 'graph.js', 'derivation.js', 'chrome.js'];
+const WORKBENCH = ['workbench.js', 'figures.js', 'reading.js', 'source.js', 'inspector.js', 'atlas.js', 'graph.js', 'derivation.js', 'chrome.js'];
 
 function pageFiles() {
   const html = readFileSync(path.join(media, 'index.html'), 'utf8');
@@ -78,7 +78,7 @@ test('the webview rewrites every local tag and inserts the host scripts first', 
     const nonces = new Set(scripts.map(script => script.nonce));
     assert.equal(nonces.size, 1, 'every script carries the one nonce');
     assert.match([...nonces][0], /^[a-f0-9]{48}$/);
-    assert.deepEqual(scripts.map(script => path.basename(script.src)), ['katex.min.js', 'export.js', 'circuits.js', 'cards.js', 'bridge.js', 'review.js', 'review-tab.js', ...WORKBENCH]);
+    assert.deepEqual(scripts.map(script => path.basename(script.src)), ['katex.min.js', 'export.js', 'circuits.js', 'cards.js', 'bridge.js', 'review.js', 'review-tab.js', ...WORKBENCH, 'activity.js', 'discussion.js']);
   } finally { window.close(); }
 });
 

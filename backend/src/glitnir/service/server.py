@@ -110,7 +110,8 @@ class _Handler(BaseHTTPRequestHandler):
             elif url.path == "/api/linked":
                 self._linked(parse_qs(url.query))
             elif url.path == "/api/proof/trace":
-                self._json(HTTPStatus.OK, self.notebook.proof_steps.snapshot())
+                trace = self.notebook.proof_steps.snapshot(wait=url.query == "wait=1")
+                self._json(HTTPStatus.OK, {**trace, "wait_for_update": True})
             elif url.path == "/api/export/styles":
                 self._json(HTTPStatus.OK, {"css": export_styles()})
             elif url.path == "/api/view":
@@ -279,7 +280,8 @@ class _Handler(BaseHTTPRequestHandler):
     def _start_proof(self, body: dict[str, Any]) -> tuple[HTTPStatus, Any]:
         """Observe a selected saved proof without modifying its check metadata."""
         digest = _text(body, "sha256")
-        return HTTPStatus.ACCEPTED, self.notebook.proof_steps.start(digest)
+        trace = self.notebook.proof_steps.start(digest)
+        return HTTPStatus.ACCEPTED, {**trace, "wait_for_update": True}
 
     def _cancel_proof(self, body: dict[str, Any]) -> tuple[HTTPStatus, Any]:
         """Cancel an observation even when its source has since changed."""

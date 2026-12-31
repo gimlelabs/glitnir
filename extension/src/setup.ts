@@ -264,7 +264,7 @@ export class EnvironmentSetup {
       cancelled: () => this.controller.signal.aborted,
       log: (text: string) => this.output.append(text),
     };
-    return {folder, key, config, input};
+    return {folder, key, input};
   }
 
   /** The environment previews would use, without offering setup when there is none. */
@@ -282,7 +282,7 @@ export class EnvironmentSetup {
 
   async resolve(uri: vscode.Uri, configure = false): Promise<Environment | undefined> {
     this.check();
-    const {folder, key, config, input} = await this.discovery(uri);
+    const {folder, key, input} = await this.discovery(uri);
     this.check();
     let installRequested = false, source: Source | undefined;
     const canInstall = !!this.context.extension?.packageJSON.glitnirBackend;
@@ -292,7 +292,12 @@ export class EnvironmentSetup {
       // Only user-invoked setup may replace an explicit override, and only here.
       if (replaceOverride && input.pythonOverride) {
         if (!folder) throw new Error('Open a workspace folder to replace explicit environment settings.');
-        await config.update('pythonPath', env.python, vscode.ConfigurationTarget.WorkspaceFolder);
+        const latest = vscode.workspace.getConfiguration('glitnir', uri);
+        if (latest.get<string>('pythonPath', '') !== input.pythonOverride) {
+          void vscode.window.showWarningMessage('Your Python setting changed during setup. Glitnir left it unchanged.');
+          return env;
+        }
+        await latest.update('pythonPath', env.python, vscode.ConfigurationTarget.WorkspaceFolder);
       }
       this.check();
       if (installRequested) await this.context.globalState.update(`backend:${backendDescriptor(this.context.extension?.packageJSON.glitnirBackend).sha256}`, env.python);
@@ -310,16 +315,36 @@ export class EnvironmentSetup {
       if (!(error instanceof DiscoveryError)) throw error;
       const prepared = canInstall ? await this.upgrade?.prepare() : undefined;
       this.check();
-      if (prepared) {
+      const custom = input.pythonOverride && !managedBackendSha(input.pythonOverride);
+      if (prepared || (custom && canInstall)) {
         const version = this.context.extension?.packageJSON.version;
-        const choice = await vscode.window.showInformationMessage(`Glitnir was updated to ${version}. Set up its backend${configure ? '' : ' to open this notebook'}.`, {
-          modal: true,
-          detail: `${error.message}\n\nThe backend at ${prepared.earlier} belongs to an earlier Glitnir build.\n\n${prepared.detail}`,
-        }, UPGRADE_ACTION, 'Other Setup Options');
+        this.output.appendLine(error.message);
+        const switchFolder = 'Use for This Folder';
+        const once = 'Use Once';
+        const installed = custom && !prepared && input.sharedPython;
+        const plan = prepared?.detail ?? (installed ? 'The matching backend is already installed.' : setUpDetail);
+        const detail = custom
+          ? `Your custom Python cannot run this version. ${folder ? 'Use for This Folder changes glitnir.pythonPath only for this folder. ' : ''}Use Once keeps your setting.\n\n${plan}`
+          : plan;
+        const actions = custom ? [...(folder ? [switchFolder] : []), once] : [UPGRADE_ACTION];
+        const title = prepared ? `Glitnir was updated to ${version}. Set up its backend${configure ? '' : ' to open this notebook'}.`
+          : `Use the Glitnir ${version} backend?`;
+        const choice = await vscode.window.showInformationMessage(title, {modal: true, detail}, ...actions, 'Other Setup Options');
         this.check();
-        if (choice === UPGRADE_ACTION) {
-          const python = await this.upgrade!.run(prepared);
-          return python ? {python} : undefined;
+        if (choice && actions.includes(choice)) {
+          let python: string | undefined;
+          if (prepared) python = await this.upgrade!.run(prepared);
+          else if (installed) python = (await this.probe(installed)).python;
+          else {
+            const executable = await this.installWithUv(false);
+            if (executable) {
+              python = (await this.probe(executable)).python;
+              this.check();
+              await this.context.globalState.update(`backend:${backendDescriptor(this.context.extension?.packageJSON.glitnirBackend).sha256}`, python);
+            }
+          }
+          if (!python || choice !== switchFolder) return python ? {python} : undefined;
+          return remember({python}, true);
         }
         if (choice !== 'Other Setup Options') return undefined;
       }

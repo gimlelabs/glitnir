@@ -111,6 +111,8 @@ class CheckState(TypedDict):
     replay: NotRequired[str]
     withheld: NotRequired[Withheld | None]
     first_lean_error: NotRequired[LeanErrorDetail]
+    cancelled: NotRequired[bool]
+    save_error: NotRequired[str]
     stage_ms: NotRequired[StageMs]
     execution: NotRequired[dict[str, Any]]
 
@@ -290,7 +292,9 @@ def _failed_fresh_check(observation: CheckState | None, sha256: str) -> bool:
         return False
     if observation.get("source_sha256") != sha256:
         return False
-    return not cut_short(str(observation.get("message") or ""))
+    return not observation.get("cancelled", False) and not cut_short(
+        str(observation.get("message") or "")
+    )
 
 
 def _withheld(records: Records | None, sha256: str) -> WithheldView | None:
@@ -711,6 +715,8 @@ def build_snapshot(
                     for claim, source_view in zip(project_claims, source_views):
                         if source_view["current"] and not claim.get("not_rechecked"):
                             claim["current"] = None
+                            if verification.get("lake_build_unverified") is True:
+                                claim["lake_build_unverified"] = True
                             claim["input_verification_message"] = verification[
                                 "message"
                             ]

@@ -514,6 +514,7 @@ class SourcePreviewService:
                     through_line=through_line,
                     acquired=acquired,
                     observed_inputs=observed,
+                    include_error_detail=True,
                 )
             if compiled:
                 environment = compiled[0]
@@ -522,6 +523,7 @@ class SourcePreviewService:
                 environment, manifest, text, compare=False
             )
             fingerprint = environment["sha256"]
+            save_error = None
             unknown = unknown_git_note(environment)
             if result.get("status") == "unavailable":
                 result = self._with_import_hint(result, environment)
@@ -568,10 +570,9 @@ class SourcePreviewService:
                             result, f"{result.get('message', '')} {unknown}".strip()
                         )
                 except (OSError, ValueError) as error:
+                    save_error = f"Results could not be saved: {error}."
                     result = with_message(
-                        result,
-                        f"{result.get('message', '')} "
-                        f"Results could not be saved: {error}.".strip(),
+                        result, f"{result.get('message', '')} {save_error}".strip()
                     )
             # The lines a finished check covered (a cut inside a command moves
             # back); for a check that could not run, the lines asked for.
@@ -586,6 +587,21 @@ class SourcePreviewService:
                 covered = through_line
             with self._state_lock:
                 self._check = _check_state(sha256, covered, result)
+                if save_error:
+                    self._check["save_error"] = save_error
+                if (
+                    result["status"] == "unavailable"
+                    and cancel.is_set()
+                    and (
+                        result["message"].rstrip().endswith("cancelled.")
+                        or result["message"]
+                        in {
+                            "Project check cancelled while preparing inputs.",
+                            "Project check cancelled while staging reports.",
+                        }
+                    )
+                ):
+                    self._check["cancelled"] = True
         except Exception as error:
             # A background failure must always unblock the editor controls.
             with self._state_lock:
@@ -705,7 +721,7 @@ class SourcePreviewService:
         if not fingerprint.requested:
             return
         if fingerprint.deferred:
-            if summary is None:
+            if summary is None and not self.proof_steps.busy():
                 self._freshness.schedule(path, text, fingerprint.requested)
             summary = summary or {"status": "checking", "message": CHECKING}
             for claim in snapshot["project_claims"]:

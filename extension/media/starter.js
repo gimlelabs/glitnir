@@ -19,7 +19,8 @@
   full.textContent = 'Full notebook';
   full.className = 'secondary starter-full';
   full.hidden = true;
-  document.querySelector('.bar-right').append(full);
+  const toolbar = document.querySelector('.bar-right');
+  toolbar.insertBefore(full, toolbar.querySelector('.gimle-account'));
   const verdict = document.createElement('div');
   verdict.className = 'starter-verdict';
   verdict.setAttribute('role', 'status');
@@ -38,7 +39,7 @@
     body.classList.toggle('starter', active);
     full.hidden = !active;
     const dark = body.matches('.vscode-dark,.vscode-high-contrast:not(.vscode-high-contrast-light)');
-    document.documentElement.dataset.theme = active && dark ? 'dark' : 'light';
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
     const current = active && !body.classList.contains('unsaved-lean') && verified(snapshot);
     body.classList.toggle('starter-current', current);
     if (!active) { dots.remove(); verdict.remove(); return; }

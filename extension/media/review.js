@@ -364,7 +364,7 @@
     return {removed, added, before, after};
   }
 
-  function comparison(change, expanded, index, focused = false) {
+  function comparison(change, expanded, index, focused = false, savedOnly = false) {
     const {esc} = window.glitnirWorkbench;
     const left = change.old?.text.split('\n') || [], right = change.next?.text.split('\n') || [];
     const {removed, added, before, after} = changedLines(left, right);
@@ -399,6 +399,10 @@
       return '<div><dl><dt>Last check</dt><dd>' + esc(status) + '</dd>' + fields + '</dl>' +
         (entry.truncated ? '<p>Dependency list shortened</p>' : '') + kernel + '</div>';
     };
+    if (savedOnly && change.next) {
+      return '<section><h4>Saved source</h4><pre>' + esc(change.next.text) + '</pre></section>' +
+        '<div class="change-evidence"><details><summary>Recorded Lean results</summary>' + evidence(change.next) + '</details></div>';
+    }
     const tags = change.reason.split(' · ').map(reason => '<span>' + esc(reason.replace(/^Recorded (dependencies|assumptions)/, '$1').replace(/ changed$/, '')) + '</span>').join('');
     const differences = [];
     for (const field of ['dependencies', 'assumptions']) {
@@ -425,7 +429,12 @@
       column('Reviewed', left, removed, 'removed', before) + column('Saved', right, added, 'added', after) + '</div>' + records + '</details>';
   }
 
+  // Checks can change without an edit to the source under review.
+  let recordsVersion = 0;
+  document.addEventListener('glitnir-records-changed', () => { recordsVersion++; });
+
   async function traceChange(button, name, sha, active, openImpact) {
+    const requestedVersion = recordsVersion;
     const {UI, canReviewImpact, showReviewImpact} = window.glitnirWorkbench;
     const message = button.nextElementSibling;
     const valid = () => canReviewImpact() && UI.data.sha256 === sha;
@@ -438,6 +447,10 @@
       const map = await window.glitnirHost.projectImpact({action:'impact', name});
       if (!active()) return;
       if (!valid()) { message.textContent = outdated; return; }
+      if (requestedVersion !== recordsVersion) {
+        message.textContent = 'Saved checks changed. Open impact again.';
+        return;
+      }
       if (!map?.nodes?.length) { message.textContent = 'No saved impact available.'; return; }
       message.textContent = 'Saved dependencies may predate this edit';
       openImpact(map, showReviewImpact);

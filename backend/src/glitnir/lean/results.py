@@ -49,6 +49,7 @@ class Theorem(TypedDict):
     end_line: int
     example: bool
     proposition_sha256: str
+    canonical_type_sha256: NotRequired[str]
 
 
 class NonClaim(TypedDict):

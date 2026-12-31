@@ -77,6 +77,38 @@ def test_saved_proof_steps_survive_reopen_without_rerunning_lean(tmp_path, monke
         second.close()
 
 
+@pytest.mark.parametrize(
+    "change", [{"glitnir_version": "0.1.0"}, {"observer_sha256": "0" * 64}]
+)
+def test_old_recorder_is_reported_before_polling(tmp_path, monkeypatch, change):
+    """Show can request a new recording without disclosing old goals."""
+    from glitnir.lean.proof_trace import producer_identity
+    from glitnir.service import proof_steps
+
+    source = tmp_path / "A.lean"
+    source.write_text("theorem t : True := by trivial")
+    saved = {
+        "id": "previous",
+        "status": "ready",
+        "source_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
+        "producer": {**producer_identity(), **change},
+        "environment": {},
+        "created": "earlier",
+        "nodes": [{"text": "old goal"}],
+    }
+    monkeypatch.setattr(proof_steps, "load_observation", lambda _: saved)
+    steps = ProofSteps(source)
+    try:
+        result = steps.snapshot()
+        assert result["freshness"]["status"] == "stale"
+        assert result["freshness"]["reason"] == "recorder_changed"
+        assert result["nodes"] == []
+        assert steps._freshness_worker is None
+        assert steps._worker is None
+    finally:
+        steps.close()
+
+
 def test_saved_goals_hide_when_source_changes_and_recover_if_restored(
     tmp_path, monkeypatch
 ):
@@ -552,11 +584,13 @@ def test_editor_trace_routes_are_explicit_and_do_not_write_metadata(
         assert request("/api/proof/start", "POST", body, headers=False)[0] == 403
         status, first = request("/api/proof/start", "POST", body)
         assert status == 202
+        assert first["wait_for_update"] is True
+        assert request("/api/proof/trace?wait=1", headers=False)[0] == 403
         settle(service)
         recorded = request("/api/proof/trace")[1]
+        assert recorded["wait_for_update"] is True
         if recorded.get("freshness", {}).get("status") == "checking":
-            service.proof_steps._freshness_worker.join(timeout=2)
-            recorded = request("/api/proof/trace")[1]
+            recorded = request("/api/proof/trace?wait=1")[1]
         assert recorded["id"] == first["id"]
         assert recorded["status"] == "ready"
         assert recorded["freshness"]["status"] == "unverified"
@@ -650,4 +684,117 @@ def test_cancel_route_reports_that_saving_is_already_finishing(tmp_path, monkeyp
         server.shutdown()
         server.server_close()
         worker.join(timeout=3)
+        service.close()
+
+
+def test_completion_wait_wakes_after_comparison(tmp_path, monkeypatch):
+    """A pending reader sees exactly one comparison and wakes on completion."""
+    from glitnir.service import proof_steps
+
+    source = tmp_path / "A.lean"
+    source.write_text("theorem t : True := by trivial\n")
+    service = ProofSteps(source)
+    release = threading.Event()
+    calls = []
+
+    def compare(*args, **kwargs):
+        calls.append(1)
+        release.wait(3)
+        return {"status": "matched"}
+
+    monkeypatch.setattr(proof_steps, "trace_freshness", compare)
+    service._result = {"id": "test", "status": "ready", "nodes": [{"id": 0}]}
+    try:
+        assert service.snapshot()["nodes"] == []
+        wait = service._changed.wait
+
+        def waiting(timeout):
+            release.set()
+            assert wait(timeout), "completion should notify the waiting request"
+            return True
+
+        monkeypatch.setattr(service._changed, "wait", waiting)
+        result = service.snapshot(wait=True)
+        assert calls == [1]
+        assert result["freshness"]["status"] == "matched"
+        assert result["nodes"] == [{"id": 0}]
+    finally:
+        release.set()
+        service.close()
+
+
+def test_comparison_wait_after_stop_and_immediate_retry(tmp_path, monkeypatch):
+    """Retry must wait for the cancelled reader to exit before sampling again."""
+    from glitnir.service import proof_steps
+
+    source = tmp_path / "A.lean"
+    source.write_text("theorem t : True := by trivial\n")
+    service = ProofSteps(source)
+    release = threading.Event()
+    calls = []
+
+    def compare(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            release.wait(3)
+            return {"status": "matched"}
+        return {"status": "stale"}
+
+    monkeypatch.setattr(proof_steps, "trace_freshness", compare)
+    service._result = {"id": "test", "status": "ready", "nodes": [{"id": 0}]}
+    try:
+        assert service.snapshot()["nodes"] == []
+        assert service.cancel() == "comparison_stopped"
+        assert service.snapshot()["freshness"]["status"] == "checking"
+        wait = service._changed.wait
+
+        def waiting(timeout):
+            release.set()
+            assert wait(timeout), "completion should notify the waiting request"
+            return True
+
+        monkeypatch.setattr(service._changed, "wait", waiting)
+        result = service.snapshot(wait=True)
+        assert result["id"] == "test" and result["nodes"] == []
+        assert result["freshness"]["status"] == "checking"
+        service._freshness_worker.join(timeout=2)
+        assert service.snapshot(wait=True)["freshness"]["status"] == "stale"
+        assert calls == [1, 1]
+    finally:
+        release.set()
+        service.close()
+
+
+def test_wait_stopped_mid_comparison_keeps_recording_id(tmp_path, monkeypatch):
+    """Stop wakes the outstanding request without exposing an unvalidated trace."""
+    from glitnir.service import proof_steps
+
+    source = tmp_path / "A.lean"
+    source.write_text("theorem t : True := by trivial\n")
+    service = ProofSteps(source)
+    release = threading.Event()
+
+    def compare(*args, **kwargs):
+        release.wait(3)
+        return {"status": "matched"}
+
+    monkeypatch.setattr(proof_steps, "trace_freshness", compare)
+    service._result = {"id": "test", "status": "ready", "nodes": [{"id": 0}]}
+    try:
+        assert service.snapshot()["nodes"] == []
+        wait = service._changed.wait
+
+        def stop(timeout):
+            worker = threading.Thread(target=service.cancel)
+            worker.start()
+            return wait(timeout)
+
+        monkeypatch.setattr(service._changed, "wait", stop)
+        assert service.snapshot(wait=True) == {
+            "id": "test",
+            "status": "cancelled",
+            "nodes": [],
+        }
+    finally:
+        release.set()
         service.close()

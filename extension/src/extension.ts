@@ -12,19 +12,30 @@ import {BackendUpgrade} from './backend-upgrade';
 import {setupAgent} from './agent-setup';
 import {sourceCell, sourceTactic, cellAtLine} from './navigation';
 import {validationCommand} from './validation-command';
+import {planSnapshot, planToken, proofPlan} from './proof-plan';
+import {ResearchGoal, researchGoal, researchNext} from './research';
 import {markReviewed, ProtectedTheorem, ReviewMarks, ReviewPoint, reviewProgress, reviewSource, updateProtection} from './review';
-import {forgetOdinKey} from './odin-key';
-import {OdinSession} from './odin-session';
+import {forgetOdinKey, restoreGimle} from './odin-key';
+import {OdinKeyRejected, verificationPool} from './odin';
+import {GimleWindow, OdinSession} from './odin-session';
+import {RunHistory} from './run-history';
 import {readSession} from './review-session';
 import {projectHealthSession, projectImpactSession, searchProject} from './project-search';
 import {projectRoot, RecheckPlan} from './project-claims';
-import {runChecks} from './project-recheck';
+import {Discussion, Receipt, requestDiscussion} from './discussion';
+import {readSaved} from './project-claims';
+import {projectInbox} from './inbox';
+import {downloadClaim, projectSite} from './claim-link';
+import {openWorkspace} from './project-workspace';
+import {shareNotebook} from './share-notebook';
+import {recheckConfirmation, runChecks} from './project-recheck';
 import {GitHistory} from './git-history';
 import {acceptDecision, reviewDecision} from './accept-decision';
 
 const executionSettings = ['pythonPath', 'executionBackend', 'elaborationTimeoutMs', 'memoryLimitMb'];
 
 interface Preview {
+  discussion?: Discussion;
   odin: OdinSession;
   panel: vscode.WebviewPanel;
   backend: Backend;
@@ -88,6 +99,52 @@ export function activate(context: vscode.ExtensionContext) {
   const output = vscode.window.createOutputChannel('Glitnir');
   setup = new EnvironmentSetup(context, output);
   context.subscriptions.push(output);
+  const gimle:GimleWindow = {};
+  const inboxes = new Set<vscode.WebviewPanel>();
+  const pickers = new Set<vscode.CancellationTokenSource>();
+  const restore = new AbortController();
+  let restoring:Promise<void>|undefined;
+  context.subscriptions.push({dispose:()=>restore.abort()});
+  function receiptKey(preview:Preview, session:NonNullable<GimleWindow['current']>) {
+    return 'discussion.v1.'+createHash('sha256').update(JSON.stringify([
+      session.origin,session.account.owner,preview.uri.toString(),
+    ])).digest('hex');
+  }
+  function bindDiscussion(preview:Preview, shared?:Omit<Discussion,'token'>) {
+    const session = gimle.current;
+    if (!session || !vscode.workspace.isTrusted) return;
+    const key = receiptKey(preview,session);
+    if (shared && shared.session !== session) return;
+    const previous = preview.discussion;
+    const saved = shared ?? context.workspaceState.get<Receipt>(key);
+    if (!saved) {
+      preview.discussion = undefined;
+      void preview.panel.webview.postMessage({type:'discussionCleared'});
+      return;
+    }
+    const {sha,project,revision,names} = saved;
+    const same = previous?.session === session && previous.project === project && previous.revision === revision;
+    const token = same ? previous.token : randomUUID();
+    preview.discussion = same ? previous : {sha,project,revision,names,session,token};
+    if (shared) void context.workspaceState.update(key,{sha,project,revision,names});
+    void preview.panel.webview.postMessage({type:'sharedRevision',site:projectSite(session.origin),sha,revision,names,project,token,login:session.account.login});
+  }
+  function announceLogin() {
+    if (!gimle.current || !vscode.workspace.isTrusted) return;
+    for (const other of previews.values()) {
+      if (other.ready) bindDiscussion(other);
+      if (other.ready) void other.panel.webview.postMessage({type:'gimleConnected',login:gimle.current.account.login});
+    }
+  }
+  function restoreAccount() {
+    if (restoring || restore.signal.aborted || context.extensionMode !== vscode.ExtensionMode.Production) return restoring;
+    const signal = AbortSignal.any([restore.signal,AbortSignal.timeout(15000)]);
+    return restoring = restoreGimle(context.secrets,signal).then(session=>{
+      if (!session || signal.aborted || !vscode.workspace.isTrusted || gimle.current || gimle.signingIn) return;
+      gimle.current = session;
+      announceLogin();
+    });
+  }
   let environmentEpoch = 0;
   let rechecking = false;
   let batchOwner: {backend:Backend; uri:vscode.Uri; stop:()=>void} | undefined;
@@ -210,7 +267,9 @@ export function activate(context: vscode.ExtensionContext) {
         enableScripts: true, localResourceRoots: [media, ...[...integrations.entries.values()].map(item => item.resources)], retainContextWhenHidden: true,
       });
     } catch (error) { await backend.close(); throw error; }
-    const odin = new OdinSession(context.extensionMode !== undefined && context.extensionMode === vscode.ExtensionMode.Development, context.secrets);
+    const development = context.extensionMode !== undefined && context.extensionMode === vscode.ExtensionMode.Development;
+    const history = new RunHistory(context.workspaceState,uri.toString(),development);
+    const odin = new OdinSession(development, context.secrets, history, gimle);
     const preview: Preview = {odin, panel, backend, uri, python: environment.python, ready: false, accepting: false};
     previews.set(key, preview);
     const gitHistory = new GitHistory(key);
@@ -254,31 +313,44 @@ export function activate(context: vscode.ExtensionContext) {
       if (dirty()) throw new Error('Save or revert unsaved Lean files before rechecking.');
     }
 
-    async function runRecheck(root: string, plan: RecheckPlan) {
+    let impactRun: {id:string; cancel:()=>void} | undefined;
+    async function runRecheck(root: string, plan: RecheckPlan, impactToken?: string) {
       const count = plan.files.length;
       const label = count === 1 ? '1 notebook' : `${count} notebooks`;
-      const order = plan.files.map(({file},i) => `${i+1}. ${file}`);
-      if (count > 10) {
-        output.appendLine('Recheck order\n' + order.join('\n'));
-        output.show(true);
+      // Project health can target an arbitrary file outside the active notebook.
+      if (count === 1 && !impactToken) {
+        const choice = await vscode.window.showInformationMessage(`Recheck ${plan.files[0].file}?`,
+          {modal:true,detail:'Checks the saved file. Rebuild changed imports first.'}, 'Recheck');
+        if (choice !== 'Recheck') return;
       }
-      const choice = await vscode.window.showWarningMessage(count === 1 ? `Recheck ${plan.files[0].file}?` : `Recheck affected proofs in ${label}?`, {
-        modal:true, detail:[
-          'Checks whole saved files and updates Glitnir records. Uses existing Lake builds. Rebuild changed imports first. Stops at the first failure.',
-          plan.partial ? 'Saved dependencies are incomplete. Other notebooks may also need checking.' : '',
-          ...order.slice(0,10),
-          count > 10 ? `… and ${count-10} more. Full list in Glitnir output.` : '',
-        ].filter(Boolean).join('\n'),
-      }, 'Recheck');
-      if (choice !== 'Recheck') return;
+      let page = 0;
+      for (let batch = recheckConfirmation(plan); batch; batch = recheckConfirmation(plan,page)) {
+        const options = ['Recheck', ...(page ? ['Previous'] : []), ...(batch.more ? ['Next'] : [])];
+        const choice = await vscode.window.showInformationMessage(batch.title, {modal:true,detail:batch.detail}, ...options);
+        if (choice === 'Recheck') break;
+        if (choice !== 'Next' && choice !== 'Previous') return;
+        guardRecheck();
+        page += choice === 'Next' ? 1 : -1;
+      }
       guardRecheck();
       const job = Promise.resolve(vscode.window.withProgress({
-        location:vscode.ProgressLocation.Notification, title:'Rechecking affected proofs', cancellable:true,
+        location:vscode.ProgressLocation.Notification, title:count === 1 ? 'Rechecking notebook' : `Rechecking ${label}`, cancellable:true,
       }, async (progress, token) => {
         let done = 0, cancelled = false, changed = false;
         const warnings: string[] = [];
         const touched = new Set<string>();
-        const cancel = () => { cancelled = true; void batchOwner?.backend.close(); };
+        const reportImpact = () => {
+          if (impactRun && currentPreview() && done < count) void panel.webview.postMessage({type:'recheckProgress',progress:{
+            token:impactToken, run:impactRun.id, current:done+1, total:count, file:plan.files[done].file, cancelling:cancelled,
+          }});
+        };
+        const cancel = () => {
+          if (cancelled) return;
+          cancelled = true;
+          reportImpact();
+          void batchOwner?.backend.close();
+        };
+        if (impactToken) impactRun = {id:randomUUID(),cancel};
         const interrupt = () => { changed = true; cancel(); };
         const inputChanged = (input: vscode.Uri) => {
           if (input.fsPath.startsWith(root + path.sep)) interrupt();
@@ -302,7 +374,8 @@ export function activate(context: vscode.ExtensionContext) {
               throw new Error('Project changed. Refresh Project health or reopen the impact graph.');
             }
             guard();
-            progress.report({message:`${done+1}/${count} · ${file}`});
+            progress.report({message:count === 1 ? file : `${done+1}/${count} · ${file}`});
+            reportImpact();
             touched.add(target);
             const server = startServer(target);
             batchOwner = {backend:server,uri:vscode.Uri.file(target),stop:cancel};
@@ -315,11 +388,15 @@ export function activate(context: vscode.ExtensionContext) {
           void vscode.window.showInformationMessage(`Rechecked ${label}. Review saved results in Project health.`);
         } catch (error) {
           if (!currentPreview() || shuttingDown) return;
-          const summary = `${done} of ${count} notebooks completed.`;
+          const summary = count === 1 ? plan.files[0].file : `${done} of ${count} notebooks completed.`;
           if (changed) throw new Error(`Project inputs changed. Refresh Project health or reopen the impact graph. ${summary}`);
           if (cancelled || token.isCancellationRequested) void vscode.window.showInformationMessage(`Recheck cancelled. ${summary}`);
-          else throw new Error(`${plan.files[done]?.file ?? 'Recheck'}: ${error instanceof Error ? error.message : error} ${summary}`);
+          else throw new Error(`${plan.files[done]?.file ?? 'Recheck'}: ${error instanceof Error ? error.message : error}${count > 1 ? ' ' + summary : ''}`);
         } finally {
+          if (impactRun) {
+            impactRun = undefined;
+            if (currentPreview()) void panel.webview.postMessage({type:'recheckProgress',progress:null});
+          }
           batchOwner = undefined;
           for (const listener of listeners) listener.dispose();
           if (touched.size) touched.add(key);
@@ -333,11 +410,11 @@ export function activate(context: vscode.ExtensionContext) {
       stopping.add(job);
       try { await job; } finally { stopping.delete(job); }
     }
-    const requestRecheck = (root:string,plan:RecheckPlan) => {
+    const requestRecheck = (root:string,plan:RecheckPlan,impactToken?:string) => {
       guardRecheck();
       if (rechecking) throw new Error('A project recheck is already in progress.');
       rechecking = true;
-      void runRecheck(root,plan).catch(error => {
+      void runRecheck(root,plan,impactToken).catch(error => {
         if (currentPreview()) void vscode.window.showErrorMessage(error.message);
       }).finally(() => { rechecking = false; });
     };
@@ -346,6 +423,19 @@ export function activate(context: vscode.ExtensionContext) {
     let reviewWritePending = false;
     panel.webview.onDidReceiveMessage(async message => {
       if (!message || typeof message !== 'object') return;
+      if (message.type === 'claimDiscussion' && Number.isSafeInteger(message.id)) {
+        const target = preview.discussion;
+        try {
+          if (!target || !currentPreview() || !vscode.workspace.isTrusted) throw new Error();
+          const source = await readSaved(key);
+          const sha = createHash('sha256').update(source.toString('utf8').replaceAll('\r\n','\n')).digest('hex');
+          if (dirty() || target.sha !== sha || preview.discussion !== target) throw new Error();
+          const result = await requestDiscussion(target,gimle.current,message.body);
+          if (preview.discussion !== target || gimle.current !== target.session || !vscode.workspace.isTrusted) throw new Error();
+          await replyToPreview(message.id,200,result);
+        } catch { await replyToPreview(message.id,409,{error:'Check access and the shared source.'}); }
+        return;
+      }
       if (message.type === 'integration' || message.type === 'openNotebookRequest') {
         try {
           if (!vscode.workspace.isTrusted) throw new Error('The workspace is no longer trusted.');
@@ -353,6 +443,10 @@ export function activate(context: vscode.ExtensionContext) {
             if (await integration.message?.(message, {uri, python: environment.python, post: value => panel.webview.postMessage(value)})) break;
           }
         } catch { void vscode.window.showErrorMessage('Editor integration could not handle the request.'); }
+        return;
+      }
+      if (message.type === 'cancelRecheck') {
+        if (impactRun && message.run === impactRun.id && currentPreview()) impactRun.cancel();
         return;
       }
       if (['projectImpact', 'projectHealth'].includes(message.type) && Number.isSafeInteger(message.id)) {
@@ -385,9 +479,23 @@ export function activate(context: vscode.ExtensionContext) {
         return;
       }
       if (message.type === 'odinRun' && Number.isSafeInteger(message.id)) {
+        const session = gimle.current;
         try {
+          if (message.body === 'signIn') restore.abort();
+          if (message.body === 'workers' && session && vscode.workspace.isTrusted) {
+            const status = await verificationPool(session.origin,session.key,AbortSignal.timeout(3500));
+            await replyToPreview(message.id,200,gimle.current === session ? status : 'unknown');
+            return;
+          }
+          if (message.body === 'signOut') {
+            disconnectOdin();
+            await replyToPreview(message.id, 200, null);
+            return;
+          }
+          if (!gimle.current && !['signIn','disconnect'].includes(message.body)) throw new Error('Sign in with Gimle first.');
           const reviewing = ['review','apply','undo','retry'].includes(message.body?.kind);
           if (reviewing) {
+            if (!folder) throw new Error('Open the Lake project folder in VS Code, then reopen this notebook to review the proof.');
             guardRecheck();
             if (config.get<string>('executionBackend','local') !== 'local') throw new Error('Proof review requires local checking.');
             if (preview.accepting || reviewWritePending) throw new Error('Another review is in progress.');
@@ -405,8 +513,10 @@ export function activate(context: vscode.ExtensionContext) {
           } finally {
             if (reviewing) preview.accepting = reviewWritePending = false;
           }
+          if (message.body === 'signIn') announceLogin();
           await replyToPreview(message.id, 200, run);
         } catch (error) {
+          if (error instanceof OdinKeyRejected && session && session === gimle.current) disconnectOdin(true);
           await replyToPreview(message.id, 400, {error:error instanceof Error ? error.message : 'Odin unavailable.'});
         }
         return;
@@ -417,7 +527,7 @@ export function activate(context: vscode.ExtensionContext) {
         try {
           if (!vscode.workspace.isTrusted) throw new Error('Workspace trust is required.');
           const action = message.body?.action;
-          const response = await backend.request('/api/notebook');
+          const response = await planSnapshot(backend);
           if (response.status !== 200 || response.json?.error || dirty() || response.json.sha256 !== message.body?.sha256) {
             throw new Error('Save Lean edits and reopen Changes after the notebook refreshes.');
           }
@@ -430,13 +540,20 @@ export function activate(context: vscode.ExtensionContext) {
           const previous = stored?.source && stored.history ? {source: stored.source, history: stored.history} : undefined;
           const pinKey = 'protected.v1.' + uri.toString();
           const pins = context.workspaceState.get<ProtectedTheorem[]>(pinKey, []);
+          const goalKey = 'research.v1.' + uri.toString();
+          const focus = context.workspaceState.get<ResearchGoal>(goalKey);
+          const goalToken = createHash('sha256').update(JSON.stringify([current.sha256,focus,
+            current.project_claims.map(row=>[row.name,row.type_sha256])])).digest('hex');
           const comparisonId = createHash('sha256').update(JSON.stringify([current, previous?.history])).digest('hex');
-          const token = createHash('sha256').update(JSON.stringify([comparisonId, pins])).digest('hex');
+          const token = createHash('sha256').update(JSON.stringify([comparisonId, pins, focus])).digest('hex');
           const progress = reviewProgress(current, stored?.marks ?? []);
           let json: object = {};
           if (action === 'read') {
             const session = previous && await readSession(key, previous.source.sha256, current.sha256, previous.history[0]?.at);
-            json = {current, previous, token, pins, comparisonId, reviewed: progress.names, session};
+            json = {current, previous, token, pins, goalToken, goal:focus && researchNext(current,focus), plan:proofPlan(current), planToken:planToken(current), hasRuns:history.available, comparisonId, reviewed: progress.names, session};
+          } else if (action === 'goal' || action === 'clearGoal') {
+            if (goalToken !== message.body.token) throw new Error('Review changed. Refresh before updating your research goal.');
+            await context.workspaceState.update(goalKey,action === 'goal' ? researchGoal(current,message.body.name) : undefined);
           } else if (action === 'mark' || action === 'unmark') {
             if (token !== message.body.token) throw new Error('Comparison changed. Refresh Review before marking this item.');
             const marks = progress.update(action, message.body.name);
@@ -468,6 +585,9 @@ export function activate(context: vscode.ExtensionContext) {
       if (message.type === 'ready') {
         preview.ready = true;
         if (vscode.workspace.isTrusted) {
+          if (gimle.current) bindDiscussion(preview);
+          if (gimle.current) void panel.webview.postMessage({type:'gimleConnected',login:gimle.current.account.login});
+          else restoreAccount();
           const pins = context.workspaceState.get<ProtectedTheorem[]>('protected.v1.' + uri.toString());
           if (pins?.length) void panel.webview.postMessage({type: 'protectedTheorems', pins});
         }
@@ -670,6 +790,8 @@ export function activate(context: vscode.ExtensionContext) {
           preview.leanJob = undefined;
           if (holder && typeof holder.id === 'string' && LEAN_JOB_ID.test(holder.id)) {
             const owner = jobOwners().find(p => p.backend.ownsProcess(holder.owner_pid));
+            // Impact runs a dedicated backend, even in the preview that started it.
+            holder.impact_recheck = Boolean(impactRun && batchOwner && owner === batchOwner);
             if (holder.can_stop === true && owner) preview.leanJob = {id: holder.id, owner: owner.backend};
           }
           if (holder) {
@@ -707,13 +829,18 @@ export function activate(context: vscode.ExtensionContext) {
       else void vscode.window.showInformationMessage('Focus a Glitnir notebook to use its review commands.');
     }));
   }
-  function disconnectOdin() {
+  function disconnectOdin(expired = false) {
+    restore.abort();
+    gimle.current = undefined;
+    for (const picker of pickers) picker.cancel();
+    for (const panel of inboxes) panel.dispose();
     for (const preview of previews.values()) {
+      preview.discussion = undefined;
       preview.odin.disconnect();
-      void preview.panel.webview.postMessage({type:'odinDisconnected'});
+      void preview.panel.webview.postMessage({type:'odinDisconnected',expired});
     }
   }
-  context.subscriptions.push(vscode.commands.registerCommand('glitnir.disconnectOdin', disconnectOdin));
+  context.subscriptions.push(vscode.commands.registerCommand('glitnir.disconnectOdin', () => disconnectOdin()));
   context.subscriptions.push(vscode.commands.registerCommand('glitnir.forgetGimleKey', async () => {
     disconnectOdin();
     try {
@@ -751,6 +878,53 @@ export function activate(context: vscode.ExtensionContext) {
       try { await searchProject(active, command === 'showClaimImpact'); }
       catch (error) { void vscode.window.showErrorMessage(String(error)); }
     })),
+    ...['glitnir.openSharedClaim','glitnir.projectDiscussions','glitnir.projectWorkspace','glitnir.shareProject'].map(command=>vscode.commands.registerCommand(command,async()=>{
+      try {
+        if (!vscode.workspace.isTrusted) throw new Error();
+        if (!gimle.current) await restoreAccount();
+        if (!vscode.workspace.isTrusted) return;
+        if (!gimle.current) {
+          const preview = [...previews.values()].find(item=>item.panel.active);
+          if (!preview) {
+            void vscode.window.showInformationMessage('Open a trusted Glitnir notebook to sign in first.');
+            return;
+          }
+          const file = preview.uri.fsPath;
+          await preview.odin.handle('signIn',path.dirname(file),file,dirty);
+          announceLogin();
+        }
+        if (command === 'glitnir.projectWorkspace' || command === 'glitnir.shareProject') {
+          const active = [...previews.values()].find(item=>item.panel.active)?.uri ?? vscode.window.activeTextEditor?.document.uri;
+          try { await openWorkspace(context,gimle,inboxes,media,active,command==='glitnir.shareProject'); }
+          catch (error) { void vscode.window.showErrorMessage(error instanceof Error ? error.message : 'Project unavailable.'); }
+          return;
+        }
+        if (command === 'glitnir.projectDiscussions') {
+          await projectInbox(gimle,inboxes,pickers);
+          return;
+        }
+        const session = gimle.current;
+        if (!session) return;
+        const link = await vscode.window.showInputBox({title:'Open shared claim · '+session.account.login, prompt:'Paste a Gimle claim link to read its saved revision.'});
+        if (!link || gimle.current !== session) return;
+        const saved = await downloadClaim(session,link.trim());
+        if (gimle.current !== session || !vscode.workspace.isTrusted) return;
+        const panel = vscode.window.createWebviewPanel('glitnir.sharedClaim','Shared · '+saved.name,vscode.ViewColumn.Active,
+          {enableScripts:true,localResourceRoots:[media]});
+        inboxes.add(panel);
+        panel.onDidDispose(()=>inboxes.delete(panel));
+        panel.webview.html = previewHtml(panel.webview,media,'',[],false,saved);
+      } catch {
+        void vscode.window.showErrorMessage(command === 'glitnir.openSharedClaim'
+          ? 'Could not open this shared claim. Check the link, signed-in server and revision access.'
+          : 'Could not open project discussions. Check workspace trust, sign-in and server availability.');
+      }
+    })),
+    vscode.commands.registerCommand('glitnir.shareNotebook', async () => {
+      const active = [...previews.values()].find(preview => preview.panel.active);
+      try { await shareNotebook(active, gimle, dirty, announceLogin, target => { if (active) bindDiscussion(active,target); }); }
+      catch (error) { void vscode.window.showErrorMessage(error instanceof Error ? error.message : 'Sharing failed.'); }
+    }),
     vscode.commands.registerCommand('glitnir.openPreview', async uri => {
       try { await openPreview(uri); } catch (error) { void vscode.window.showErrorMessage(String(error)); }
     }),

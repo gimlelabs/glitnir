@@ -13,7 +13,7 @@ Layout, under the user's cache (:func:`store_directory`)::
     glitnir/              owned by the user, writable by nobody else
       artifacts/          0700
         .lock             shared while a check uses the store, exclusive to prune
-        .usage            the total size found by the last full pruning scan
+        .usage            the last scan time and bytes accounted for
         blobs/            0700
           toolchain/      0700; files of the Lean toolchain, shared by all checks
           p<hash>/        0700; one project's compiled inputs (`project_namespace`)
@@ -46,8 +46,8 @@ never changes, because a malware scanner may treat a changed file as new and
 inspect it again. Every check holds a shared lock on ``.lock`` from before its
 snapshot is captured until its last Lean process has finished, and pruning
 needs the exclusive lock, so no file an in-progress check references is ever
-removed. A full scan of the stored files is skipped while the last scan's total
-plus what checks since have added is within bounds.
+removed. A full scan of the stored files is skipped while the base total plus
+additions in subsequent use records is within bounds.
 """
 
 import errno
@@ -335,6 +335,22 @@ def _read_small(name: str, directory: int, limit: int) -> bytes | None:
         os.close(descriptor)
 
 
+def _added_bytes(uses: int, name: str) -> int | None:
+    """Read only the size header. Missing or incomplete accounting needs a scan."""
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=uses)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                return None
+            header, newline, _ = os.read(fd, 32).partition(b"\n")
+        finally:
+            os.close(fd)
+    except OSError:
+        return None
+    match = _ADDED.fullmatch(header.decode("ascii", "replace"))
+    return int(match[1]) if newline and match else None
+
+
 def _read_use(uses: int, name: str) -> tuple[int, list[str]]:
     """Return the bytes one check added and the files it used; nothing if invalid."""
     data = _read_small(name, uses, USE_RECORD_ENTRIES * 90 + 64)
@@ -349,7 +365,7 @@ def _read_use(uses: int, name: str) -> tuple[int, list[str]]:
 
 
 def _read_usage(root: int) -> tuple[int, int] | None:
-    """Return the last full scan's total bytes and time, if recorded."""
+    """Return the base byte count and time of the last full scan."""
     data = _read_small(".usage", root, 4096)
     try:
         value = json.loads(data) if data is not None else None
@@ -366,7 +382,7 @@ def _read_usage(root: int) -> tuple[int, int] | None:
 
 
 def _write_usage(root: int, total: int, scanned: int) -> None:
-    """Record a full scan's result, replacing the previous record."""
+    """Replace the base byte count and last full scan time atomically."""
     temporary = f".usage.{os.getpid()}.{secrets.token_hex(8)}.tmp"
     output = os.open(
         temporary,
@@ -455,8 +471,8 @@ def _prune(root: int, blobs: int, uses: int, budget: int) -> None:
     """Keep the store within its bounds, least recently used files first.
 
     Only called under the exclusive lock, when no check uses any stored file
-    and no writer is active. When the last full scan's total plus what checks
-    have added since is within bounds, nothing is scanned.
+    and no writer is active. Between full scans, fold expired
+    additions into the base count without traversing the stored files.
     """
     now = time.time_ns()
     with os.scandir(uses) as children:
@@ -464,15 +480,27 @@ def _prune(root: int, blobs: int, uses: int, budget: int) -> None:
             (c.name for c in children if _USE_RECORD.fullmatch(c.name)), reverse=True
         )
     usage = _read_usage(root)
-    if usage is not None:
+    if usage is not None and len(records) <= 2 * MAX_USE_RECORDS:
         total, scanned = usage
-        newer = [name for name in records if int(name.split(".", 1)[0]) > scanned]
-        if (
-            0 <= now - scanned < FULL_SCAN_SECONDS * 10**9
-            and len(newer) <= MAX_USE_RECORDS
-        ):
-            estimate = total + sum(_read_use(uses, name)[0] for name in newer)
-            if estimate <= _bound(estimate, budget, blobs):
+        if 0 <= now - scanned < FULL_SCAN_SECONDS * 10**9:
+            estimate = total
+            valid = True
+            for index, name in enumerate(records):
+                if int(name.split(".", 1)[0]) <= scanned:
+                    break
+                added = _added_bytes(uses, name)
+                if added is None:
+                    valid = False
+                    break
+                estimate += added
+                if index >= MAX_USE_RECORDS:
+                    total += added
+            if valid and estimate <= _bound(estimate, budget, blobs):
+                # Account for expired records before deleting them. Interruption
+                # can only overestimate usage. Keep the daily scan deadline.
+                if total != usage[0]:
+                    _write_usage(root, total, scanned)
+                _trim_uses(uses, records)
                 return
     entries = _scan(blobs)
     total = sum(size for _, size in entries.values())
@@ -496,12 +524,17 @@ def _prune(root: int, blobs: int, uses: int, budget: int) -> None:
             except OSError:
                 continue
             total -= entries[entry][1]
+    _write_usage(root, total, now)
+    _trim_uses(uses, records)
+
+
+def _trim_uses(uses: int, records: list[str]) -> None:
+    """Retain the most recent records for least-recently-used eviction."""
     for name in records[MAX_USE_RECORDS:]:
         try:
             os.unlink(name, dir_fd=uses)
         except OSError:
             pass
-    _write_usage(root, total, now)
 
 
 def _finish(

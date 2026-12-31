@@ -1,0 +1,20 @@
+body { background:#fff; color:#213549; margin:0; font:15px/1.5 system-ui,sans-serif; }
+#inbox { max-width:790px; margin:5vh auto; padding:0 24px; }
+#project, #rows small { color:#536b81; font-size:13px; }
+#inbox h1 { font-size:32px; margin:.2em 0 .6em; }
+#inbox button { background:white; color:#1e5c9d; border:none; font:inherit; cursor:pointer; padding:10px 15px; }
+#inbox button:hover { background:#eff5fc; }
+#inbox button:focus-visible { outline:2px solid #215eaa; }
+#inbox nav { border-bottom:1px solid #cedce9; }
+#inbox [aria-pressed=true] { box-shadow:inset 0 -3px #245eaa; background:#edf4fd; font-weight:600; }
+#status:empty { display:none; }
+#rows button { display:grid; grid-template-columns:1fr auto; text-align:left; color:inherit; gap:.3em 1em; width:100%; overflow-wrap:anywhere; padding:18px 12px; border-bottom:1px solid #d9e3eb; }
+#rows strong { font:600 16px monospace; }
+#rows b { font-size:13px; color:#205ba4; }
+#rows :is(small,span) { grid-column:1/-1; }
+.claim-discussion button { font:inherit; cursor:pointer; background:#fff; color:#213549; padding:5px 10px; border:1px solid #bdccdc; border-radius:5px; }
+.claim-discussion .primary { color:white; background:#205ba4; }
+.claim-discussion textarea { color:#213549; background:white; }
+.claim-discussion details + button { margin-bottom:12px; }
+.claim-discussion .thread-actions { flex-wrap:wrap; }
+.claim-discussion .thread-project { font-size:13px; color:#52697d; }

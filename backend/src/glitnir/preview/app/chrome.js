@@ -495,6 +495,14 @@
     stop.hidden = !canStop;
   }
 
+  function exploreCheckNotice(check, sourceSha) {
+    if (check.cancelled) return 'Check cancelled';
+    if (check.status !== 'checked_snapshot') return check.message || 'Check unavailable';
+    if (check.save_error) return check.save_error;
+    if (check.source_sha256 !== sourceSha) return 'The saved source has changed since this check.';
+    return $('project-check').querySelector('[role=status]')?.textContent || '';
+  }
+
   let renderedCheckHTML;
   function renderChrome() {
     const d = UI.data, cs = claims();
@@ -515,7 +523,10 @@
     const project = d.preview?.mode === 'project';
     const outOfDate = cs.filter(c => c.project && c.project.current === false).length;
     const uncompared = cs.filter(c => c.project && c.project.current === null && !c.project.input_verification_message).length;
-    const unverified = cs.filter(c => c.project && c.project.current === null && c.project.input_verification_message).length;
+    const affected = cs.filter(c => c.project?.current === null && c.project.input_verification_message);
+    const unverified = d.preview?.freshness?.status === 'checking' ? 0 : affected.length;
+    const lakeBuild = unverified && affected.every(c => c.project.lake_build_unverified === true);
+    const inputLabel = lakeBuild ? 'Lake build not verified' : 'unverified';
     const notRechecked = cs.filter(c => c.project?.not_rechecked).length;
     const covered = project && requestedCut(d.project_withheld) ? d.project_withheld.through_line : null;
     const checkedScope = cs.filter(c => !c.project?.not_rechecked);
@@ -527,7 +538,7 @@
     if (notRechecked) lastCheck.push(stat(notRechecked, 'muted', 'not rechecked'));
     const inputVerification = [outOfDate && stat(outOfDate, 'amber', 'out of date'),
       uncompared && stat(uncompared, '', 'not compared'), unverified && (unverified === cs.length
-        ? '<span class="stat">unverified</span>'
+        ? `<span class="stat">${inputLabel}</span>`
         : stat(unverified, '', 'unverified'))].filter(Boolean);
     const results = walkthroughUnchecked() ? '' : project
       ? [group('Last check', lastCheck), group('Current inputs', inputVerification)].filter(Boolean).join(' ')
@@ -537,9 +548,14 @@
     if (project && unverified && unverified === cs.length && cs.every(c => c.status === 'checked')
         && !notRechecked && !covered && !walkthroughUnchecked() && !d.checking.length
         && d.preview.freshness?.status !== 'checking' && d.preview.check?.status !== 'running') {
-      $('subline').innerHTML = `<span class="stat">${unverified} kernel checked at last check · current inputs unverified</span>`;
+      $('subline').innerHTML = `<span class="stat">${unverified} kernel checked at last check · ${lakeBuild ? 'Lake build not verified' : 'current inputs unverified'}</span>`;
     }
     $('input-verification-detail').hidden = !project || walkthroughUnchecked() || !inputVerification.length;
+    // The same environment comparison applies to every affected claim.
+    const reason = $('input-verification-reason');
+    reason.textContent = unverified ? affected[0].project.input_verification_message +
+      (lakeBuild ? ' Check uses existing builds. Rebuild changed imports first.' : '') : '';
+    reason.hidden = !reason.textContent || $('input-verification-detail').hidden;
     const stale = cs.filter(c => c.status === 'stale' && !checking(c.name) && c.record);
     $('banner').hidden = !stale.length;
     $('banner-text').textContent = `${stale.length} result${stale.length > 1 ? 's' : ''} no longer match${stale.length > 1 ? '' : 'es'} the file: ${stale.map(c => c.name).join(', ')}.`;
@@ -558,31 +574,56 @@
     $('proof-availability').hidden = !unsupported;
     // The message already names any lean-toolchain read error: shown verbatim.
     $('lean-unsupported-text').textContent = unsupported ? walkthroughMessage() || d.preview.lean?.message || '' : '';
-    $('check-project').hidden = !project || linked || recorded() || unsupported || UI.mode === 'graph';
-    $('check-project').disabled = checkBusy();
+    const checkButton = $('check-project');
+    checkButton.hidden = !project || linked || recorded() || unsupported;
+    checkButton.disabled = checkBusy();
+    checkButton.title = 'Save and check ' + d.file + ' only';
     const check = d.preview?.check;
     const checkingNow = !linked && project && check?.status === 'running';
-    if (!linked && (UI.checkRequested || checkingNow)) UI.dismissedCheckSha = null;
+    if (!linked && (UI.checkRequested || checkingNow)) {
+      UI.dismissedCheckSha = null;
+      checkButton.setAttribute('aria-busy', 'true');
+      checkButton.setAttribute('aria-label', 'Checking…');
+    } else if (checkButton.hasAttribute('aria-busy')) {
+      checkButton.removeAttribute('aria-busy');
+      checkButton.removeAttribute('aria-label');
+    }
     const checkDismissed = check?.status === 'checked_snapshot' && check.source_sha256 === UI.dismissedCheckSha;
     $('project-check').hidden = !project || linked || walkthroughUnchecked() || !check || checkDismissed;
+    // A dismissed result must leave the saved warning visible in the notebook.
+    const warning = $('doc').querySelector(':scope > .withheld-error');
+    const sameFailure = check?.status === 'checked_snapshot' && check.source_sha256 === d.sha256 &&
+      !d.project_withheld?.stale && !!check.withheld && !requestedCut(check.withheld) &&
+      check.withheld.from_line === d.project_withheld?.from_line && check.withheld.message === d.project_withheld?.message;
+    if (warning) warning.hidden = sameFailure && !$('project-check').hidden;
     const checkHTML = project ? projectCheckHTML(check, d.sha256, true) : '';
     if (checkHTML !== renderedCheckHTML) {
       $('project-check').innerHTML = checkHTML;
       renderedCheckHTML = checkHTML;
     }
+    // Explore hides the long snapshot panel. Keep refusals, cancellation
+    // and incomplete results visible without pushing the graph off screen.
+    const notice = $('explore-check-notice');
+    const terminal = !linked && !recorded() && !checkingNow && !UI.checkRequested && !checkDismissed && check;
+    const feedback = problem || (terminal ? exploreCheckNotice(check, d.sha256) : '');
+    notice.hidden = UI.mode !== 'graph' || !feedback;
+    if (notice.textContent !== feedback) notice.textContent = feedback;
     const activity = $('run-activity');
     if (checkingNow) activity.append($('project-check'));
     else $('load-error').parentElement.insertBefore($('project-check'), $('load-error'));
     const proofRun = ['running', 'saving'].includes(UI.goals?.trace?.status) || UI.goals?.trace?.freshness?.status === 'checking' ? UI.goals : null;
     const showProof = !linked && proofRun;
     $('proof-run-activity').innerHTML = showProof ? proofProgressHTML(proofRun) : '';
+    const showImpact = UI.impactProgress &&
+      (UI.mode !== 'graph' || !$('graph-view').querySelector('.impact-running'));
+    $('impact-run-activity').innerHTML = showImpact ? workbench.impactProgressHTML(UI.impactProgress) : '';
     const holder = d.lean_job;
     if (stoppingLeanJob !== holder?.id) stoppingLeanJob = null;
     const shownLocally = holder?.same_process && (
       (holder.kind === 'proof' && showProof)
       || (holder.kind === 'check' && checkingNow && check.message !== 'Waiting for another Lean run to finish.')
     );
-    const showHolder = holder && !shownLocally;
+    const showHolder = holder && !shownLocally && !(holder.impact_recheck && UI.impactProgress);
     const holderStatus = $('shared-lean-activity');
     const stopShared = $('stop-shared-lean-job');
     const canStop = showHolder && HOST?.stopLeanJob && holder.can_stop && holder.id;
@@ -603,7 +644,7 @@
       holderStatus.textContent = holderText;
       $('shared-lean-announcement').textContent = holderText;
     }
-    activity.hidden = !checkingNow && !showProof && !showHolder;
+    activity.hidden = !checkingNow && !showProof && !showImpact && !showHolder;
     renderProjectDetails();
     if (project) {
       const env = d.preview.project;
@@ -611,8 +652,8 @@
       const unavailable = d.preview.check && !['running', 'checked_snapshot'].includes(d.preview.check.status);
       const attention = [
         outOfDate ? `${outOfDate} saved result${outOfDate > 1 ? 's are' : ' is'} out of date.` : '',
-        d.project_withheld && !covered ? 'Checking stopped before the end of the file.' : '',
-        unavailable ? 'The last check could not run.' : '',
+        d.project_withheld && !covered && !sameFailure && !check?.cancelled ? 'Checking stopped before the end of the file.' : '',
+        unavailable && !check.cancelled ? 'The last check could not run.' : '',
         // Plain text: the banner sets textContent, so nothing here is markup.
         typeof d.records_error === 'string' ? d.records_error : '',
       ].filter(Boolean);
@@ -782,11 +823,13 @@
     const sourceControl = UI.mode === 'source' && document.activeElement?.matches('#source [data-act]') ? {...document.activeElement.dataset} : null;
     const sourceFocus = UI.mode === 'source' && document.activeElement?.hasAttribute('data-source-line') ? document.activeElement.id : null;
     const activeGraphControl = UI.mode === 'graph' ? document.activeElement?.closest?.('#graph-view [data-act]') : null;
+    const graphRelation = activeGraphControl?.closest('[data-relation]')?.dataset.relation;
     const graphFocus = activeGraphControl ? { ...activeGraphControl.dataset, directory: !!activeGraphControl.closest('.claim-directory'), value: activeGraphControl.value} : null;
+    const inspectorFocus = UI.mode === 'graph' && document.activeElement?.closest('#graph-detail');
     const graphHeading = UI.mode === 'graph' && document.activeElement?.matches('#graph-detail h3');
     const graphLink = UI.mode === 'graph' && document.activeElement?.matches('#graph-detail a[href]') ? document.activeElement.getAttribute('href') : null;
     const graphCanvas = $('graph-view').querySelector('.proof-graph-canvas');
-    const graphScroll = graphCanvas ? {left: graphCanvas.scrollLeft, top: graphCanvas.scrollTop, sha: UI.data.sha256, scope: graphCanvas.dataset.scope, selected: graphCanvas.querySelector('.chosen')?.dataset.graphId} : null;
+    const graphScroll = graphCanvas ? {left: graphCanvas.scrollLeft, top: graphCanvas.scrollTop, sha: UI.data.sha256, scope: graphCanvas.dataset.scope, impact: $('graph-view').dataset.impact, selected: graphCanvas.querySelector('.chosen')?.dataset.graphId} : null;
     const graphDetail = $('graph-detail');
     const detailScroll = graphDetail ? {left: graphDetail.scrollLeft, top: graphDetail.scrollTop} : null;
     const atlasActive = UI.mode === 'graph' && $('graph-view').contains(document.activeElement) ? document.activeElement : null;
@@ -819,7 +862,7 @@
     restoreReadingFolds(foldFocus);
     renderReadingDepth();
     if (graphNotesFocus && UI.mode === 'graph' && !$('graph-view').querySelector('.proof-graph-notes')) {
-      ($('graph-view').querySelector('[data-act="graph-detail-picker"]') || document.querySelector('[data-mode="graph"]')).focus({preventScroll: true});
+      ($('graph-view').querySelector('.graph-search input, [data-act="graph-detail-picker"]') || document.querySelector('[data-mode="graph"]')).focus({preventScroll: true});
     }
     if (UI.mode === 'doc' && UI.documentLine?.sha === UI.data.sha256) {
       const target = documentTarget(UI.documentLine.line);
@@ -827,7 +870,7 @@
     }
     if (readingFocusId) $(readingFocusId)?.focus({preventScroll: true});
     if (sourceFocus) $(sourceFocus)?.focus({preventScroll: true});
-    if (sourceControl?.sha === UI.data.sha256) {
+    if (!active.isConnected && sourceControl?.sha === UI.data.sha256) {
       const control = [...$('source').querySelectorAll('[data-act]')].find(el => el.dataset.act === sourceControl.act && el.dataset.line === sourceControl.line);
       control?.focus({preventScroll: true});
     }
@@ -840,18 +883,22 @@
       if (atlasFocus.search && control) control.setSelectionRange(...atlasFocus.selection);
     }
     if (graphFocus && UI.mode === 'graph') {
-      const control = [...$('graph-view').querySelectorAll('[data-act]')].find(el => !!el.closest('.claim-directory') === graphFocus.directory && el.dataset.act === graphFocus.act && el.dataset.graphId === graphFocus.graphId && el.dataset.graphDetail === graphFocus.graphDetail && el.dataset.id === graphFocus.id && (graphFocus.act !== 'derivation-step' || el.value === graphFocus.value));
+      const control = [...$('graph-view').querySelectorAll('[data-act]')].find(el => !!el.closest('.claim-directory') === graphFocus.directory && el.dataset.act === graphFocus.act && el.dataset.graphId === graphFocus.graphId && el.dataset.graphDetail === graphFocus.graphDetail && el.dataset.id === graphFocus.id &&
+        el.closest('[data-relation]')?.dataset.relation === graphRelation && (graphFocus.act !== 'derivation-step' || el.value === graphFocus.value));
       const cancel = UI.exploreDerivation && graphFocus.act === 'goal' ? $('proof-run-activity').querySelector('[data-act="goal-cancel"]') : null;
-      (control || cancel)?.focus({preventScroll: true});
+      const fallback = graphRelation && ($('graph-detail')?.querySelector(`[data-act="graph-range"][data-key="${graphRelation}"]`) || $('graph-detail')?.querySelector('h3'));
+      const impactCancel = graphFocus.act === 'impact-recheck' && $('graph-detail')?.querySelector('[data-act="impact-cancel"]');
+      (control || cancel || impactCancel || fallback)?.focus({preventScroll: true});
     }
     if (UI.mode === 'graph') {
-      if (graphHeading) $('graph-detail')?.querySelector('h3')?.focus({preventScroll: true});
       if (graphLink) [...$('graph-view').querySelectorAll('#graph-detail a[href]')].find(link => link.getAttribute('href') === graphLink)?.focus({preventScroll: true});
+      const restoreHeading = inspectorFocus && document.activeElement === document.body;
+      if (graphHeading || restoreHeading) $('graph-detail')?.querySelector('h3')?.focus({preventScroll: true});
       const canvas = $('graph-view').querySelector('.proof-graph-canvas');
-      if (canvas && graphScroll?.sha === UI.data.sha256 && graphScroll.scope === canvas.dataset.scope && graphScroll.selected === canvas.querySelector('.chosen')?.dataset.graphId) {
+      if (canvas && graphScroll?.sha === UI.data.sha256 && graphScroll.scope === canvas.dataset.scope && graphScroll.impact === $('graph-view').dataset.impact && graphScroll.selected === canvas.querySelector('.chosen')?.dataset.graphId) {
         canvas.scrollLeft = graphScroll.left; canvas.scrollTop = graphScroll.top;
         const detail = $('graph-detail');
-        if (detail && detailScroll) { detail.scrollLeft = detailScroll.left; detail.scrollTop = detailScroll.top; }
+        if (detail && detailScroll && !restoreHeading) { detail.scrollLeft = detailScroll.left; detail.scrollTop = detailScroll.top; }
       }
       else revealGraphSelection();
     }
@@ -929,7 +976,7 @@
   }
 
   // Export from the saved snapshot, never an editor draft or the selected tab.
-  async function exportHTML(includeGoals) {
+  async function exportHTML(includeGoals, review) {
     if (!UI.data || UI.exporting || linkedPath()) return;
     UI.exporting = true;
     $('export-goals').disabled = $('export-html').disabled = true;
@@ -977,7 +1024,8 @@
       const modules = [...new Set((snapshot.references || []).map(item => item.module).filter(module => /^[A-Za-z_][A-Za-z0-9_]*$/.test(module)))].sort();
       const target = HOST?.prepareHTMLExport ? await HOST.prepareHTMLExport(modules) : {saved: true, siblings: []};
       if (!target.saved) return;
-      const html = await window.glitnirExport({content, source, title: exportTitle, renderedTitle, file: snapshot.file, sha256: snapshot.sha256, preview: snapshot.preview, results: snapshot.project_claims, withheld: snapshot.project_withheld,
+      if (review && (!await review.validate() || review.sha !== snapshot.sha256 || snapshot.sha256 !== UI.data?.sha256)) throw new Error('Review changed. Open Review again.');
+      const html = await window.glitnirExport({review, content, source, title: exportTitle, renderedTitle, file: snapshot.file, sha256: snapshot.sha256, preview: snapshot.preview, results: snapshot.project_claims, withheld: snapshot.project_withheld,
         trace: trace && trace === workbench.currentGoalTrace() && snapshot.sha256 === UI.data?.sha256 && snapshot.file === UI.data.file
           ? {status: trace.status, nodes: workbench.readingSteps(trace.nodes)} : null,
         css, availableExports: target.siblings || []});
@@ -1154,11 +1202,16 @@
     if (cell) {
       UI.sourceCell = {index: cell.index, sha256: sha};
       const selected = cell.kind === 'claim' ? cell.id : claim(cell.claim)?.name;
-      if (selected) { visit(selected); UI.selected = selected; }
+      if (selected) { visit(selected); UI.selected = selected; UI.outlineTarget = null; revealOutline = true; }
     }
     render();
     const target = valid && documentTarget(line);
-    if (target) { revealSection(target); target.focus({preventScroll: true}); target.scrollIntoView({behavior: reduced() ? 'auto' : 'smooth', block: 'center'}); }
+    if (target) {
+      revealSection(target);
+      target.focus({preventScroll: true});
+      // Complete the jump before polling can replace the target and cancel an animation.
+      target.scrollIntoView({behavior: 'instant', block: 'center'});
+    }
     else document.querySelector('[data-mode="doc"]').focus({preventScroll: true});
   }
 
@@ -1202,7 +1255,12 @@
       case 'diagram': diagramAction(b); break;
       case 'diagram-close': closeDiagram(); break;
       case 'diagram-condition': { e.preventDefault(); const details = document.getElementById(b.getAttribute('href').slice(1)); if (details) { details.open = true; details.querySelector('summary').focus(); details.scrollIntoView({block: 'nearest'}); } break; }
-      case 'document-line': e.preventDefault(); showDocument(Number(b.dataset.line), b.dataset.sha); break;
+      case 'document-line':
+        e.preventDefault();
+        // VS Code handles #doc at the window even for a prevented click.
+        e.stopPropagation();
+        showDocument(Number(b.dataset.line), b.dataset.sha);
+        break;
       case 'source-lines': e.preventDefault(); showSourceLines(Number(b.dataset.start), Number(b.dataset.end)); break;
       case 'source': if (linkedPath()) break; if (b.dataset.start && HOST) HOST.openSource({index: Number(b.dataset.index), sha256: b.dataset.sha, range: {start: Number(b.dataset.start), end: Number(b.dataset.end)}}); else openSource(Number(b.dataset.index)); break;
       case 'evidence-run': if (leanOff()) break; runEvidence(Number(b.dataset.line), b.dataset.sha); break;
@@ -1255,6 +1313,7 @@
         UI.exploreDerivation = b.dataset.act === 'explore-derivation' || b.dataset.act === 'graph-proof-steps';
         render();
         if (b.dataset.act === 'graph-proof-steps') {
+          void inspectGoals('view');
           $('explore-tabs').querySelector('[data-act="explore-derivation"]').focus();
         }
         break;
@@ -1270,17 +1329,20 @@
         break;
       }
       case 'derivation-back': workbench.returnToTactic(); break;
+      case 'impact-cancel':
+        if (UI.impactProgress && !UI.impactProgress.cancelling) HOST.cancelRecheck(UI.impactProgress.run);
+        break;
       case 'project-search':
       case 'project-impact':
       case 'impact-recheck':
+      case 'impact-direction':
       case 'impact-source':
       case 'impact-back': void projectAction(b.dataset.act); break;
       case 'graph-expand': void expandGraph(); break;
       case 'graph-collapse': collapseGraph(b.dataset.id); break;
       case 'graph-select': {
-        const node = graphNode(b.dataset.graphId);
-        if (!node) break;
-        chooseGraphClaim(node.id);
+        if (b.closest('.graph-search')?.contains(document.activeElement)) document.activeElement.blur();
+        chooseGraphClaim(b.dataset.graphId);
         const expandedNode = $('graph-view').querySelector('.map-screen .proof-node.chosen');
         if (expandedNode) { expandedNode.focus({preventScroll:true}); break; }
         const heading = $('graph-detail')?.querySelector('h3');
@@ -1309,8 +1371,12 @@
         } else render();
         break;
       }
+      case 'graph-skip':
+        $('graph-detail')?.querySelector('h3')?.focus();
+        break;
       case 'graph-focus':
       case 'graph-full':
+        workbench.leaveImpact(true);
         UI.graphFocused = b.dataset.act === 'graph-focus';
         render();
         break;
@@ -1320,7 +1386,7 @@
       case 'notebook-at': showNotebookAt(Number(b.dataset.at)); break;
       case 'goal':
         if (UI.mode === 'doc') UI.selected = id;
-        inspectGoals(b.dataset.refresh === 'true');
+        void inspectGoals(b.dataset.refresh === 'true' ? 'refresh' : 'show');
         break;
       case 'goal-cancel': cancelGoals(); break;
       case 'goal-edit': editGoalSource(b); break;
@@ -1376,6 +1442,9 @@
   $('panel-hide').onclick = () => { UI.panel = false; render(); };
   $('panel-show').onclick = () => { UI.panel = true; render(); };
   const keys = open => { $('keys').hidden = !open; if (open) $('keys-close').focus(); };
+  if (HOST?.capabilities?.runLean === false) {
+    for (const id of ['notebook-view-options', 'keys-open', 'header-status']) $(id).hidden = true;
+  }
   $('keys-open').onclick = () => keys(true);
   $('keys-close').onclick = () => keys(false);
   $('keys').onclick = e => { if (e.target === $('keys')) keys(false); };
@@ -1431,7 +1500,7 @@
     }
     if (e.target.closest('input,textarea,select') || e.metaKey || e.ctrlKey || e.altKey) return;
     const map = {
-      j: () => move(1), k: () => move(-1), '?': () => keys(true),
+      j: () => move(1), k: () => move(-1), '?': () => { if (!$('keys-open').hidden) keys(true); },
       s: () => { if (UI.mode === 'source') showDocument(); else { UI.mode = 'source'; render(); } },
       g: openExplore,
       i: () => { if (UI.mode === 'doc') { UI.panel = !UI.panel; render(); } },
@@ -1441,7 +1510,7 @@
     if (map[e.key]) { e.preventDefault(); map[e.key](); }
   });
 
-  Object.assign(workbench, {refreshLeanJobs, render, renderChrome, renderConnection, select, showSourceLines});
+  Object.assign(workbench, {exportHTML, readingNotebookKey, refreshLeanJobs, render, renderChrome, renderConnection, select, showSourceLines});
 
   load();
 })();

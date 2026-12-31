@@ -2,7 +2,7 @@
   "name": "glitnirvs",
   "displayName": "Glitnir Notebooks",
   "description": "Read, explore and check Lean notebooks beside their source.",
-  "version": "1.7.0",
+  "version": "3.0.0",
   "publisher": "gimle",
   "license": "MIT",
   "icon": "extension/icon/glitnir-128.png",
@@ -64,6 +64,31 @@
       {
         "command": "glitnir.giveFeedback",
         "title": "Give feedback…",
+        "category": "Glitnir"
+      },
+      {
+        "command": "glitnir.openSharedClaim",
+        "title": "Open Shared Claim…",
+        "category": "Glitnir"
+      },
+      {
+        "command": "glitnir.projectDiscussions",
+        "title": "Project Discussions…",
+        "category": "Glitnir"
+      },
+      {
+        "command": "glitnir.projectWorkspace",
+        "title": "Open Project Workspace…",
+        "category": "Glitnir"
+      },
+      {
+        "command": "glitnir.shareProject",
+        "title": "Share Lake Project Revision…",
+        "category": "Glitnir"
+      },
+      {
+        "command": "glitnir.shareNotebook",
+        "title": "Share Notebook to Gimle…",
         "category": "Glitnir"
       },
       {

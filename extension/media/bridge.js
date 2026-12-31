@@ -38,6 +38,8 @@
     } else if (message.type === 'revealCell') {
       window.glitnirHost.pendingReveal = message;
       if (window.glitnirHost.openSelectedSource) document.dispatchEvent(new CustomEvent('glitnir-reveal-cell', {detail: message}));
+    } else if (message.type === 'recheckProgress') {
+      document.dispatchEvent(new CustomEvent('glitnir-recheck-progress', {detail:message.progress}));
     } else if (message.type === 'recordsChanged') {
       document.dispatchEvent(new CustomEvent('glitnir-records-changed'));
       void window.glitnirWorkbench?.refresh?.();
@@ -70,11 +72,17 @@
     saveAtlasPosition(body) { vscode.postMessage({type: 'atlasPosition', body}); },
     openNotebookRequest(id) { vscode.postMessage({type: 'openNotebookRequest', id}); },
     giveFeedback() { vscode.postMessage({type: 'giveFeedback'}); },
+    async discussion(body) {
+      const reply = await request('', {body}, 'claimDiscussion');
+      if (reply.status !== 200) throw new Error('Discussion unavailable.');
+      return reply.json;
+    },
     async projectHealth(body) {
       const reply = await request('', {body}, 'projectHealth');
       if (reply.status !== 200) throw new Error(reply.json?.error || 'Project health unavailable.');
       return reply.json;
     },
+    cancelRecheck(run) { vscode.postMessage({type:'cancelRecheck',run}); },
     async projectImpact(body) {
       const reply = await request('', {body}, 'projectImpact');
       if (reply.status !== 200) throw new Error(reply.json?.error || 'Project search unavailable.');

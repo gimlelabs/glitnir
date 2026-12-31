@@ -1,64 +1,47 @@
-# Glitnir
+# Glitnir Notebooks
 
-Read, explore and check Lean proofs beside their explanations. A Glitnir notebook
-is a `.lean` file with Markdown in `/-! … -/` comments. You and your coding
-agent can edit the same file.
+Read the explanation beside a Lean proof, follow each step and check it locally
+in VS Code. A notebook is a single `.lean` file you can edit with your coding agent.
 
 ![Glitnir shows the branches of an insertion sort proof and the goals of the selected tactic](https://raw.githubusercontent.com/gimlelabs/glitnir/main/docs/images/glitnir-proof-steps.png)
 
-```lean
-/-!
-# Adding zero
+## Try Glitnir
 
-Adding zero leaves a natural number unchanged.
--/
+1. [Install Glitnir Notebooks](https://marketplace.visualstudio.com/items?itemName=gimle.glitnirvs) in local VS Code on macOS or Linux. You’ll need Python 3.12 or newer.
+2. Choose **Try Glitnir** on the welcome screen. If you’ve closed it, press **F1** and run **Glitnir: Welcome**.
+3. Choose **Set Up** if prompted. If you need uv, choose **Install uv** or install it yourself and choose **Retry**.
+4. Read why two odd numbers add up to an even number. To verify the proof, choose **Check**. You’ll need Lean 4.36.0 and, on Linux, [a working sandbox](https://github.com/gimlelabs/glitnir/blob/main/extension/media/setup.md#requirements).
 
-theorem addingZero (n : Nat) : n + 0 = n := by
-  rfl
-```
+[Setup help](https://app.gimlelabs.com/getting-started/ide) · [Manual installation](https://github.com/gimlelabs/glitnir/blob/main/extension/media/setup.md)
 
-[Browse example notebooks](https://notebooks.gimlelabs.com/).
+## Work on a proof
 
-## Install
+Choose **Create a notebook** to start with two short proofs about theatre seats,
+or **Open a notebook** to use an existing Lean file.
 
-Glitnir runs in local VS Code on macOS and Linux with Python 3.12 or newer.
-Checking and recording proof steps require Lean 4.36.0.
+- **Explore** shows which claims depend on each other. Follow a proof in **Steps** or see its branches in **Tree**.
+- **Review** highlights changes and flags proofs that depend on `sorry`. Protect a theorem before an edit or [review a proof proposed by Odin](https://github.com/gimlelabs/glitnir/blob/main/docs/guide.md#review-and-apply-an-odin-proof).
+- **More → Export HTML** saves an offline copy you can share.
 
-1. Install [**Glitnir Notebooks**](https://marketplace.visualstudio.com/items?itemName=gimle.glitnirvs).
-2. Choose **Open your first notebook** on the welcome page. To reopen it, press **F1** and run **Glitnir: Welcome**.
-3. Choose a local folder you trust for `OddSum.lean`. Choose **Set Up** if prompted.
-4. Choose **Check** to check the saved proof with Lean. **Full notebook** opens the standard review controls.
+## Review together
 
-Already have a Lean file? Right-click it in Explorer and choose **Open in Glitnir**.
-See the [getting started guide](https://app.gimlelabs.com/getting-started/ide) for setup help.
+On a Gimle server with sharing enabled, run **Glitnir: Share Notebook to Gimle…**.
+A collaborator can [open a claim](https://github.com/gimlelabs/glitnir/blob/main/docs/guide.md#share-a-notebook)
+in VS Code or discuss it in a browser without installing Lean.
 
-For manual installation with the VSIX and matching wheel, see the
-[setup guide](https://github.com/gimlelabs/glitnir/blob/main/extension/media/setup.md).
+For a whole Lake project, [share a revision](https://github.com/gimlelabs/glitnir/blob/main/docs/guide.md#work-on-a-shared-revision)
+to compare edits, discuss claims and request an independent check before accepting a proof.
 
-## Use it
+## Work with Odin
 
-- **Check** records Lean's verdict. **Input verification** reports whether the
-  saved result still applies.
-- In **Explore**, select a claim and choose **View proof steps**. Choose
-  **Show proof steps** if there’s no recording yet. Follow tactics in **Steps**
-  or switch to **Tree** to see how goals branch.
-- In **Review**, use **Ask Odin** or open an existing run. **Review proof**
-  shows the edit and checks the whole notebook locally. **Apply and check**
-  saves only after you confirm. [Review an Odin proof](https://github.com/gimlelabs/glitnir/blob/main/docs/guide.md#review-and-apply-an-odin-proof).
-- In a project notebook, choose **Changes → Mark notebook reviewed**. Compare
-  later edits with that version, even after running **Check** again.
-- In a Lake project, use **Explore → Claim graph → Search project** to find
-  a saved claim and see which proofs depend on it. **More → Project health**
-  shows which files may need another check.
-- Choose **More → Export HTML** to share a notebook offline. In a Lake project,
-  open **Show proof steps** or refresh the recording. When it matches the source
-  and Lean inputs, **More → Export HTML with proof steps** includes the goals.
-- Use **Go to line** in **Source** to jump to a line. Press Enter on a line
-  number to open it in **Notebook**.
+Glitnir recognises your existing Gimle login. Otherwise choose **Sign in with Gimle**
+beside **Lean jobs**. Open **Review → Open Odin** to see your recent runs across devices.
+Your account menu shows whether a verification worker is connected.
 
-Run **Glitnir: Set Up Coding Agent** to install the bundled `glitnir-notebooks`
-skill for Codex or Claude Code.
+Active runs refresh while you read Review. When a proof is ready, inspect it and
+check it locally before applying it. [Set up a worker](https://app.gimlelabs.com/account/setup/verify).
 
+[Example notebooks](https://notebooks.gimlelabs.com/) ·
 [User guide](https://github.com/gimlelabs/glitnir/blob/main/docs/guide.md) ·
 [Coding agent setup](https://github.com/gimlelabs/glitnir/blob/main/docs/guide.md#coding-agents) ·
 [Release notes](https://github.com/gimlelabs/glitnir/releases/latest) ·
