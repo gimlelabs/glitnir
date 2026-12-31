@@ -142,7 +142,9 @@ tests before rollout.
   selection, protection, migration and stale actions. See the [guide](../guide.md#follow-a-research-goal).
 - **A3** proposes the contract above for owner review. The schema checks shape.
   The verifier and scheduler must enforce all relational and mathematical rules.
-- **After review** implement immutable storage, comparison and replay. Qualify
-  each native platform before enablement. Integrate Odin in shadow mode before
+- **B1–B6** implement a separate opt-in verifier for approved standalone Init
+  challenges, export comparison, independent replay and private local history.
+  Qualification is still required on each platform.
+- **After qualification** integrate Odin in shadow mode before
   changing completion, reuse or publication. Saved project theorems need a
   separate policy for exact binders, builds and revision provenance.

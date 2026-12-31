@@ -252,7 +252,19 @@ def _both(paths: Iterable[Path | str]) -> list[Path]:
     return list(dict.fromkeys(q for p in found for q in (p, p.resolve())))
 
 
-def seatbelt_profile(readable: Iterable[Path], writable: Iterable[Path]) -> str:
+def _check_data_roots(executable: Iterable[Path], data: Iterable[Path]) -> None:
+    """Refuse overlapping program and data roots on either backend."""
+    for written in data:
+        for program in executable:
+            if written.is_relative_to(program) or program.is_relative_to(written):
+                raise SandboxUnavailable(
+                    f"{written} would be both writable and executable"
+                )
+
+
+def seatbelt_profile(
+    readable: Iterable[Path], writable: Iterable[Path], *, data: Iterable[Path] = ()
+) -> str:
     """Return the Seatbelt profile confining one Lean process on macOS.
 
     Everything is denied unless named: reading and executing the system paths
@@ -276,14 +288,10 @@ def seatbelt_profile(readable: Iterable[Path], writable: Iterable[Path]) -> str:
     """
     executable = _both([*DARWIN_SYSTEM_PATHS, *readable])
     writable = _both(writable)
-    for written in writable:
-        for program in executable:
-            if written.is_relative_to(program) or program.is_relative_to(written):
-                raise SandboxUnavailable(
-                    f"{written} would be both writable and executable"
-                )
+    data = _both(data)
+    _check_data_roots(executable, [*writable, *data])
     ancestors = dict.fromkeys(
-        parent for path in [*executable, *writable] for parent in path.parents
+        parent for path in [*executable, *writable, *data] for parent in path.parents
     )
     ancestors.update(dict.fromkeys(_both(("/tmp", "/var", "/etc"))))
 
@@ -299,7 +307,7 @@ def seatbelt_profile(readable: Iterable[Path], writable: Iterable[Path]) -> str:
             "(version 1)",
             "(deny default)",
             rule("process-exec", "subpath", executable),
-            rule("file-read*", "subpath", [*executable, *writable]),
+            rule("file-read*", "subpath", [*executable, *writable, *data]),
             rule("file-read*", "literal", ["/", *_DARWIN_DEVICES]),
             rule("file-read-metadata", "literal", ancestors),
             rule("file-write*", "subpath", writable),
@@ -308,7 +316,8 @@ def seatbelt_profile(readable: Iterable[Path], writable: Iterable[Path]) -> str:
             # Later rules take precedence over earlier ones.
             rule("file-read* process-exec", "subpath", _DARWIN_HIDDEN, "deny"),
             rule("file-read* process-exec", "subpath", _DARWIN_UNHIDDEN),
-            rule("file-map-executable", "subpath", writable, "deny"),
+            rule("file-map-executable", "subpath", [*writable, *data], "deny"),
+            rule("process-exec", "subpath", data, "deny"),
             "(deny iokit-get-properties)",
         )
         if line
@@ -351,6 +360,7 @@ def confine(
     writable: Iterable[Path] = (),
     cwd: Path,
     required: bool = False,
+    data: Iterable[Path] = (),
 ) -> list[str]:
     """Wrap a command so it runs confined.
 
@@ -362,6 +372,7 @@ def confine(
         cwd: The working directory inside the sandbox; under Seatbelt the
             caller's own ``Popen(cwd=...)`` applies instead.
         required: Refuse the legacy unconfined opt-out when true.
+        data: Read-only inputs that must never be executable.
 
     Returns:
         The wrapped command, or the command itself when no sandbox exists and
@@ -371,9 +382,12 @@ def confine(
         SandboxUnavailable: If no sandbox works and the caller did not opt out.
     """
     readable, writable = list(readable), list(writable)
+    data = list(data)
+    if data:
+        required = True
     bwrap = _bubblewrap()
     if bwrap is None and _seatbelt() is not None:
-        return _seatbelt_command(command, readable, writable)
+        return _seatbelt_command(command, readable, writable, data)
     if bwrap is None:
         if not required and _unsandboxed_allowed():
             return list(command)
@@ -384,6 +398,8 @@ def confine(
             f"{UNSANDBOXED_VARIABLE}=1 to run Lean unconfined without acceptance"
         )
     system = [Path(p) for p in SYSTEM_PATHS if Path(p).exists()]
+    if data:
+        _check_data_roots(_both([*system, *readable]), _both([*writable, *data]))
     if command and not _visible(command[0], [*system, *readable, *writable]):
         raise SandboxUnavailable(
             f"{command[0]} is outside every path the sandbox exposes; "
@@ -415,7 +431,11 @@ def confine(
         "--tmpfs",
         str(Path.home()),
     ]
-    for path in readable:
+    if data:
+        guard = Path(__file__).with_name("_exec_guard.py")
+        wrapped += ["--ro-bind", str(guard), str(guard)]
+        command = ["/usr/bin/python3", "-I", "-S", str(guard), *command]
+    for path in [*readable, *data]:
         if path.exists():
             wrapped += ["--ro-bind", str(path), str(path)]
     for path in writable:
@@ -424,7 +444,7 @@ def confine(
 
 
 def _seatbelt_command(
-    command: Sequence[str], readable: list[Path], writable: list[Path]
+    command: Sequence[str], readable: list[Path], writable: list[Path], data: list[Path]
 ) -> list[str]:
     """Wrap a command in ``sandbox-exec`` under the supervisor (macOS).
 
@@ -437,7 +457,7 @@ def _seatbelt_command(
             f"{command[0]} is outside every path the sandbox may execute; "
             "install it under the system paths or the Lean toolchain"
         )
-    profile = seatbelt_profile(readable, writable)
+    profile = seatbelt_profile(readable, writable, data=data)
     return [
         sys.executable,
         "-I",
