@@ -36,6 +36,32 @@ def main() -> None:
         freeze = json.dumps(
             dict(base, op="freeze", specification="True", policy="empty")
         )
+        # Test-only entry points in disposable interpreters. Production has
+        # no environment knobs for either the memory limit or pressure.
+        for setup in (
+            "r.MEMORY_BYTES = 1",
+            "levels = iter([1, 1, 4]); r._pressure_level = lambda: next(levels, 4)",
+        ):
+            probe = (
+                "from glitnir.lean import goal_resources as r; "
+                "from glitnir.service.local_goals import main; " + setup + "; main()"
+            )
+            rejected = json.loads(
+                subprocess.check_output(
+                    [sys.executable, "-I", "-B", "-c", probe],
+                    cwd=home,
+                    env=env,
+                    input=freeze.encode(),
+                    timeout=45,
+                )
+            )
+            if (
+                rejected.get("status") != "unavailable"
+                or rejected.get("reason") != "resource_limit"
+                or "receipt" in rejected
+            ):
+                raise ValueError(f"Unexpected resource outcome: {rejected}")
+            print("PASS", rejected["error"], flush=True)
         for stop in (signal.SIGTERM, signal.SIGKILL):
             with subprocess.Popen(
                 command,
@@ -53,12 +79,28 @@ def main() -> None:
                         if child.poll() is not None or time.monotonic() > limit:
                             raise RuntimeError("Did not reach capture")
                         time.sleep(0.05)
+                    contender = json.loads(
+                        subprocess.check_output(
+                            command,
+                            cwd=home,
+                            env=env,
+                            timeout=10,
+                            input=json.dumps(
+                                dict(base, op="inspect", scope="other")
+                            ).encode(),
+                        )
+                    )
+                    if (contender.get("status"), contender.get("reason")) != (
+                        "unavailable",
+                        "busy",
+                    ):
+                        raise ValueError("Overlapping job was not refused")
                     child.send_signal(stop)
                     code = child.wait(timeout=45)
                     assert child.stdout is not None
                     response = child.stdout.read()
                     if stop == signal.SIGTERM:
-                        if code or json.loads(response).get("status") != "unavailable":
+                        if code or json.loads(response).get("status") != "cancelled":
                             raise ValueError("Cancelled capture returned a result")
                     elif code != -signal.SIGKILL or response:
                         raise ValueError("Unexpected response after owner death")
@@ -86,7 +128,7 @@ def main() -> None:
             print(
                 "PASS",
                 stop.name,
-                "restart with no active goal or leftover job",
+                "overlap refused, restart with no active goal or leftover job",
                 flush=True,
             )
 

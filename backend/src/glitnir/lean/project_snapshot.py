@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any, BinaryIO, Callable, Iterator
 from uuid import uuid4
 
-from glitnir.lean import artifact_store
+from glitnir.lean import artifact_store, goal_resources
 from glitnir.lean.artifact_store import ArtifactStore, StoreError
 from glitnir.lean.artifacts import map_artifacts
 from glitnir.lean.environment import MAX_SOURCE_BYTES
@@ -75,14 +75,22 @@ class _CapturePaths:
         """Own at most the directory-handle limit until ``close``."""
         self._deadline = deadline
         self._cancel = cancel
+        self._next_pressure = 0.0
         self._fds: OrderedDict[Path, int] = OrderedDict()
         self._identities: dict[Path, tuple[int, int, int]] = {}
 
     def _check(self) -> None:
         if self._cancel.is_set():
             raise SnapshotError("Project check cancelled while preparing inputs.")
-        if time.monotonic() >= self._deadline:
+        now = time.monotonic()
+        if now >= self._deadline:
             raise SnapshotError("Preparing the project snapshot timed out.")
+        if (
+            goal_resources.GOAL_DEADLINE.get() is not None
+            and now >= self._next_pressure
+        ):
+            goal_resources.check_pressure()
+            self._next_pressure = now + 0.25
 
     @staticmethod
     def _identity(info: os.stat_result) -> tuple[int, int, int]:

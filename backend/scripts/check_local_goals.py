@@ -16,15 +16,11 @@ from glitnir.lean.observer import _job_rss
 from glitnir.lean.project_inspection import _toolchain
 
 
-def _sample(pid: int, root: Path) -> tuple[int, int]:
+def _sample(process: subprocess.Popen[bytes], root: Path) -> tuple[int, int]:
     """Sample the entire job tree and allocated bytes in its private home."""
     rows = subprocess.check_output(["/bin/ps", "-axo", "pid=,ppid=,rss="], timeout=10)
     # The child may have exited between a timeout and the process sample.
-    total = (
-        _job_rss(rows, pid)
-        if any(int(row.split()[0]) == pid for row in rows.splitlines())
-        else 0
-    )
+    total = _job_rss(rows, process.pid) if process.poll() is None else 0
     du = subprocess.run(
         ["/usr/bin/du", "-sk", str(root)], capture_output=True, timeout=30
     )
@@ -88,7 +84,7 @@ def exercise(helper: Path, pin: str, output: Path, samples: int = 0) -> None:
                         break
                     except subprocess.TimeoutExpired:
                         payload_bytes = None
-                        rss, size = _sample(process.pid, Path(env["HOME"]))
+                        rss, size = _sample(process, Path(env["HOME"]))
                         volume = max(volume, shutil.disk_usage(scratch).used)
                         peak, disk = max(peak, rss), max(disk, size)
                         if (

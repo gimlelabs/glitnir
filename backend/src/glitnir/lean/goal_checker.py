@@ -10,7 +10,8 @@ from pathlib import Path
 from typing import Any
 
 from glitnir.lean.environment import LEAN_AXIOM_ALLOWLIST
-from glitnir.lean.observer import GOAL_DEADLINE, STAGE_BYTES, LeanExit, run_observer
+from glitnir.lean.goal_resources import GOAL_DEADLINE
+from glitnir.lean.observer import STAGE_BYTES, LeanExit, run_observer
 from glitnir.lean.project import read_regular
 from glitnir.lean.project_checking import StageTimes, _check_text
 from glitnir.lean.project_inspection import TOOLCHAIN, _toolchain, supported_version

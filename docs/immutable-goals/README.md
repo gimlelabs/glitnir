@@ -122,8 +122,12 @@ success. Never send these failures back as an instruction to invent another proo
 ## Proposed qualification limits
 
 Per standalone check, cap the specification and proof at 64 KiB each, the
-manifest at 16 KiB, each export at 512 MiB, total scratch at 8 GiB and aggregate
-resident memory at 8 GiB. Abort at 600 seconds wall time. Target p95 at most
+manifest at 16 KiB, each export at 512 MiB and total scratch at 8 GiB.
+For local macOS verification, require sampled aggregate RSS and the conservative
+peak estimate to stay within the 8 GiB acceptance budget. Brief physical
+overshoot is possible. Require hard memory containment for hosted untrusted
+jobs. See [Checkpoint B](checkpoint-b.md#local-memory-policy) for the controls.
+Abort at 600 seconds wall time. Target p95 at most
 300 seconds cold and 60 seconds warm on each supported platform. Measure both
 before enabling this capability. Remove scratch on termination. Retain active
 or referenced artifacts until explicit deletion and unreferenced blobs for at

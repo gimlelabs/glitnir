@@ -2,24 +2,25 @@
 
 import os
 import re
+import signal
 import stat
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 from collections.abc import Callable
-from contextvars import ContextVar
 from functools import partial
 from pathlib import Path
 
+from glitnir.lean import goal_resources
 from glitnir.lean.awake import awake
 from glitnir.lean.environment import bind_to_parent, kill_and_reap
+from glitnir.lean.goal_resources import ResourceLimit
 from glitnir.lean.limits import lean_thread_arguments
 from glitnir.lean.project_snapshot import SnapshotError
 from glitnir.lean.sandbox import confine
 
-#: All stages in a standalone goal job share the outer wall deadline.
-GOAL_DEADLINE: ContextVar[float | None] = ContextVar("goal_deadline", default=None)
 OUTPUT_BYTES = 16 * 1024**2
 #: Two individually bounded reports, plus their fixed JSON envelope.
 PAIRED_OUTPUT_BYTES = 2 * OUTPUT_BYTES + 64
@@ -98,6 +99,16 @@ def _check_stage(root: Path) -> None:
         os.close(descriptor)
 
 
+def _check_writes(root: Path, standalone: bool) -> None:
+    """Keep resource failures separate from Lean source diagnostics."""
+    try:
+        _check_stage(root)
+    except SnapshotError as exc:
+        if standalone:
+            raise ResourceLimit(str(exc)) from exc
+        raise
+
+
 def _job_rss(rows: bytes, pid: int) -> int:
     """Sum current resident bytes for the verifier and every live descendant."""
     tree: dict[int, list[int]] = {}
@@ -106,16 +117,16 @@ def _job_rss(rows: bytes, pid: int) -> int:
         child, parent, rss = map(int, line.split())
         tree.setdefault(parent, []).append(child)
         memory[child] = 1024 * rss
-    if pid not in memory:
-        raise SnapshotError("Missing verifier memory measurement.")
+    if memory.get(pid, 0) <= 0:
+        raise ResourceLimit("Missing verifier memory measurement.")
     total = 0
     queue = [pid]
     while queue:
         child = queue.pop()
         total += memory.pop(child)
         queue.extend(tree.get(child, []))
-    if total > 8 * 1024**3:
-        raise SnapshotError("Standalone verification exceeded its memory budget.")
+    if total > goal_resources.MEMORY_BYTES:
+        raise ResourceLimit("Standalone verification exceeded its memory budget.")
     return total
 
 
@@ -127,8 +138,8 @@ def goal_memory_bound(parent: int, child: int) -> int:
     descendant high-water mark to RUSAGE_CHILDREN. Use it for all four slots.
     """
     total = parent + 4 * child
-    if min(parent, child) <= 0 or total > 8 * 1024**3:
-        raise SnapshotError("Missing or excessive standalone memory high-water mark.")
+    if min(parent, child) <= 0 or total > goal_resources.MEMORY_BYTES:
+        raise ResourceLimit("Missing or excessive standalone memory high-water mark.")
     return total
 
 
@@ -136,6 +147,7 @@ def goal_high_water() -> int:
     """Require kernel accounting after reaping the job's supervised children."""
     import resource
 
+    goal_resources.check_pressure()
     return goal_memory_bound(
         resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
         resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss,
@@ -150,9 +162,14 @@ def _check_goal_memory() -> None:
             timeout=3,
             env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
         )
-    except subprocess.SubprocessError as error:
-        raise SnapshotError("Cannot monitor verifier memory.") from error
-    _job_rss(sample, os.getpid())
+    except (OSError, subprocess.SubprocessError) as error:
+        raise ResourceLimit("Cannot monitor verifier memory.") from error
+    try:
+        _job_rss(sample, os.getpid())
+    except ResourceLimit:
+        raise
+    except (ValueError, KeyError) as error:
+        raise ResourceLimit("Invalid verifier memory sample.") from error
 
 
 def run_observer(
@@ -177,9 +194,10 @@ def run_observer(
     """
     if stdout_bytes is None:
         stdout_bytes = OUTPUT_BYTES
-    outer = GOAL_DEADLINE.get()
+    outer = goal_resources.GOAL_DEADLINE.get()
     if outer is not None:
         deadline = min(deadline, outer)
+    limit_error = ResourceLimit if data else SnapshotError
     ceiling = STAGE_BYTES if data else PAIRED_OUTPUT_BYTES
     if type(stdout_bytes) is not int or not 0 < stdout_bytes <= ceiling:
         raise SnapshotError("Project check has an invalid stdout limit.")
@@ -194,6 +212,8 @@ def run_observer(
         "HOME": "/nonexistent",
         "LANG": "C.UTF-8",
     }
+    if data and sys.platform == "darwin":
+        goal_resources.check_pressure()
     command = confine(
         [
             str(toolchain / "bin" / arguments[0]),
@@ -224,35 +244,37 @@ def run_observer(
         try:
             while process.poll() is None:
                 if data and time.monotonic() >= next_sample:
+                    if sys.platform == "darwin":
+                        goal_resources.check_pressure()
                     _check_goal_memory()
                     next_sample = time.monotonic() + 0.25
                 on_poll()
                 if writable:
-                    _check_stage(cwd)
+                    _check_writes(cwd, bool(data))
                 if cancel.is_set():
                     raise SnapshotError("Project check cancelled.")
                 if time.monotonic() >= deadline:
-                    raise SnapshotError(TIMED_OUT)
+                    raise limit_error(TIMED_OUT)
                 if any(
                     os.fstat(stream.fileno()).st_size > limit
                     for stream, limit in streams
                 ):
-                    raise SnapshotError("Project check exceeded its output limit.")
+                    raise limit_error("Project check exceeded its output limit.")
                 try:
                     process.wait(timeout=0.05)
                 except subprocess.TimeoutExpired:
                     pass
             on_poll()
             if writable:
-                _check_stage(cwd)
-            if cancel.is_set() or time.monotonic() >= deadline:
-                raise SnapshotError(
-                    "Project check cancelled." if cancel.is_set() else TIMED_OUT
-                )
+                _check_writes(cwd, bool(data))
+            if cancel.is_set():
+                raise SnapshotError("Project check cancelled.")
+            if time.monotonic() >= deadline:
+                raise limit_error(TIMED_OUT)
             texts = []
             for stream, limit in streams:
                 if os.fstat(stream.fileno()).st_size > limit:
-                    raise SnapshotError("Project check exceeded its output limit.")
+                    raise limit_error("Project check exceeded its output limit.")
                 stream.seek(0)
                 texts.append(
                     stream.read(limit + 1).decode(
@@ -263,14 +285,25 @@ def run_observer(
                 memory_limit = next(
                     (a[2:] for a in arguments if re.fullmatch(r"-M\d+", a)), None
                 )
+                if data and process.returncode in (
+                    -signal.SIGXFSZ,
+                    128 + signal.SIGXFSZ,
+                ):
+                    raise ResourceLimit("Standalone file size limit reached.")
+                if data and (process.returncode < 0 or process.returncode >= 125):
+                    raise ValueError(
+                        "Standalone verifier process terminated unexpectedly."
+                    )
                 if memory_limit and any(
                     "excessive memory consumption detected" in stream
                     for stream in texts
                 ):
+                    if data:
+                        raise ResourceLimit("Standalone Lean memory limit reached.")
                     raise SnapshotError(MEMORY_EXHAUSTED.format(limit=memory_limit))
                 output = _failure_output(texts[0], texts[1])
                 if ": error: (deterministic) timeout" in output:
-                    raise SnapshotError(TIMED_OUT)
+                    raise limit_error(TIMED_OUT)
                 raise LeanExit(
                     f"{arguments[0]} did not complete successfully "
                     f"(exit {process.returncode}).\n" + output,

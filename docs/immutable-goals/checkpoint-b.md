@@ -210,6 +210,12 @@ store. Check the same challenge, previous receipt and fresh results across
 transitions. Test a missing and a superseded judge against the current pin.
 Both must block goal verification and leave ordinary headless checks usable.
 
+## Local memory policy
+
+The local macOS verifier uses an 8 GiB memory acceptance budget. Hosted
+execution of untrusted jobs requires hard memory containment before rollout.
+This policy does not qualify a build or enable verification.
+
 The scratch filesystem limits bytes even between polls. The verifier
 checks the 600-second deadline during snapshot capture, sweeps abandoned
 jobs at startup, samples aggregate RSS during Lean stages and rejects a
@@ -218,5 +224,20 @@ parent peak to four times the largest reaped child peak, covering a Lean
 process, its supervisor, caffeinate and the sampler. This is conservative
 for the fixed one-shot process layout. It can reject a small job if one
 child has a large peak. It cannot stop a brief physical memory excess
-before exit. Treat a requirement for hard live containment as an open
-release gate. Any budget miss requires explicit review.
+before exit. Revisit the bound if the process layout changes.
+
+- Allow one freeze, inspection, approval, verification or history read at a
+  time per private store across projects and editor windows. A competing
+  request returns `unavailable` with reason `busy` immediately. Selection,
+  retirement and deletion remain available without launching Lean.
+- Check macOS memory pressure during snapshot capture, before and during
+  supervised work and at the final accounting gate. Allow normal and warning
+  readings. Stop on critical, unknown or unavailable readings.
+- Report resource failures as `unavailable` with reason `resource_limit`.
+  Do not issue a proof rejection or request a new proof. Retry after resources
+  recover. Check cancellation and accounting inside the transaction before
+  publishing a frozen goal, approval or verification result.
+- Exercise tiny budgets, missing accounting, simulated critical pressure,
+  overlap, cancellation and restart. Run `backend/scripts/check_goal_recovery.py`
+  with the isolated qualification setup above. Never induce machine-wide
+  pressure for a test. Review any budget miss before qualifying a release.

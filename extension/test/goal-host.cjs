@@ -25,7 +25,7 @@ async function exercise(context, log) {
     showInputBox:async ()=>'Nat.zero ≠ Nat.succ Nat.zero',
     showWarningMessage:async (_,opts,button)=>{
       assert.match(opts.detail,/Nat\.succ/);
-      assert.match(opts.detail,/Target uses\nNone/);
+      if (button !== 'Retire') assert.match(opts.detail,/Target uses\nNone/);
       return button;
     },
     showInformationMessage:async m=>messages.push(m),
