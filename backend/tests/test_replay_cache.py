@@ -1181,3 +1181,69 @@ def test_a_base_holding_every_module_reports_imports_cached(tmp_path, monkeypatc
     again = _check(tmp_path)
     assert again["replay"] == "imports cached", again
     assert _modes(calls)[2:] == ["imports-incremental", "imports-cached"]
+
+
+def test_shared_import_receipt_never_replaces_own_replay(
+    tmp_path, monkeypatch, shared_store
+):
+    """A second worker starts empty and rechecks its proof even on a hit."""
+    root, issuer, signers = shared_store
+    monkeypatch.setenv("GLITNIR_REPLAY_SIGNING_KEY", str(issuer))
+    calls, cache = _staged_check(tmp_path, monkeypatch, _replayed())
+    assert _check(tmp_path)["replay"] == "full"
+    assert list(root.glob("replay-*"))
+    monkeypatch.delenv("GLITNIR_REPLAY_SIGNING_KEY")
+    assert not cache.exists()
+    assert _check(tmp_path)["replay"] == "imports cached"
+    assert _modes(calls) == ["imports-only", "imports-cached", "imports-cached"]
+    signers.write_text("")
+    assert _check(tmp_path)["replay"] == "full"
+
+
+def test_shared_cache_binds_content_and_purpose(shared_store):
+    """Storage can neither substitute a key nor change a byte."""
+    from glitnir.lean.shared_cache import SharedCache
+
+    root, issuer, signers = shared_store
+    store = SharedCache(root, signers)
+    assert store.publish("build", KEY, b"compiled", issuer)
+    assert store.read("build", KEY) == b"compiled"
+    data = (root / ("build-" + KEY)).read_bytes()
+    (root / ("replay-" + KEY)).write_bytes(data)
+    assert store.read("replay", KEY) is None
+    (root / ("build-" + CONTEXT)).write_bytes(data)
+    assert store.read("build", CONTEXT) is None
+    (root / ("build-" + KEY)).write_bytes(data[:-1] + b"X")
+    assert store.read("build", KEY) is None
+
+
+def test_publisher_replays_even_with_a_private_cache(
+    tmp_path, monkeypatch, shared_store
+):
+    """Do not promote a private hit or incremental result to a signed entry."""
+    root, issuer, _ = shared_store
+    calls, _ = _staged_check(tmp_path, monkeypatch, _replayed())
+    assert _check(tmp_path)["replay"] == "full"
+    assert not list(root.iterdir())
+    monkeypatch.setenv("GLITNIR_REPLAY_SIGNING_KEY", str(issuer))
+    assert _check(tmp_path)["replay"] == "full"
+    assert len(list(root.glob("replay-*"))) == 1
+    assert _check(tmp_path)["replay"] == "imports cached"
+    assert _modes(calls).count("imports-only") == 2
+
+
+def test_shared_storage_cannot_control_its_own_authority(shared_store, tmp_path):
+    """Refuse trust anchors and private keys placed on the shared mount."""
+    from glitnir.lean.shared_cache import SharedCache
+
+    root, issuer, signers = shared_store
+    store = SharedCache(root, signers)
+    assert store.publish("build", KEY, b"x", issuer)
+    moved = root / "authority"
+    signers.rename(moved)
+    signers.symlink_to(moved)
+    assert store.read("build", KEY) is None
+    signers.unlink()
+    moved.rename(signers)
+    issuer.rename(moved)
+    assert not store.publish("build", KEY, b"x", moved)
