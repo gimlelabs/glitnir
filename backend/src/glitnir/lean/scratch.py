@@ -145,7 +145,7 @@ def scratch_directory(prefix: str) -> Iterator[Path]:
 
     Args:
         prefix: ``glitnir-`` then lowercase words, each ending in ``-``,
-            for example ``glitnir-forseti-session-``.
+            for example ``glitnir-goal-stage-``.
 
     Raises:
         ValueError: ``prefix`` is outside the ``glitnir-`` namespace.

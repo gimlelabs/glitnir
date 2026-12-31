@@ -58,13 +58,13 @@ uv pip install --python "$HOME/.local/share/glitnir/venv/bin/python" --reinstall
 
 Set `glitnir.pythonPath` to that environment's `bin/python`.
 
-## Gimle and Forseti
+## Gimle provider
 
-The private Gimle wheel includes Forseti. If you use it, wait for a wheel
-that supports Glitnir 1.4.0 before upgrading. Gimle 0.2.3 requires Glitnir
+If you use the private Gimle wheel, wait for one that supports your Glitnir
+version before upgrading. Gimle 0.2.3 requires Glitnir
 1.3.1, Gimle 0.2.2 requires 1.2.1, Gimle 0.2.1 requires 1.2.0 and
 Gimle 0.2.0 requires 1.1.0.
-If you used the standalone Forseti package, start with a fresh backend
+If you used an earlier standalone provider package, start with a fresh backend
 environment to avoid overlapping files. Obtain and verify the private wheel,
 then run **Glitnir: Install Extension Package… → Gimle → Choose
 downloaded wheel**. Add the `z3` extra for decision procedures. For

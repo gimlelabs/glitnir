@@ -626,17 +626,17 @@ def test_saved_claim_can_supply_a_hoare_display(tmp_path, monkeypatch):
         "",
         "demo:",
         lambda *_: "",
-        hoare_proofs=lambda _: {"A.result": triple},
+        contract_proofs=lambda _: {"A.result": triple},
     )
     service = SourcePreviewService(
         path, providers=lambda: Providers({"circuit": provider}, {}, {}, {})
     )
     try:
-        assert "hoare_proofs" not in service.snapshot()
+        assert "contract_proofs" not in service.snapshot()
         check_and_wait(service, sha)
-        assert service.snapshot()["hoare_proofs"] == {"A.result": triple}
+        assert service.snapshot()["contract_proofs"] == {"A.result": triple}
         path.write_text(path.read_text() + "\n-- changed")
-        assert "hoare_proofs" not in service.snapshot()
+        assert "contract_proofs" not in service.snapshot()
     finally:
         service.close()
 

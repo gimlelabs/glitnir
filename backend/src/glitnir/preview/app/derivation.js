@@ -10,39 +10,39 @@
 
   const hasExploreDerivation = () => projectMode() && !UI.data.walkthrough && sourceClaimRanges(UI.data.cells).size > 0;
 
-  let hoareSelection;
-  const selectedHoareClaim = () => {
+  let contractSelection;
+  const selectedContractClaim = () => {
     const name = UI.graphSelected?.startsWith('local:') ? UI.graphSelected.slice(6) : null;
-    const proofs = UI.data.hoare_proofs || {};
+    const proofs = UI.data.contract_proofs || {};
     return name && !UI.data.walkthrough && Object.hasOwn(proofs, name) && !proofs[name].equivalence ? name : null;
   };
 
-  function renderHoareProof(root, name) {
-    const proofs = UI.data.hoare_proofs;
+  function renderContractProof(root, name) {
+    const proofs = UI.data.contract_proofs;
     const proof = proofs[name];
     const key = JSON.stringify([UI.data.sha256, name]);
-    const selected = hoareSelection?.key === key && proof.premises.includes(hoareSelection.name)
-      ? hoareSelection.name : name;
+    const selected = contractSelection?.key === key && proof.premises.includes(contractSelection.name)
+      ? contractSelection.name : name;
     const range = sourceClaimRanges(UI.data.cells).get(selected);
     const statement = entry => entry.equivalence
-      ? `<span class="hoare-triple"><code>${esc(entry.equivalence[0])}</code><span aria-label="is equivalent to">≡</span><code>${esc(entry.equivalence[1])}</code></span>`
-      : `<span class="hoare-triple"><code>{${esc(entry.pre)}}</code><code>${esc(entry.command)}</code><code>{${esc(entry.post)}}</code></span>`;
-    const premise = premiseName => `<button type="button" class="secondary hoare-claim" data-act="hoare-premise" data-id="${esc(premiseName)}" aria-pressed="${selected === premiseName}" aria-controls="hoare-details"><strong>${esc(premiseName.split('.').at(-1))}</strong>${statement(proofs[premiseName])}</button>`;
+      ? `<span class="contract-statement"><code>${esc(entry.equivalence[0])}</code><span aria-label="is equivalent to">≡</span><code>${esc(entry.equivalence[1])}</code></span>`
+      : `<span class="contract-statement"><code>{${esc(entry.pre)}}</code><code>${esc(entry.command)}</code><code>{${esc(entry.post)}}</code></span>`;
+    const premise = premiseName => `<button type="button" class="secondary contract-claim" data-act="contract-premise" data-id="${esc(premiseName)}" aria-pressed="${selected === premiseName}" aria-controls="contract-details"><strong>${esc(premiseName.split('.').at(-1))}</strong>${statement(proofs[premiseName])}</button>`;
     const premises = proof.premises.map(premise).join('');
-    const rule = proof.rule ? `<div class="hoare-rule">${esc(proof.rule)}</div>`
-      : '<p class="small muted">No supported Hoare rule was identified for this declaration.</p>';
-    const html = `<section class="proof-graph-view hoare-view" aria-label="Hoare proof"><header><div><h2>Hoare proof</h2>
-      <p>Hoare triples and rule matches from saved source. Select a premise to see its Lean declaration.</p></div></header>
-      <div class="derivation-layout"><div class="hoare-inference">
-      ${premises ? `<div class="hoare-premises" aria-label="Premises" role="group">${premises}</div>` : ''}
+    const rule = proof.rule ? `<div class="contract-rule">${esc(proof.rule)}</div>`
+      : '<p class="small muted">No supported proof rule was identified for this declaration.</p>';
+    const html = `<section class="proof-graph-view contract-view" aria-label="Contract proof"><header><div><h2>Contract proof</h2>
+      <p>Contracts and rule matches from saved source. Select a premise to see its Lean declaration.</p></div></header>
+      <div class="derivation-layout"><div class="contract-inference">
+      ${premises ? `<div class="contract-premises" aria-label="Premises" role="group">${premises}</div>` : ''}
       ${rule}${premise(name)}
       <p class="small muted derivation-selection">Selected: ${esc(selected.split('.').at(-1))}
-      <button type="button" class="ghost" data-act="derivation-details" data-id="hoare-details">Jump to declaration</button></p></div>
-      <section class="derivation-details" id="hoare-details" aria-label="Selected proof statement">
+      <button type="button" class="ghost" data-act="derivation-details" data-id="contract-details">Jump to declaration</button></p></div>
+      <section class="derivation-details" id="contract-details" aria-label="Selected proof statement">
       <div class="goal-tactic-heading"><h4 tabindex="-1">${esc(selected.split('.').at(-1))}</h4>${range ? lineLinkHTML(range.start, range.end, false) : ''}</div>
       ${statement(proofs[selected])}${range ? `<pre class="goal-full-tactic"><code>${esc(range.text)}</code></pre>` : ''}
       </section></div></section>`;
-    if (renderedHTML === html && root.querySelector('.hoare-view')) return;
+    if (renderedHTML === html && root.querySelector('.contract-view')) return;
     const focus = document.activeElement;
     const focusedTool = focus?.dataset.tree;
     const focusedBranch = focus?.closest('.tree-branch > summary')?.parentElement.dataset.path;
@@ -51,12 +51,12 @@
     renderedHTML = html;
   }
 
-  function selectHoarePremise(button) {
-    const name = selectedHoareClaim();
+  function selectContractPremise(button) {
+    const name = selectedContractClaim();
     if (!name) return;
     const selected = button.dataset.id;
-    if (selected !== name && !UI.data.hoare_proofs[name].premises.includes(selected)) return;
-    hoareSelection = {key: JSON.stringify([UI.data.sha256, name]), name: selected};
+    if (selected !== name && !UI.data.contract_proofs[name].premises.includes(selected)) return;
+    contractSelection = {key: JSON.stringify([UI.data.sha256, name]), name: selected};
     workbench.render();
   }
 
@@ -590,5 +590,5 @@
     workbench.render();
   }
 
-  Object.assign(workbench, {returnToTactic, readingSteps, hasExploreDerivation, renderDerivation, selectDerivationLayout, selectDerivationStep, selectedHoareClaim, renderHoareProof, selectHoarePremise});
+  Object.assign(workbench, {returnToTactic, readingSteps, hasExploreDerivation, renderDerivation, selectDerivationLayout, selectDerivationStep, selectedContractClaim, renderContractProof, selectContractPremise});
 })();

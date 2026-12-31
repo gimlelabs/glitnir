@@ -8046,9 +8046,9 @@ test('Explore does not infer a claim from a command quotation', async () => {
   } finally { w.close(); }
 });
 
-test('Forseti Hoare proof keeps both clickable premises above the conclusion', async () => {
+test('Contract proof keeps both clickable premises above the conclusion', async () => {
   const snapshot = projectNotebook();
-  snapshot.hoare_proofs = {
+  snapshot.contract_proofs = {
     'Demo.k_pos': {pre: 'P', command: 'double', post: 'M', rule: null, premises: []},
     'Demo.floor': {pre: 'M', command: 'triple', post: 'Q', rule: null, premises: []},
     'Demo.whole': {pre: 'P', command: 'pipeline', post: 'Q', rule: 'Sequential composition', premises: ['Demo.k_pos', 'Demo.floor']},
@@ -8059,38 +8059,38 @@ test('Forseti Hoare proof keeps both clickable premises above the conclusion', a
   try {
     d.querySelector('[data-mode="graph"]').click();
     chooseClaim(d, 'local:Demo.whole');
-    const tab = d.querySelector('[data-act="explore-hoare"]');
+    const tab = d.querySelector('[data-act="explore-contract"]');
     assert.equal(tab.hidden, false);
     tab.click();
     assert.equal(tab.getAttribute('aria-pressed'), 'true');
-    assert.equal(d.querySelector('.hoare-rule').textContent, 'Sequential composition');
-    const premises = () => [...d.querySelectorAll('.hoare-premises button')];
+    assert.equal(d.querySelector('.contract-rule').textContent, 'Sequential composition');
+    const premises = () => [...d.querySelectorAll('.contract-premises button')];
     assert.deepEqual(premises().map(b => b.dataset.id), ['Demo.k_pos', 'Demo.floor']);
-    assert.match(d.querySelector('.hoare-inference > .hoare-claim').textContent, /\{P\}pipeline\{Q\}/);
+    assert.match(d.querySelector('.contract-inference > .contract-claim').textContent, /\{P\}pipeline\{Q\}/);
     premises()[0].focus();
     premises()[0].click();
     assert.equal(d.activeElement, premises()[0]);
     assert.equal(premises()[0].getAttribute('aria-pressed'), 'true');
-    assert.match(d.getElementById('hoare-details').textContent, /theorem k_pos/);
-    assert.ok(d.querySelector('#hoare-details .source-link'));
+    assert.match(d.getElementById('contract-details').textContent, /theorem k_pos/);
+    assert.ok(d.querySelector('#contract-details .source-link'));
     premises()[1].click();
-    assert.match(d.getElementById('hoare-details').textContent, /theorem floor/);
+    assert.match(d.getElementById('contract-details').textContent, /theorem floor/);
     await w.glitnirPoll();
-    assert.match(d.getElementById('hoare-details').textContent, /theorem floor/);
+    assert.match(d.getElementById('contract-details').textContent, /theorem floor/);
     d.querySelector('[data-act="explore-graph"]').click();
     assert.equal(d.querySelector('.proof-node.chosen').dataset.graphId, 'local:Demo.whole');
     tab.click();
     tab.focus();
-    delete snapshot.hoare_proofs['Demo.whole'];
+    delete snapshot.contract_proofs['Demo.whole'];
     await w.glitnirPoll();
     assert.equal(tab.hidden, true);
     assert.equal(d.activeElement.dataset.act, 'explore-graph');
   } finally { w.close(); }
 });
 
-test('Hoare circuit substitution renders an equivalence as a clickable premise', async () => {
+test('Contract circuit substitution renders an equivalence as a clickable premise', async () => {
   const snapshot = projectNotebook();
-  snapshot.hoare_proofs = {
+  snapshot.contract_proofs = {
     'Demo.k_pos': {pre: 'P', command: 'original', post: 'Q', rule: null, premises: []},
     'Demo.floor': {equivalence: ['original', 'replacement'], rule: null, premises: []},
     'Demo.transferred': {pre: 'P', command: 'replacement', post: 'Q', rule: 'Circuit substitution', premises: ['Demo.k_pos', 'Demo.floor']},
@@ -8101,17 +8101,17 @@ test('Hoare circuit substitution renders an equivalence as a clickable premise',
   try {
     d.querySelector('[data-mode="graph"]').click();
     chooseClaim(d, 'local:Demo.transferred');
-    d.querySelector('[data-act="explore-hoare"]').click();
-    assert.equal(d.querySelector('.hoare-rule').textContent, 'Circuit substitution');
-    const premise = name => d.querySelector(`.hoare-premises [data-id="${name}"]`);
+    d.querySelector('[data-act="explore-contract"]').click();
+    assert.equal(d.querySelector('.contract-rule').textContent, 'Circuit substitution');
+    const premise = name => d.querySelector(`.contract-premises [data-id="${name}"]`);
     assert.match(premise('Demo.floor').textContent, /original≡replacement/);
     premise('Demo.floor').focus();
     premise('Demo.floor').click();
     assert.equal(d.activeElement, premise('Demo.floor'));
-    assert.match(d.getElementById('hoare-details').textContent, /original≡replacement/);
-    assert.ok(d.querySelector('#hoare-details .source-link'));
+    assert.match(d.getElementById('contract-details').textContent, /original≡replacement/);
+    assert.ok(d.querySelector('#contract-details .source-link'));
     premise('Demo.k_pos').click();
-    assert.match(d.getElementById('hoare-details').textContent, /\{P\}original\{Q\}/);
+    assert.match(d.getElementById('contract-details').textContent, /\{P\}original\{Q\}/);
   } finally { w.close(); }
 });
 

@@ -123,7 +123,7 @@
 
   function showReviewImpact(map, backToChanges) {
     const origin = UI.mode;
-    Object.assign(UI, {mode:'graph', exploreDerivation:false, exploreHoare:false});
+    Object.assign(UI, {mode:'graph', exploreDerivation:false, exploreContract:false});
     displayImpact(map, origin, backToChanges);
   }
 
@@ -1249,14 +1249,14 @@
   function renderProofGraph({openClaimGraph = false, openExplore = false} = {}) {
     const root = document.getElementById('graph-view');
     if (!root || !UI.data) return;
-    if (openClaimGraph || openExplore || UI.exploreDerivation || UI.exploreHoare) leaveImpact();
+    if (openClaimGraph || openExplore || UI.exploreDerivation || UI.exploreContract) leaveImpact();
     if (workbench.renderAtlas?.(UI.data, {openClaimGraph, openExplore})) return;
     const derivationAvailable = workbench.hasExploreDerivation();
-    if (UI.exploreHoare && workbench.selectedHoareClaim()) {
-      workbench.renderHoareProof(root, workbench.selectedHoareClaim());
+    if (UI.exploreContract && workbench.selectedContractClaim()) {
+      workbench.renderContractProof(root, workbench.selectedContractClaim());
       return;
     }
-    UI.exploreHoare = false;
+    UI.exploreContract = false;
     if (derivationAvailable && UI.exploreDerivation && UI.graphSelected) {
       workbench.renderDerivation(root);
       return;

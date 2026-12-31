@@ -13,6 +13,6 @@ reserved font names and full licence are in `katex/OFL.txt` alongside the
 KaTeX licence. These notices also accompany fonts embedded in HTML exports.
 
 The backend wheel has no runtime Python dependencies. Python, Lean, Lake project
-dependencies, Mathlib and the optional `glitnir-forseti` package with its own
+dependencies, Mathlib and the optional provider packages with their own
 dependencies (Lark, Z3, simulation packages) are separate installations and
 retain their respective licences. They are not included in the thin backend wheel.

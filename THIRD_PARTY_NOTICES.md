@@ -18,9 +18,9 @@ contains the canonical KaTeX assets and licences. Its own THIRD_PARTY_NOTICES.md
 is included in the wheel’s `.dist-info/licenses/` directory.
 
 The default VSIX and backend wheel do not include Python, Lean, Mathlib, or
-the optional `glitnir-forseti` package and its dependencies. Separately installed
+optional provider packages and their dependencies. Separately installed
 dependencies retain their own licences. The Glitnir licence does not relicense
-Asgard or other separately installed packages.
+separately installed packages.
 
 ## buffer-crc32
 

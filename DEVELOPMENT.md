@@ -224,7 +224,7 @@ uv installs a copy that Glitnir writes from exactly the files it checked. Only
 extras whose packages Glitnir knows to be published on PyPI are offered (for now
 `z3-solver`).
 
-The package picker offers an authorized user a local wheel for Forseti. Public
+The package picker offers an authorized user a local Gimle wheel. Public
 releases carry only the Glitnir VSIX and backend wheel; they do not pin or
 publish a private provider. Historical releases that pinned a provider remain
 verifiable by `release-candidate.cjs` and `release-assets.ts`.

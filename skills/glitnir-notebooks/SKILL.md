@@ -34,8 +34,8 @@ before writing and warn the user if the file could be committed.
 ## Establish the environment
 
 Inspect the file's imports, nearby notebooks, `lean-toolchain` and Lake files.
-Reuse the project's existing dependencies and conventions. Do not add Mathlib,
-Asgard or Forseti imports merely to make a file look like a notebook.
+Reuse the project's existing dependencies and conventions. Do not add Mathlib
+or other library imports merely to make a file look like a notebook.
 
 Glitnir checks a file with its prepared Lake modules, or the supported
 standard library for a loose file. The checker supports Lean 4.36.0.
@@ -225,7 +225,7 @@ earlier claims into axioms.
 Read [references/optional-features.md](references/optional-features.md) only
 when the user needs images, circuit/model/dynamics views, simulation evidence or
 decisions. Views, `-- @evidence` and `-- @decide` need the optional
-`glitnir-forseti` package (or another provider). Ordinary notebooks need none of
+`glitnir-gimle` package (or another provider). Ordinary notebooks need none of
 these directives.
 
 ## Walk through an existing formalization
