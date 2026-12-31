@@ -255,3 +255,14 @@ export class ProofAcceptance {
     }
   }
 }
+
+/** Apply one explicitly reviewed shared proof to the exact buffer, leaving save to VS Code. */
+export async function acceptSharedProof(
+  api: Pick<typeof vscode, 'Range'>,
+  editor: vscode.TextEditor,
+  doc: vscode.TextDocument,
+  change: {before: string; source: string},
+): Promise<boolean> {
+  if (editor.document !== doc || doc.isClosed || doc.isDirty || doc.getText().replaceAll('\r\n', '\n') !== change.before) return false;
+  return editor.edit(edit => edit.replace(new api.Range(doc.positionAt(0), doc.positionAt(doc.getText().length)), change.source));
+}

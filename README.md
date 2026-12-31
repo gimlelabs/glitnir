@@ -29,6 +29,9 @@ On a Gimle server with sharing enabled, run **Glitnir: Share Notebook to Gimleâ€
 A collaborator can [open a claim](https://github.com/gimlelabs/glitnir/blob/main/docs/guide.md#share-a-notebook)
 in VS Code or discuss it in a browser without installing Lean.
 
+For a whole Lake project, [share a revision](https://github.com/gimlelabs/glitnir/blob/main/docs/guide.md#work-on-a-shared-revision)
+to compare edits, discuss claims and request an independent check before accepting a proof.
+
 ## Work with Odin
 
 Glitnir recognises your existing Gimle login. Otherwise choose **Sign in with Gimle**

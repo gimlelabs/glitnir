@@ -690,6 +690,64 @@ textarea {
   background: white;
   font: inherit;
 }
+.work-actions {
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+.review-box .work-actions {
+  margin: 0;
+}
+.work-grid details {
+  margin-top: 8px;
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+.work-grid summary {
+  cursor: pointer;
+  color: var(--blue);
+  font-weight: 550;
+}
+.work-grid h3 code {
+  font-weight: 550;
+}
+.preview {
+  max-height: min(16em, 32vh);
+  margin: 8px 0 0;
+  padding: 12px;
+  background: #f6f8fb;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+dialog fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  min-width: 0;
+  margin: 0;
+}
+dialog .radio {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+dialog .radio input {
+  width: auto;
+  accent-color: var(--blue);
+}
+dialog small:empty {
+  display: none;
+}
+dialog .stack {
+  grid-template-columns: minmax(0, 1fr);
+}
+@media (max-width: 380px) {
+  .tabs button {
+    font-size: 11px;
+  }
+}
 .note-text {
   display: block;
   white-space: pre-wrap;
