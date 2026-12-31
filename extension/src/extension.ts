@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import * as vscode from 'vscode';
 import {EditorIntegrations} from './editor-integrations';
 import {Backend, heldWhileDirty} from './backend';
+import {registerLocalGoal} from './local-goal';
 import {registerWelcome} from './welcome';
 import {previewHtml} from './webview';
 import {EnvironmentSetup, openSetupGuide} from './setup';
@@ -95,6 +96,7 @@ let upgrade: BackendUpgrade | undefined;
 
 /** Register a source-preserving preview; the Python checker owns every status. */
 export function activate(context: vscode.ExtensionContext) {
+  registerLocalGoal(vscode, context);
   shuttingDown = false;
   const output = vscode.window.createOutputChannel('Glitnir');
   setup = new EnvironmentSetup(context, output);
