@@ -28,7 +28,9 @@ with open(data, "rb") as f:
     denied(lambda: mmap.mmap(f.fileno(), 0, flags=mmap.MAP_PRIVATE,
                               prot=mmap.PROT_READ | mmap.PROT_EXEC))
 denied(lambda: open(peer, "rb"))
-denied(lambda: open(peer, "wb"))
+# The Linux namespace has a private tmpfs at HOME. A new shadow file
+# there says nothing about write access to the existing host challenge.
+denied(lambda: open(peer, "r+b"))
 denied(lambda: open(data, "ab"))
 with open(scratch, "wb") as f:
     f.write(b"x"*4096)
