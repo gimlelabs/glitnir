@@ -69,3 +69,72 @@ results, and 2 for invalid requests.
 
 Run the command where the Lean toolchain and any required project artifacts
 are available. It uses Glitnir's existing project checker and local sandbox.
+
+## Sharing builds and import replays
+
+This opt-in path is for a trusted group of matching Lean 4.36.0 installations.
+Each worker has a separate local checkout. Only a group-private POSIX share
+is common. It needs atomic rename, hard links and coherent cross-host flock.
+Use a setgid directory with a common build group and mount it read-only on
+readers. The share contains compiled code and may expose project details.
+Use separate shares and keys for different trust domains.
+
+Keep an OpenSSH allowed_signers file and dedicated signing keys on protected
+local storage outside both the checkout and the share. Authorize the principal
+`build` for the builder key and `replay` for the verifier key. Example format
+with the actual public keys substituted for the placeholders
+
+```text
+build namespaces="glitnir-build-v1" ssh-ed25519 BUILDER_PUBLIC_KEY
+replay namespaces="glitnir-replay-v1" ssh-ed25519 VERIFIER_PUBLIC_KEY
+```
+
+All participants set these two variables in their own service environment.
+
+```sh
+export GLITNIR_SHARED_CACHE=/mnt/team/glitnir
+export GLITNIR_CACHE_SIGNERS=/etc/glitnir/cache.allowed
+```
+
+The optional commands use /usr/bin/ssh-keygen. On dedicated builders, run
+the following concurrently against separate clean copies of a trusted tree.
+
+```sh
+python -m glitnir.lean.shared_build /work/project --jobs 2 --signing-key /secure/build
+```
+
+Readers run the same command without the signing option. The JSON result
+lists modules built and published, reused, or compiled locally on a reader
+miss. Prepare the checkout offline, with exclusive access. The command owns
+the generated .lake/build directory and refuses an existing unmanaged build.
+Do not place other files there. Run the command again after a source edit.
+An unchanged branch reuses authenticated outputs. Each key binds the compiler,
+libraries, project configuration, source path and bytes, and the identities
+and output digests of all direct dependencies, recursively. Workers cooperate
+through per-key locks. Lake traces travel with the outputs.
+
+Use deterministic import-only Lean sources with default compiler options.
+Self-contained lakefile.toml libraries with the supported lean-toolchain and
+a prepared empty dependency manifest are supported. Prepare with lake update.
+Language headers such as #lang lean4 are refused because Lean dependency
+discovery can miss imports below them. Cache identity v3 excludes prior builds.
+Use normal Lake preparation for other projects. This command runs Lean and
+Lake as the builder user. Project review is essential. File reads, environment
+inputs, generated modules, custom plugins, executable Lake configurations,
+and arbitrary customer submissions are outside this build contract. The
+guard against common file-reading constructs is only a preflight check.
+
+An independent trusted verifier can issue a receipt by running a normal local
+Glitnir check with GLITNIR_REPLAY_SIGNING_KEY set to its own absolute key path
+for that process only. Keep both keys off ordinary workers and out of guests.
+A publisher with a missing receipt performs a full import replay even if it
+has a private hit. It signs only when the independent replay and rebuild
+agree. The signed key binds the captured toolchain, replay program, direct
+imports and ordered closure including every loaded sidecar. Every checker
+still replays the submitted module. A shared hit is never promoted into the
+private cache. Removing a signer takes effect on the next read. An invalid
+receipt falls back to the existing private or full replay path. This mode
+also works with prepared projects that use ordinary Lake builds.
+
+Keep a storage quota per share. Stop publishers before removing unused
+build-, replay- and lock- files. Deleting cache entries only causes misses.

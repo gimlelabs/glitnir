@@ -2076,3 +2076,21 @@ def reader_startup_oracle(tmp_path, project_toolchain):
         return rows
 
     return compare
+
+
+@pytest.fixture
+def shared_store(tmp_path, monkeypatch):
+    """Create a disposable cache authority outside the share."""
+    import subprocess
+
+    root = tmp_path / "share"
+    root.mkdir()
+    key = tmp_path / "issuer"
+    subprocess.run(
+        ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True
+    )
+    signers = tmp_path / "signers"
+    signers.write_text("replay,build " + key.with_suffix(".pub").read_text())
+    monkeypatch.setenv("GLITNIR_SHARED_CACHE", str(root))
+    monkeypatch.setenv("GLITNIR_CACHE_SIGNERS", str(signers))
+    return root, key, signers
