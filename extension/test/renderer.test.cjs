@@ -8843,14 +8843,16 @@ test('Review prioritizes a new admission reaching an unchanged protected theorem
   } finally { w.close(); }
 });
 
+const statementIdentity = {canonical_type_sha256:'a'.repeat(64), statement_environment_sha256:'b'.repeat(64)};
+
 test('Review retains the original protected fingerprint and refuses stale records', () => {
   const {reviewSource, updateProtection} = require('../../dist/review.js');
   const current = projectNotebook();
   const claim = current.project_claims[0];
-  claim.type_sha256 = 'a'.repeat(64);
+  Object.assign(claim,statementIdentity);
   const pins = updateProtection(reviewSource(current), [], 'protect', claim.name);
-  claim.type_sha256 = 'b'.repeat(64);
-  assert.equal(updateProtection(reviewSource(current), pins, 'protect', claim.name)[0].typeHash, 'a'.repeat(64));
+  claim.canonical_type_sha256 = 'b'.repeat(64);
+  assert.equal(updateProtection(reviewSource(current), pins, 'protect', claim.name)[0].canonical_type_sha256, 'a'.repeat(64));
   claim.not_rechecked = true;
   assert.throws(() => updateProtection(reviewSource(current), [], 'protect', claim.name));
   current.project_claims = [];
@@ -8884,7 +8886,7 @@ test('Review reports partial coverage, missing pins and replacement axioms befor
 test('Review keeps marks across protection changes and confines Next unread to search results', async () => {
   const current = projectNotebook(), previous = projectNotebook();
   current.cells[3].text += '-- changed';
-  current.project_claims[0].type_sha256 = 'a'.repeat(64);
+  Object.assign(current.project_claims[0],statementIdentity);
   const w = await renderSnapshot(current), d = w.document;
   try {
     let pins = [], reviewed = [];
@@ -9078,7 +9080,7 @@ test('Review keeps feedback during recheck and requires confirmation of new prot
   try {
     let token = 'first';
     w.glitnirHost.reviewPoint = async () => ({current, previous:{source:previous}, token, comparisonId:token,
-      pins:[{name:'Demo.k_pos',typeHash:'original'}]});
+      pins:[{name:'Demo.k_pos',...statementIdentity}]});
     d.querySelector('[data-mode=review]').click();
     await new Promise(resolve => setTimeout(resolve, 20));
     const tab = d.querySelector('#review-tab');
@@ -9088,8 +9090,9 @@ test('Review keeps feedback during recheck and requires confirmation of new prot
     note.value = 'Check the statement';
     note.dispatchEvent(new w.Event('input'));
     token = 'changed';
-    current.project_claims[0].type_sha256 = 'different';
-    w.glitnirWorkbench.UI.data.project_claims[0].type_sha256 = 'different';
+    for (const data of [current,w.glitnirWorkbench.UI.data]) {
+      Object.assign(data.project_claims[0],statementIdentity,{canonical_type_sha256:'f'.repeat(64)});
+    }
     w.glitnirWorkbench.renderReview(true);
     await new Promise(resolve => setTimeout(resolve, 20));
     assert.equal(tab.querySelector('[data-note]').value, note.value);
@@ -9588,7 +9591,7 @@ test('research goal resumes the relevant gap and leaves proof submission explici
   const current=projectNotebook(),w=await renderSnapshot(current),d=w.document;
   try {
     let goal,reads=0;
-    current.project_claims[1].type_sha256='a'.repeat(64);
+    Object.assign(current.project_claims[1],statementIdentity);
     const calls=[];
     w.glitnirHost.reviewPoint=async(action,token,name)=>{
       if(action==='goal') {
@@ -9627,12 +9630,12 @@ test('research goal resumes the relevant gap and leaves proof submission explici
 
 test('goal milestone separates successful replay from project freshness and real regressions', async()=>{
   for (const state of ['unverified','checked','blocked']) {
-    const current=projectNotebook(), name='Demo.k_pos', typeHash='c'.repeat(64);
-    Object.assign(current.project_claims[0],{current:state==='unverified'?null:true,type_sha256:typeHash});
+    const current=projectNotebook(), name='Demo.k_pos';
+    Object.assign(current.project_claims[0],{current:state==='unverified'?null:true,...statementIdentity});
     current.preview.check={status:'checked_snapshot',source_sha256:current.sha256};
     const w=await renderSnapshot(current),d=w.document;
     try {
-      w.glitnirHost.reviewPoint=async()=>({current,token:'point',pins:[{name:state==='blocked'?'Demo.floor':name,typeHash}],goal:{state,name,other:1}});
+      w.glitnirHost.reviewPoint=async()=>({current,token:'point',pins:[{name:state==='blocked'?'Demo.floor':name,...statementIdentity}],goal:{state,name,other:1}});
       d.querySelector('[data-mode=review]').click();
       await new Promise(resolve=>setTimeout(resolve,60));
       const goal=d.querySelector('.research-goal');
@@ -10380,4 +10383,79 @@ test('Impact progress replaces only its own duplicate Started elsewhere notice',
     await w.glitnirPoll();
     assert.match(activity.textContent,/Started elsewhere/);
   } finally { w.close(); }
+});
+
+test('Review and exported protection labels flag legacy, changed and matching observations',async()=>{
+  for (const [pin,warning] of [
+    [{typeHash:'old'},'Statement unverified'],
+    [{...statementIdentity,canonical_type_sha256:'d'.repeat(64)},'Statement changed'],
+    [{...statementIdentity,statement_environment_sha256:'e'.repeat(64)},'Statement environment changed'],
+    [statementIdentity,''],
+  ]) {
+    const current=projectNotebook(), claim=current.project_claims[0];
+    current.preview.check={status:'checked_snapshot',source_sha256:current.sha256};
+    Object.assign(claim,statementIdentity,{type_sha256:'old'});
+    const pins=[{name:claim.name,...pin}];
+    const w=await renderSnapshot(current,{katex:true}), d=w.document;
+    try {
+      const goal=pin.typeHash?{state:'reselect',name:claim.name}:undefined;
+      w.glitnirHost.reviewPoint=async()=>({current,pins,goal});
+      const button=d.querySelector('[data-mode=review]');
+      button.click();
+      await new Promise(resolve=>setTimeout(resolve,40));
+      assert.equal(button.textContent.includes('!'),Boolean(warning));
+      const risk=d.querySelector('#review-tab .risk');
+      assert.equal(risk.hidden,!warning);
+      if (warning) assert.ok(risk.textContent.toLowerCase().includes(warning.toLowerCase()),risk.textContent);
+      if (goal) {
+        assert.match(d.querySelector('.research-goal').textContent,/set the goal again/);
+        assert.match(risk.textContent,/unprotect and protect again/);
+        assert.equal(d.querySelector('.research-milestone'),null);
+        d.querySelector('[data-next-proof]').click();
+        assert.equal(d.querySelector('[data-set-goal]').textContent,'Update goal');
+        assert.equal(d.querySelector('[data-pin]').textContent,'Unprotect');
+      }
+      const html=await w.glitnirExport({content:d.createElement('div'),css:'',results:[claim],review:{pins}});
+      const summary=new JSDOM(html).window.document.querySelector('.export-review');
+      assert.equal(Boolean(summary.querySelector('.review-warning')),Boolean(warning));
+      if (warning) assert.ok(summary.textContent.includes(warning),summary.textContent);
+    } finally {w.close();}
+  }
+});
+
+test('protected HTML refuses a polled snapshot at the same source with older imports',async()=>{
+  const current=projectNotebook();
+  Object.assign(current.project_claims[0],statementIdentity);
+  const w=await renderSnapshot(current,{katex:true}),d=w.document;
+  try {
+    let exported=false;
+    const pins=[{name:'Demo.k_pos',...statementIdentity}];
+    current.project_claims[0].statement_environment_sha256='e'.repeat(64);
+    w.glitnirHost.saveHTML=async()=>{exported=true;};
+    w.glitnirHost.reviewPoint=async()=>({current,pins,token:'unchanged'});
+    d.querySelector('[data-mode=review]').click();
+    await new Promise(resolve=>setTimeout(resolve,50));
+    await d.querySelector('[data-export-review]').onclick();
+    assert.equal(exported,false);
+    assert.match(w.glitnirWorkbench.UI.notice,/Review changed/);
+  } finally {w.close();}
+});
+
+test('baseline comparison separates legacy, environment and display drift',async()=>{
+  const current=projectNotebook(),w=await renderSnapshot(current);
+  try {
+    const {reviewChanges,reviewSnapshot}=w.glitnirWorkbench;
+    Object.assign(current.project_claims[0],statementIdentity,{type_sha256:'a'.repeat(64)});
+    const before=reviewSnapshot(current);
+    for(const [field,value,reason] of [
+      ['canonical_type_sha256',undefined,'Statement comparison unavailable'],
+      ['canonical_type_sha256','d'.repeat(64),'Recorded statement changed'],
+      ['statement_environment_sha256','e'.repeat(64),'Statement environment changed'],
+      ['type_sha256','f'.repeat(64),'Statement display changed'],
+    ]) {
+      const updated=structuredClone(current);
+      updated.project_claims[0][field]=value;
+      assert.equal(reviewChanges(before,reviewSnapshot(updated))[0].reason,reason);
+    }
+  } finally {w.close();}
 });

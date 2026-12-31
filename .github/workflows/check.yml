@@ -5,6 +5,10 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
+      goal_comparator:
+        description: Compare the frozen standalone fixtures with sandboxed Lake
+        type: boolean
+        default: false
       mathlib_benchmark:
         description: Run the opt-in pinned Mathlib comparison
         type: boolean
@@ -259,6 +263,23 @@ jobs:
           .venv/bin/python -c 'from glitnir.lean.sandbox import sandbox_available; assert sandbox_available(), "Linux CI requires a working bubblewrap sandbox"'
           # The one Lean version Glitnir checks, from project_inspection.TOOLCHAIN.
           elan toolchain install "$(.venv/bin/python -c 'from glitnir.lean.project_inspection import TOOLCHAIN; print(TOOLCHAIN)')"
+      - name: Compare identical standalone exports with stock Linux Lake
+        if: github.event_name == 'workflow_dispatch' && inputs.goal_comparator
+        run: |
+          tools="$RUNNER_TEMP/goal-tools"
+          export TMPDIR="$RUNNER_TEMP/goal-data"
+          mkdir "$TMPDIR"
+          sudo mount -t tmpfs -o "noexec,nosuid,nodev,size=2G,mode=700,uid=$(id -u)" tmpfs "$TMPDIR"
+          trap 'sudo umount "$TMPDIR"' EXIT
+          pairs="$TMPDIR/pairs"
+          .venv/bin/python backend/scripts/check_goal_isolation.py
+          TMPDIR="$RUNNER_TEMP" .venv/bin/python backend/scripts/build_goal_helper.py "$tools"
+          cat "$tools/build.json"
+          sha256sum docs/immutable-goals/corpus.json
+          pin=$(sha256sum "$tools/judge" | cut -d' ' -f1)
+          .venv/bin/python backend/scripts/check_goal_corpus.py "$tools/judge" "$pin" "$pairs" --generate
+          cmp docs/immutable-goals/corpus.json "$pairs/index.json"
+          .venv/bin/python backend/scripts/check_goal_corpus.py "$tools/judge" "$pin" "$pairs" --stock
       - name: Check the backend against live Lean
         working-directory: backend
         env:

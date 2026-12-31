@@ -1637,3 +1637,37 @@ def test_a_control_character_in_an_image_path_keeps_the_snapshot(tmp_path):
     [entry] = snapshot["assets"]
     assert entry["status"] == "invalid"
     assert [c["kind"] for c in snapshot["cells"]] == ["prose"]
+
+
+def test_saved_identity_must_agree_with_the_live_observation(
+    tmp_path, monkeypatch, patch_fingerprint
+):
+    """Matching source and inputs cannot excuse altered sidecar evidence."""
+    import json
+
+    patch_fingerprint(lambda *a: {"sha256": FP})
+    path = tmp_path / "A.lean"
+    path.write_text("/-! # Title -/\ntheorem result : True := by\n  trivial\n")
+    sha = hashlib.sha256(path.read_bytes()).hexdigest()
+    result = fake_result(sha)
+    result["statement_environment_sha256"] = "b" * 64
+    result["theorems"][0].update(canonical_type_sha256="a" * 64, uses=[])
+    monkeypatch.setattr(source_preview, "check_project", lambda *a, **k: result)
+    service = SourcePreviewService(path)
+    try:
+        check_and_wait(service, sha)
+        assert service.snapshot()["project_claims"][0]["current"] is True
+        sidecar = path.with_suffix(".glitnir.json")
+        original = sidecar.read_bytes()
+        for key, value in (
+            ("canonical_type_sha256", "d" * 64),
+            ("statement_environment_sha256", "c" * 64),
+            ("status", "admitted"),
+            ("axioms", [{"module": "Init.Prelude", "name": "sorryAx"}]),
+        ):
+            records = json.loads(original)
+            records["claims"][0][key] = value
+            sidecar.write_text(json.dumps(records))
+            assert service.snapshot()["project_claims"][0]["current"] is False
+    finally:
+        service.close()

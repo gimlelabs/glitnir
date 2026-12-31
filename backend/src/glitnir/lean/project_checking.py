@@ -34,6 +34,7 @@ from glitnir.lean.failures import (
 from glitnir.lean.lexing import CommandBoundaries, command_boundaries
 from glitnir.lean.limits import check_seconds, memory_limit_mb
 from glitnir.lean.observer import (
+    GOAL_DEADLINE,
     MODULE_BYTES,
     OUTPUT_BYTES,
     PAIRED_OUTPUT_BYTES,
@@ -158,11 +159,23 @@ def _run(
     namespaces: the toolchain's and this project's, never another project's.
     """
     stored = sorted(set(snapshot.stores.values()))
+    inputs = [snapshot.root, *stored, *readable]
+    data: tuple[Path, ...] = ()
+    if GOAL_DEADLINE.get() is not None:
+        # Standalone builds have no project libraries. Only the trusted toolchain
+        # and its immutable library namespace contain executable code.
+        inputs = [snapshot.toolchain, *stored]
+        data = (
+            snapshot.source,
+            snapshot.artifacts,
+            *(p for p in readable if p != snapshot.root),
+        )
     return run_observer(
         snapshot.toolchain,
         arguments,
         cwd=cwd,
-        readable=[snapshot.root, *stored, *readable],
+        readable=inputs,
+        data=data,
         writable=writable,
         cancel=cancel,
         deadline=deadline,
@@ -407,7 +420,10 @@ def _capture(
             ),
             text=check.text,
             store=store,
+            deadline=GOAL_DEADLINE.get(),
         )
+    if GOAL_DEADLINE.get() is not None and snapshot.bytes > 4 * 1024**3:
+        raise SnapshotError("Standalone toolchain snapshot exceeds its budget.")
     digest = hashlib.sha256(snapshot.source.read_bytes()).hexdigest()
     if digest != check.text_sha256:
         raise SnapshotError("Saved source changed; refresh and retry.")
@@ -430,7 +446,10 @@ def _capture(
         ).encode()
     ).hexdigest()
     deadline = time.monotonic() + check_seconds()
+    deadline = min(deadline, GOAL_DEADLINE.get() or deadline)
     memory = memory_limit_mb()
+    if GOAL_DEADLINE.get() is not None:
+        memory = min(memory, 8192)
     setup_path = root / "programs/setup.json"
     setup_path.write_text(json.dumps(snapshot.setup))
     check.progress("Checking saved file")
@@ -917,6 +936,19 @@ def _replay(
     )
 
 
+def statement_environment(snapshot: ProjectSnapshot, environment: _Environment) -> str:
+    """Bind captured imports and resolution independently of the edited file."""
+    if not snapshot.environment_identity:
+        raise ValueError("Missing statement environment. Check again.")
+    components = [
+        snapshot.environment_identity,
+        environment.resolution,
+        environment.module,
+        TOOLCHAIN,
+    ]
+    return hashlib.sha256(json.dumps(components).encode()).hexdigest()
+
+
 def _observe(
     frozen: _Frozen,
     environment: _Environment,
@@ -974,7 +1006,7 @@ def _observe(
             observation["statement_expansion"] = theorem["statement_expansion"].copy()
         observations.append(observation)
     added_modules = replayed.added_modules
-    return {
+    result: Checked = {
         "status": "checked_snapshot",
         "source_sha256": frozen.digest,
         "environment_sha256": frozen.identity,
@@ -1014,6 +1046,12 @@ def _observe(
             + "Statements are interpreted by the selected Lean frontend."
         ),
     }
+    # Ordinary replay can still be displayed without offering a pinnable identity.
+    if frozen.snapshot.environment_identity:
+        result["statement_environment_sha256"] = statement_environment(
+            frozen.snapshot, environment
+        )
+    return result
 
 
 @contextmanager
@@ -1052,6 +1090,7 @@ def _frozen_text(
         snapshot_slot(
             cancel=check.cancel,
             waiting=lambda: progress(SLOT_WAITING),
+            deadline=GOAL_DEADLINE.get(),
             job=(job_kind, source),
             stop=check.cancel,
         ),
@@ -1062,6 +1101,11 @@ def _frozen_text(
         if check.cancel.is_set():
             raise SnapshotError("Project check cancelled.")
         acquired()
+        if (
+            GOAL_DEADLINE.get() is not None
+            and describe_project(source)["kind"] != "loose"
+        ):
+            raise SnapshotError("Standalone goals require a private loose module.")
         environment = _resolve(check)
         frozen = _capture(check, environment, Path(temporary).resolve(), store)
         yield check, environment, frozen
@@ -1081,6 +1125,7 @@ def _check_text(
     job_kind: str = "check",
     canonical: dict[str, str] | None = None,
     dependencies: dict[str, list[str]] | None = None,
+    export_goal: Callable[[ProjectSnapshot, Path, Checked], None] | None = None,
 ) -> Checked:
     """Check one LF-normalised source text under a private project snapshot.
 
@@ -1109,6 +1154,15 @@ def _check_text(
         reported = _report(check, frozen, environment, read)
         replayed = _replay(check, frozen, environment, reported)
         result = _observe(frozen, environment, compiled, reported, replayed)
+        if export_goal is not None:
+            if (
+                GOAL_DEADLINE.get() is None
+                or environment.project_root
+                or environment.module != "GlitnirStandalone"
+            ):
+                raise SnapshotError("Unsupported goal module.")
+            with check.timed("export"):
+                export_goal(frozen.snapshot, reported.isolated, result)
         if dependencies is not None:
             for entry in replayed.replayed["theorems"]:
                 if "dependencies" not in entry:

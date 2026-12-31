@@ -60,7 +60,7 @@ def test_file_preserves_withheld_result(
     def project(path: Path, **kwargs: object) -> dict[str, object]:
         assert path == tmp_path / "File.lean"
         assert kwargs["expected_sha256"] == "a" * 64
-        return snapshot
+        return {**snapshot, "statement_environment_sha256": "b" * 64}
 
     monkeypatch.setattr(headless, "check_project", project)
     response = headless.check(tmp_path / "File.lean", {"source_sha256": "a" * 64})

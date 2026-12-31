@@ -47,6 +47,11 @@
   "contributes": {
     "commands": [
       {
+        "command": "glitnir.localGoal",
+        "category": "Glitnir",
+        "title": "Standalone Goal (Local Preview)"
+      },
+      {
         "command": "glitnir.welcome",
         "category": "Glitnir",
         "title": "Welcome"
@@ -166,6 +171,9 @@
       }
     ],
     "menus": {
+      "commandPalette": [
+        {"command": "glitnir.localGoal", "when": "glitnir.goalPreview"}
+      ],
       "editor/title": [
         {
           "command": "glitnir.revealCell",

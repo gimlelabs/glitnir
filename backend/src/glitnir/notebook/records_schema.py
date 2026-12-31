@@ -102,6 +102,7 @@ class ClaimRecord(TypedDict):
     type: NotRequired[str]
     type_sha256: NotRequired[str]
     canonical_type_sha256: NotRequired[str]
+    statement_environment_sha256: NotRequired[str]
     type_shortened: NotRequired[Literal[True]]
     uses: NotRequired[list[Use]]
     uses_truncated: NotRequired[Literal[True]]
@@ -430,16 +431,16 @@ def well_formed(records: dict[str, Any]) -> TypeGuard[Records]:
                 return False
             if claim.get(f"{key}_shortened", True) is not True:
                 return False
-        if "canonical_type_sha256" in claim and not (
-            isinstance(claim["canonical_type_sha256"], str)
-            and re.fullmatch(r"[a-f0-9]{64}", claim["canonical_type_sha256"])
+        for key in (
+            "canonical_type_sha256",
+            "statement_environment_sha256",
+            "type_sha256",
         ):
-            return False
-        if "type_sha256" in claim and not (
-            isinstance(claim["type_sha256"], str)
-            and re.fullmatch(r"[0-9a-f]{64}", claim["type_sha256"])
-        ):
-            return False
+            if key in claim and not (
+                isinstance(claim[key], str)
+                and re.fullmatch(r"[a-f0-9]{64}", claim[key])
+            ):
+                return False
         if "statement_expansion" in claim and not valid_statement_expansion(
             claim["statement_expansion"]
         ):

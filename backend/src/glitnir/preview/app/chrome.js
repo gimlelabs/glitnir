@@ -1024,7 +1024,7 @@
       const modules = [...new Set((snapshot.references || []).map(item => item.module).filter(module => /^[A-Za-z_][A-Za-z0-9_]*$/.test(module)))].sort();
       const target = HOST?.prepareHTMLExport ? await HOST.prepareHTMLExport(modules) : {saved: true, siblings: []};
       if (!target.saved) return;
-      if (review && (!await review.validate() || review.sha !== snapshot.sha256 || snapshot.sha256 !== UI.data?.sha256)) throw new Error('Review changed. Open Review again.');
+      if (review && (!await review.validate(snapshot) || review.sha !== snapshot.sha256 || snapshot.sha256 !== UI.data?.sha256)) throw new Error('Review changed. Open Review again.');
       const html = await window.glitnirExport({review, content, source, title: exportTitle, renderedTitle, file: snapshot.file, sha256: snapshot.sha256, preview: snapshot.preview, results: snapshot.project_claims, withheld: snapshot.project_withheld,
         trace: trace && trace === workbench.currentGoalTrace() && snapshot.sha256 === UI.data?.sha256 && snapshot.file === UI.data.file
           ? {status: trace.status, nodes: workbench.readingSteps(trace.nodes)} : null,

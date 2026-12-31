@@ -8,6 +8,7 @@ interface ReviewSource {
   cells: {index: number; kind: string; start: number; end: number; claim?: string; text: string}[];
   project_claims: {
     name: string; status: string; current: boolean | null; axioms?: unknown[]; uses?: {name: string; module?: string; in_notebook?: boolean}[];
+    canonical_type_sha256?: string; statement_environment_sha256?: string;
     type_sha256?: string; kernel_statement?: string; kernel_statement_shortened?: boolean;
     uses_truncated?: boolean; not_rechecked?: boolean;
   }[];
@@ -31,10 +32,10 @@ export function reviewSource(snapshot: ReviewSource): ReviewSource {
     sha256: snapshot.sha256,
     cells: snapshot.cells.map(({index, kind, start, end, claim, text}) => ({index, kind, start, end, claim, text})),
     project_claims: snapshot.project_claims.map(record => {
-      const {name, status, current, axioms, type_sha256, kernel_statement,
+      const {name, status, current, axioms, type_sha256, canonical_type_sha256, statement_environment_sha256, kernel_statement,
         kernel_statement_shortened, uses_truncated, not_rechecked} = record;
       const uses = record.uses?.map(({name, module, in_notebook}) => ({name, module, in_notebook}));
-      return {name, status, current, axioms, uses, type_sha256, kernel_statement,
+      return {name, status, current, axioms, uses, type_sha256, canonical_type_sha256, statement_environment_sha256, kernel_statement,
         kernel_statement_shortened, uses_truncated, not_rechecked};
     }),
   };
@@ -48,21 +49,44 @@ export function markReviewed(source: ReviewSource, previous?: ReviewPoint): Revi
   return {source, history};
 }
 
+/** Both digests are absent on legacy workspace entries. Never upgrade by name. */
 export interface ProtectedTheorem {
   name: string;
-  typeHash?: string;
+  canonical_type_sha256?: string;
+  statement_environment_sha256?: string;
+}
+
+export function hasIdentity(row: ProtectedTheorem): boolean {
+  return [row.canonical_type_sha256, row.statement_environment_sha256]
+    .every(value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value));
+}
+
+export function statementIdentity(source: ReviewSource, name: unknown): ProtectedTheorem {
+  const matches = source.project_claims.filter(row => row.name === name);
+  const claim = matches[0];
+  if (typeof name !== 'string' || !name || matches.length !== 1 || claim.not_rechecked ||
+      claim.current === false || !hasIdentity(claim)) {
+    throw new Error('Check this theorem before selecting its statement.');
+  }
+  const {canonical_type_sha256, statement_environment_sha256} = claim;
+  return {name, canonical_type_sha256, statement_environment_sha256};
+}
+
+/** Actions bind the entire displayed observation, including freshness and saved selections. */
+export function reviewTokens(current: ReviewSource, previous: ReviewPoint | undefined,
+  pins: ProtectedTheorem[], focus: ProtectedTheorem | undefined) {
+  const digest = (items: unknown[]) => createHash('sha256').update(JSON.stringify(items)).digest('hex');
+  const comparisonId = digest([current, previous?.history]);
+  return {comparisonId, token: digest([comparisonId, pins, focus]), goalToken: digest(['goal', comparisonId, focus])};
 }
 
 export function updateProtection(source: ReviewSource, pins: ProtectedTheorem[],
   action: 'protect' | 'unprotect', name: string): ProtectedTheorem[] {
   const others = pins.filter(pin => pin.name !== name);
   if (action === 'unprotect') return others;
-  const claim = source.project_claims.find(record => record.name === name);
-  if (!claim || claim.not_rechecked || claim.current === false || !claim.type_sha256) {
-    throw new Error('Check this theorem before protecting its statement.');
-  }
+  const selection = statementIdentity(source, name);
   if (others.length !== pins.length) return pins;
-  return [...pins, {name, typeHash: claim.type_sha256}];
+  return [...pins, selection];
 }
 
 export type ReviewMarks = [string, string][];

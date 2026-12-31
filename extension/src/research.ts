@@ -1,26 +1,20 @@
 import {proofPlan} from './proof-plan';
-import type {ReviewPoint} from './review';
+import {hasIdentity, statementIdentity, type ProtectedTheorem, type ReviewPoint} from './review';
 
 type Source = ReviewPoint['source'];
-export type ResearchGoal = {name:string; typeHash?:string};
-
-/** Save only an identifier and the statement fingerprint, never a proof verdict. */
-export function researchGoal(source:Source,name:unknown):ResearchGoal {
-  const match = source.project_claims.filter(row=>row.name === name);
-  if (typeof name !== 'string' || !name || match.length !== 1 || !/^[a-f0-9]{64}$/.test(match[0].type_sha256 ?? '') || match[0].not_rechecked || match[0].current === false) {
-    throw new Error('Check this theorem before setting it as your goal.');
-  }
-  return {name,typeHash:match[0].type_sha256};
-}
+export type ResearchGoal = ProtectedTheorem;
+export const researchGoal = statementIdentity;
 
 /** Walk toward the closest actionable gap without confusing unrelated admissions with the goal. */
 export function researchNext(source:Source,goal:ResearchGoal) {
-  const {name,typeHash} = goal;
+  const {name} = goal;
   const rows = new Map(source.project_claims.map(row=>[row.name,row]));
   const target = rows.get(name);
   if (!target) return {name,state:'missing'};
   if (target.current === false || target.not_rechecked || rows.size !== source.project_claims.length) return {name,state:'stale'};
-  if (!typeHash || typeHash !== target.type_sha256) return {name,state:'changed'};
+  if (!hasIdentity(goal) || !hasIdentity(target)) return {name,state:'reselect'};
+  if (goal.canonical_type_sha256 !== target.canonical_type_sha256 ||
+      goal.statement_environment_sha256 !== target.statement_environment_sha256) return {name,state:'changed'};
   const plan = new Map(proofPlan(source).map(item=>[item.name,item]));
   const queue = [name];
   const visited = new Set(queue);

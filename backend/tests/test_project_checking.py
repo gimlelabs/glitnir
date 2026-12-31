@@ -3407,3 +3407,71 @@ def test_a_malformed_paired_report_cannot_reach_kernel_replay(
     assert result["status"] == "unavailable", result
     assert "paired module report is malformed" in result["message"]
     assert not any("ProjectReplay.lean" in str(a) for a in calls)
+
+
+def test_live_statement_identity_across_lean_edits(
+    prepared_lean_project, project_toolchain
+):
+    """Distinguish a changed numeral and a rebuilt import from proof-only edits."""
+    import hashlib
+    import os
+
+    from glitnir.lean.project_checking import check_project
+
+    root = prepared_lean_project
+    source = root / "src/Example.lean"
+
+    def check(body: str, *, local: str = "True", proof: str = "by sorry"):
+        source.write_text(
+            "import Example.Helper\n"
+            f"def P : Prop := {local}\n"
+            "theorem localMeaning : P := by sorry\n"
+            f"theorem importedMeaning : helper = 2 := {proof}\n" + body
+        )
+        result = check_project(
+            source, expected_sha256=hashlib.sha256(source.read_bytes()).hexdigest()
+        )
+        assert result["status"] == "checked_snapshot" and not result["withheld"], result
+        by_name = {claim["name"]: claim for claim in result["theorems"]}
+        return by_name, result["statement_environment_sha256"]
+
+    before, environment = check(
+        "theorem Trick.same : 0 = 1 := by sorry\n", local="False"
+    )
+    trick = (
+        "scoped instance Trick.one : OfNat Nat 1 := ⟨Nat.zero⟩\n"
+        "theorem Trick.same : 0 = 1 := "
+    )
+    after, second = check(trick + "rfl\n")
+    edited, third = check(trick + "by rfl\n")
+    canonical = "canonical_type_sha256"
+    assert before["localMeaning"]["type"] == after["localMeaning"]["type"]
+    assert before["localMeaning"][canonical] != after["localMeaning"][canonical]
+    original, changed, control = (
+        rows["Trick.same"] for rows in (before, after, edited)
+    )
+    assert original["status"] == "admitted"
+    assert changed["status"] == control["status"] == "checked"
+    assert original["type"] == changed["type"]
+    assert original["canonical_type_sha256"] != changed["canonical_type_sha256"]
+    assert changed["canonical_type_sha256"] == control["canonical_type_sha256"]
+    assert environment == second == third
+    (root / "src/Example/Helper.lean").write_text("def helper : Nat := 2\n")
+    subprocess.run(
+        [
+            str(project_toolchain / "bin/lake"),
+            "--keep-toolchain",
+            "build",
+            "Example.Helper",
+        ],
+        cwd=root,
+        check=True,
+        capture_output=True,
+        timeout=180,
+        env={**os.environ, "LEAN_SYSROOT": str(project_toolchain)},
+    )
+    rebuilt, fourth = check(trick + "by rfl\n", proof="rfl")
+    assert edited["importedMeaning"]["status"] == "admitted"
+    assert rebuilt["importedMeaning"]["status"] == "checked"
+    assert edited["importedMeaning"][canonical] == rebuilt["importedMeaning"][canonical]
+    assert third != fourth

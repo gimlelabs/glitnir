@@ -217,6 +217,34 @@ async function installerEnvironment(extension, root) {
   }
 }
 
+// Deliver the generated skeleton to an actual untitled editor without a Lean
+// language provider. The separate offline rehearsal covers native verification.
+async function standaloneSkeleton(extension) {
+  const {localGoal} = require(path.join(extension.extensionPath,'dist','local-goal.js'));
+  const api = {workspace:vscode.workspace,languages:vscode.languages,window:{
+    showInputBox:async ()=>'True',
+    showQuickPick:async items=>items[0],
+    showWarningMessage:async (_,options,approve)=>options.modal && approve,
+    showTextDocument:doc=>vscode.window.showTextDocument(doc),
+  }};
+  const scope = 'host';
+  const context = {workspaceState:{get:()=>scope}};
+  const skeleton='def Goal.target : Prop := (\nTrue\n)\n\ntheorem Goal.answer : Goal.target := (\nby sorry\n)\n';
+  const calls = [];
+  await localGoal(api,context,async request=>{
+    calls.push(request.op);
+    assert.equal(request.scope,scope);
+    return {goal_id:'a'.repeat(64),generation:0,specification:'True',expression:'True',
+      target_axioms:[],manifest:{policy:{permitted_axioms:[]}},skeleton};
+  });
+  assert.deepEqual(calls,['freeze','approve']);
+  const doc = vscode.window.activeTextEditor.document;
+  assert.ok(doc.isUntitled);
+  assert.equal(doc.getText(),skeleton);
+  await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
+  console.log('Standalone preview opened the exact untitled skeleton without changing a saved file.');
+}
+
 async function run() {
   const extension = vscode.extensions.getExtension('gimle.glitnirvs');
   assert.ok(extension);
@@ -282,6 +310,7 @@ async function run() {
   await stopSharedLeanJob(extension, root);
   console.log(`Install uv terminal environment: ${(await installerEnvironment(extension, root)).join(' ')}`);
   console.log('VS Code host: two previews, reverse navigation, edit/save, disposal, accepting a decision, reading a linked notebook, a check through one line and cross-preview Lean job cancellation passed.');
+  await standaloneSkeleton(extension);
   if (process.env.GLITNIR_HOST_SUCCESS) require('node:fs').writeFileSync(process.env.GLITNIR_HOST_SUCCESS, 'passed');
 }
 

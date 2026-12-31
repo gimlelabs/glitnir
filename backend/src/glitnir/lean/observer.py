@@ -8,6 +8,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable
+from contextvars import ContextVar
 from functools import partial
 from pathlib import Path
 
@@ -17,6 +18,8 @@ from glitnir.lean.limits import lean_thread_arguments
 from glitnir.lean.project_snapshot import SnapshotError
 from glitnir.lean.sandbox import confine
 
+#: All stages in a standalone goal job share the outer wall deadline.
+GOAL_DEADLINE: ContextVar[float | None] = ContextVar("goal_deadline", default=None)
 OUTPUT_BYTES = 16 * 1024**2
 #: Two individually bounded reports, plus their fixed JSON envelope.
 PAIRED_OUTPUT_BYTES = 2 * OUTPUT_BYTES + 64
@@ -95,6 +98,63 @@ def _check_stage(root: Path) -> None:
         os.close(descriptor)
 
 
+def _job_rss(rows: bytes, pid: int) -> int:
+    """Sum current resident bytes for the verifier and every live descendant."""
+    tree: dict[int, list[int]] = {}
+    memory: dict[int, int] = {}
+    for line in rows.splitlines():
+        child, parent, rss = map(int, line.split())
+        tree.setdefault(parent, []).append(child)
+        memory[child] = 1024 * rss
+    if pid not in memory:
+        raise SnapshotError("Missing verifier memory measurement.")
+    total = 0
+    queue = [pid]
+    while queue:
+        child = queue.pop()
+        total += memory.pop(child)
+        queue.extend(tree.get(child, []))
+    if total > 8 * 1024**3:
+        raise SnapshotError("Standalone verification exceeded its memory budget.")
+    return total
+
+
+def goal_memory_bound(parent: int, child: int) -> int:
+    """Bound even unsampled peaks in the one-shot macOS goal process.
+
+    At most one Lean process, one supervisor, one caffeinate and one ps run
+    concurrently. Seatbelt denies forks. Darwin propagates the largest reaped
+    descendant high-water mark to RUSAGE_CHILDREN. Use it for all four slots.
+    """
+    total = parent + 4 * child
+    if min(parent, child) <= 0 or total > 8 * 1024**3:
+        raise SnapshotError("Missing or excessive standalone memory high-water mark.")
+    return total
+
+
+def goal_high_water() -> int:
+    """Require kernel accounting after reaping the job's supervised children."""
+    import resource
+
+    return goal_memory_bound(
+        resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+        resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss,
+    )
+
+
+def _check_goal_memory() -> None:
+    """Sample numeric process metadata only, outside the sandboxed child."""
+    try:
+        sample = subprocess.check_output(
+            ["/bin/ps", "-axo", "pid=,ppid=,rss="],
+            timeout=3,
+            env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
+        )
+    except subprocess.SubprocessError as error:
+        raise SnapshotError("Cannot monitor verifier memory.") from error
+    _job_rss(sample, os.getpid())
+
+
 def run_observer(
     toolchain: Path,
     arguments: list[str],
@@ -106,6 +166,8 @@ def run_observer(
     deadline: float,
     on_poll: Callable[[], None] = lambda: None,
     stdout_bytes: int | None = None,
+    data: tuple[Path, ...] = (),
+    imports: Path | None = None,
 ) -> str:
     """Run bounded Lean with only explicit read roots and private writable cwd.
 
@@ -115,7 +177,11 @@ def run_observer(
     """
     if stdout_bytes is None:
         stdout_bytes = OUTPUT_BYTES
-    if type(stdout_bytes) is not int or not 0 < stdout_bytes <= PAIRED_OUTPUT_BYTES:
+    outer = GOAL_DEADLINE.get()
+    if outer is not None:
+        deadline = min(deadline, outer)
+    ceiling = STAGE_BYTES if data else PAIRED_OUTPUT_BYTES
+    if type(stdout_bytes) is not int or not 0 < stdout_bytes <= ceiling:
         raise SnapshotError("Project check has an invalid stdout limit.")
     if cancel.is_set():
         raise SnapshotError("Project check cancelled.")
@@ -123,7 +189,8 @@ def run_observer(
     environment = {
         "PATH": f"{toolchain / 'bin'}:/usr/bin:/bin",
         "LEAN_SYSROOT": str(toolchain),
-        "LEAN_PATH": "",
+        "LEAN_PATH": str(imports) if imports else "",
+        "LEAN_ABORT_ON_PANIC": "1",
         "HOME": "/nonexistent",
         "LANG": "C.UTF-8",
     }
@@ -137,6 +204,7 @@ def run_observer(
         writable=[cwd] if writable else [],
         cwd=cwd,
         required=True,
+        **({"data": data} if data else {}),
     )
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err, awake():
         streams = ((out, stdout_bytes), (err, OUTPUT_BYTES))
@@ -148,10 +216,16 @@ def run_observer(
             stdout=out,
             stderr=err,
             start_new_session=True,
-            preexec_fn=partial(bind_to_parent, os.getpid(), MODULE_BYTES),
+            preexec_fn=partial(
+                bind_to_parent, os.getpid(), max(MODULE_BYTES, stdout_bytes)
+            ),
         )
+        next_sample = 0.0
         try:
             while process.poll() is None:
+                if data and time.monotonic() >= next_sample:
+                    _check_goal_memory()
+                    next_sample = time.monotonic() + 0.25
                 on_poll()
                 if writable:
                     _check_stage(cwd)
@@ -171,12 +245,20 @@ def run_observer(
             on_poll()
             if writable:
                 _check_stage(cwd)
+            if cancel.is_set() or time.monotonic() >= deadline:
+                raise SnapshotError(
+                    "Project check cancelled." if cancel.is_set() else TIMED_OUT
+                )
             texts = []
             for stream, limit in streams:
                 if os.fstat(stream.fileno()).st_size > limit:
                     raise SnapshotError("Project check exceeded its output limit.")
                 stream.seek(0)
-                texts.append(stream.read(limit + 1).decode("utf-8", errors="replace"))
+                texts.append(
+                    stream.read(limit + 1).decode(
+                        "utf-8", errors="strict" if data else "replace"
+                    )
+                )
             if process.returncode != 0:
                 memory_limit = next(
                     (a[2:] for a in arguments if re.fullmatch(r"-M\d+", a)), None

@@ -130,12 +130,36 @@
     return snapshot;
   }
 
+  function hasIdentity(row) {
+    return [row?.canonical_type_sha256, row?.statement_environment_sha256]
+      .every(value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value));
+  }
+
+  // The rendered notebook and Review poll independently, even at identical source bytes.
+  function exportEvidence(source) {
+    const check = source.preview?.check;
+    return JSON.stringify([source.sha256, source.preview?.freshness?.status, check?.status,
+      check?.environment_sha256, check?.source_sha256, check?.through_line, check?.withheld?.from_line,
+      source.project_withheld?.through_line, source.project_claims.map(row => [
+        row.name, row.current, row.status, row.canonical_type_sha256, row.statement_environment_sha256,
+        row.type_sha256, row.not_rechecked, row.uses_truncated, row.axioms,
+        row.uses?.map(use => [use.name, use.module, use.in_notebook]),
+      ])]);
+  }
+
+  function pinWarning(claim, pin) {
+    if (!hasIdentity(claim) || !hasIdentity(pin)) return 'Statement unverified. Recheck, then unprotect and protect again.';
+    if (claim.canonical_type_sha256 !== pin.canonical_type_sha256) return 'Recorded statement changed';
+    if (claim.statement_environment_sha256 !== pin.statement_environment_sha256) return 'Statement environment changed';
+  }
+
   function verdict(claim, pin) {
     if (!claim) return 'Missing theorem';
     if (claim.axiom) return 'Axiom declaration';
     if (!claim.status || historical(claim)) return 'Recheck required';
     const warnings = [];
-    if (pin?.typeHash && claim.typeHash !== pin.typeHash) warnings.push(claim.typeHash ? 'Recorded statement changed' : 'Statement unavailable');
+    const warning = pin && pinWarning(claim, pin);
+    if (warning) warnings.push(warning);
     if (claim.status === 'admitted') warnings.push('Admitted');
     else if (claim.status !== 'checked') warnings.push(claim.status);
     if (!claim.assumptions) warnings.push('Assumptions unavailable');
@@ -211,7 +235,7 @@
       const record = records.get(pin.name);
       return record?.current !== true || record.status !== 'checked' || record.uses_truncated ||
         record.not_rechecked || !record.axioms || record.axioms.some(a => !standard.has(a.name)) ||
-        (pin.typeHash && record.type_sha256 !== pin.typeHash);
+        pinWarning(record, pin);
     }));
     button.textContent = alert ? 'Review !' : 'Review';
     button.setAttribute('aria-label', alert ? 'Review — check protected theorems' : 'Review');
@@ -306,8 +330,10 @@
         file, claim:name, line:next?.start ?? null, savedSha256:model.after.sha,
         baselineSha256:model.before.sha ?? null, change:row.reason,
         reviewFinding:row.label ?? row.reason, coverage:coverage(workbench().UI.data) || 'full saved check',
-        protectedType:model.guards.get(name)?.typeHash ?? null, savedType:next?.typeHash ?? null,
-        baselineType:old?.typeHash ?? null, lastCheck:next?.status ?? null, inputs:historical(next) ? 'historical' : next?.current === true ? 'current' : 'unverified',
+        protectedType:model.guards.get(name)?.canonical_type_sha256 ?? null, savedType:next?.canonical_type_sha256 ?? null,
+        protectedEnvironment:model.guards.get(name)?.statement_environment_sha256 ?? null,
+        savedEnvironment:next?.statement_environment_sha256 ?? null, baselineEnvironment:old?.statement_environment_sha256 ?? null,
+        baselineType:old?.canonical_type_sha256 ?? null, lastCheck:next?.status ?? null, inputs:historical(next) ? 'historical' : next?.current === true ? 'current' : 'unverified',
         recordedAssumptions:next?.assumptions ?? null, baselineAssumptions:old?.assumptions ?? null,
         recordedPathToProtectedTheorem:model.guards.has(path.at(-1)) ? path : null,
       };
@@ -362,19 +388,20 @@
       return !historical(claim) && claim?.assumptions?.includes(name);
     });
     const pin = guards.has(name);
-    const protect = pin || (next?.typeHash && !historical(next));
+    const protect = pin || (hasIdentity(next) && !historical(next));
     const same = old && old.text === next?.text;
     // A top-level let in the proposition can contain its own := delimiter.
     const comparable = old?.value && next?.value && !same &&
       ![old.head, next.head].some(head => /\blet\b/.test(head));
-    const statementChanged = old?.head !== next?.head || old?.typeHash !== next?.typeHash;
+    const statementChanged = old?.head !== next?.head || old?.canonical_type_sha256 !== next?.canonical_type_sha256 ||
+      old?.statement_environment_sha256 !== next?.statement_environment_sha256;
     const impact = next?.start && (next.status || old?.status) && workbench().canReviewImpact();
     const bodies = comparable && proofOnly;
     const comparison = bodies ? {...row, old:{...old, text:old.value}, next:{...next, text:next.value}} : row;
     const evidence = workbench().comparison(comparison, true, 0, true, !model.hasBaseline);
     find('article').innerHTML = '<div class="review-tools"><h2 tabindex="-1">' + esc(name) + '</h2>' +
       (next?.start ? '<button class="secondary" data-jump>Go to line ' + next.start + '</button>' : '') +
-      (next?.typeHash && !historical(next) && !next.axiom && (research?.name !== name || research.state === 'changed') ?
+      (hasIdentity(next) && !historical(next) && !next.axiom && (research?.name !== name || ['changed','reselect'].includes(research.state)) ?
         '<button class="secondary" data-set-goal>' + (research?.name === name ? 'Update goal' : research ? 'Switch goal' : 'Set as goal') + '</button>' : '') +
       (protect ? '<button class="secondary" data-pin>' + (pin ? 'Unprotect' : 'Protect theorem') + '</button>' : '') +
       (next?.start || old?.start ? '<button class="secondary" data-feedback aria-expanded="false">Leave feedback</button>' : '') +
@@ -419,7 +446,7 @@
     if (find('[data-jump]')) find('[data-jump]').onclick = () => workbench().showSourceLines(next.start, next.end);
     const target = find('[data-set-goal]');
     if (target) target.onclick = ()=>{
-      if (research?.name === name && research.state === 'changed') {
+      if (research?.name === name && ['changed','reselect'].includes(research.state)) {
         target.textContent = 'Confirm new statement';
         target.onclick = ()=>load('goal',name);
       } else void load('goal',name);
@@ -1084,7 +1111,8 @@
     const copy = {
       missing:'The goal is missing from the saved results. Check the file or choose another goal.',
       stale:'Results are out of date. Check the saved notebook.',
-      changed:'Statement changed or unavailable. Compare the theorem before continuing.',
+      changed:'Statement or project inputs changed. Compare the theorem before continuing.',
+      reselect:'Statement unverified. Recheck the file, review the statement and set the goal again.',
       blocked:'Check dependencies and assumptions before continuing.',
       open:next === name ? 'This theorem needs a proof.' : 'Start with the unfinished prerequisite.',
       checked:'Project inputs match the saved check.',
@@ -1095,7 +1123,7 @@
     const remaining = other ? ' ' + other + (other===1 ? ' unrelated admission remains.' : ' unrelated admissions remain.') : '';
     const action = next && model.after.claims.has(next) ? '<button class="primary" data-next-proof>Work on ' + esc(next) + '</button>' :
       (available && state !== 'checked' ? '<button class="secondary" data-next-proof>Inspect goal</button>' : '');
-    const heading = !replayed ? 'Research goal' : state === 'checked' ? 'Goal verified' : 'Goal checked in saved proof';
+    const heading = !replayed ? 'Research goal' : state === 'checked' ? 'Goal checked' : 'Goal checked in saved proof';
     panel.innerHTML = '<div>' + (replayed ? '<strong class="research-milestone"><span aria-hidden="true">✓</span> ' +
       heading + '</strong> ' : '<strong>Research goal</strong> ') +
       (available ? link(name) : '<code>'+esc(name)+'</code>') +
@@ -1166,8 +1194,9 @@
       share.dataset.exportReview = '';
       share.textContent = 'Export HTML with protected labels';
       share.onclick = ()=>workbench().exportHTML(false,{sha:after.sha,pins:[...guards.values()],
-        validate:async()=>{
+        validate:async snapshot=>{
           const latest = await host.reviewPoint('read');
+          if (exportEvidence(latest.current) !== exportEvidence(snapshot)) return false;
           return latest.token === data.token && latest.current.sha256 === after.sha &&
             JSON.stringify(latest.pins) === JSON.stringify(data.pins);
         }});

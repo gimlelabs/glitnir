@@ -61,6 +61,9 @@ def check(source: Path, request: object) -> dict[str, Any]:
             withheld = result["withheld"]
             if "message" in withheld:
                 withheld["message"] = _clean(withheld["message"], source)
+        # Editor-only comparison evidence is outside the v1 file contract.
+        if result["status"] == "checked_snapshot":
+            result.pop("statement_environment_sha256", None)
         return {**response, "mode": "file", "result": result}
 
     candidate = request["candidate"]

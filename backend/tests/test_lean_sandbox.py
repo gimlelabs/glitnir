@@ -610,3 +610,29 @@ def test_the_supervisor_failure_code_has_a_public_name() -> None:
     from glitnir.lean._supervisor import FAILED
 
     assert environment.SUPERVISOR_FAILED == FAILED
+
+
+@macos
+def test_goal_data_is_read_only_and_not_executable(tmp_path: Path) -> None:
+    """A candidate may read its input but cannot run it or inspect other stages."""
+    private, input_file = tmp_path / "challenge", tmp_path / "input"
+    private.write_text("hidden\n")
+    input_file.write_text("#!/bin/sh\necho executed\n")
+    input_file.chmod(0o700)
+    assert subprocess.check_output([input_file]) == b"executed\n"
+    command = sandbox.confine(
+        [
+            "/bin/sh",
+            "-c",
+            f'read line < "{input_file}" && echo visible; '
+            f'read secret < "{private}" && echo leak; '
+            f'echo changed >> "{input_file}"; exec "{input_file}"',
+        ],
+        readable=[],
+        data=[input_file],
+        cwd=tmp_path,
+        required=True,
+    )
+    result = subprocess.run(command, cwd=tmp_path, capture_output=True, timeout=10)
+    assert result.returncode != 0 and result.stdout == b"visible\n"
+    assert input_file.read_text() == "#!/bin/sh\necho executed\n"

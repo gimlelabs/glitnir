@@ -1,0 +1,214 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Draft immutable goal records (standalone Init only)",
+  "oneOf": [
+    {"$ref": "#/$defs/manifest"},
+    {"$ref": "#/$defs/authorization"},
+    {"$ref": "#/$defs/attempt"},
+    {"$ref": "#/$defs/receipt"},
+    {"$ref": "#/$defs/transition"}
+  ],
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,100}$", "maxLength": 100},
+    "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$", "maxLength": 64},
+    "manifest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "wrapper",
+        "module",
+        "targets",
+        "definition",
+        "toolchain",
+        "revision",
+        "export_format",
+        "challenge_sha256",
+        "baseline_sha256",
+        "policy"
+      ],
+      "properties": {
+        "schema": {"const": "glitnir.goal/v1"},
+        "wrapper": {"const": "standalone-init/v1"},
+        "module": {"const": ["GlitnirStandalone"]},
+        "targets": {"const": [["Goal", "answer"]]},
+        "definition": {"const": ["Goal", "target"]},
+        "toolchain": {"const": "leanprover/lean4:v4.36.0"},
+        "revision": {"const": "611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9"},
+        "export_format": {"const": "lean-4.36-export/v1"},
+        "challenge_sha256": {"$ref": "#/$defs/digest"},
+        "baseline_sha256": {"$ref": "#/$defs/digest"},
+        "policy": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["comparison", "kernels", "permitted_axioms", "definition_holes"],
+          "properties": {
+            "comparison": {"const": "lean-lake-exact/v1"},
+            "kernels": {"const": ["leanchecker-export/v1"]},
+            "permitted_axioms": {"enum": [["Classical.choice", "Quot.sound", "propext"], []]},
+            "definition_holes": {"const": []}
+          }
+        }
+      }
+    },
+    "authorization": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "owner", "scope", "authorization_id", "generation", "goal_id", "action", "event_id"],
+      "properties": {
+        "schema": {"const": "glitnir.goal.authorization/v1"},
+        "owner": {"$ref": "#/$defs/id"},
+        "scope": {"$ref": "#/$defs/id"},
+        "authorization_id": {"$ref": "#/$defs/id"},
+        "generation": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+        "goal_id": {"$ref": "#/$defs/digest"},
+        "action": {"enum": ["approve", "revoke", "supersede"]},
+        "event_id": {"$ref": "#/$defs/id"}
+      }
+    },
+    "attempt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "owner",
+        "scope",
+        "authorization_id",
+        "generation",
+        "goal_id",
+        "attempt_id",
+        "check_id",
+        "submission_sha256",
+        "source_sha256",
+        "verifier"
+      ],
+      "properties": {
+        "schema": {"const": "glitnir.goal.attempt/v1"},
+        "owner": {"$ref": "#/$defs/id"},
+        "scope": {"$ref": "#/$defs/id"},
+        "authorization_id": {"$ref": "#/$defs/id"},
+        "generation": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+        "goal_id": {"$ref": "#/$defs/digest"},
+        "attempt_id": {"$ref": "#/$defs/id"},
+        "check_id": {"$ref": "#/$defs/id"},
+        "submission_sha256": {"$ref": "#/$defs/digest"},
+        "source_sha256": {"$ref": "#/$defs/digest"},
+        "verifier": {"$ref": "#/$defs/id"}
+      }
+    },
+    "transition": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["schema", "check_id", "previous", "next"],
+          "properties": {
+            "schema": {"const": "glitnir.goal.transition/v1"},
+            "check_id": {"$ref": "#/$defs/id"},
+            "previous": {"const": "queued"},
+            "next": {"enum": ["running", "cancelled", "superseded", "unavailable"]}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["schema", "check_id", "previous", "next"],
+          "properties": {
+            "schema": {"const": "glitnir.goal.transition/v1"},
+            "check_id": {"$ref": "#/$defs/id"},
+            "previous": {"const": "running"},
+            "next": {"enum": ["verified", "rejected", "unavailable", "cancelled", "superseded"]}
+          }
+        }
+      ]
+    },
+    "receipt": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "schema",
+            "assignment",
+            "verifier_build_sha256",
+            "challenge_sha256",
+            "status",
+            "solution_sha256",
+            "comparison",
+            "policy",
+            "kernels",
+            "replay",
+            "used_axioms",
+            "provenance_sha256"
+          ],
+          "properties": {
+            "schema": {"const": "glitnir.goal.receipt/v1"},
+            "assignment": {"$ref": "#/$defs/attempt"},
+            "verifier_build_sha256": {"$ref": "#/$defs/digest"},
+            "challenge_sha256": {"$ref": "#/$defs/digest"},
+            "status": {"const": "verified"},
+            "solution_sha256": {"$ref": "#/$defs/digest"},
+            "comparison": {"const": "matched"},
+            "policy": {"const": "passed"},
+            "kernels": {"const": {"leanchecker-export/v1": "passed"}},
+            "replay": {"const": "passed"},
+            "used_axioms": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {"enum": ["Classical.choice", "Quot.sound", "propext"]}
+            },
+            "provenance_sha256": {"oneOf": [{"$ref": "#/$defs/digest"}, {"type": "null"}]}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "schema",
+            "assignment",
+            "verifier_build_sha256",
+            "challenge_sha256",
+            "status",
+            "reason",
+            "solution_sha256"
+          ],
+          "properties": {
+            "schema": {"const": "glitnir.goal.receipt/v1"},
+            "assignment": {"$ref": "#/$defs/attempt"},
+            "verifier_build_sha256": {"$ref": "#/$defs/digest"},
+            "challenge_sha256": {"$ref": "#/$defs/digest"},
+            "status": {"const": "rejected"},
+            "reason": {"enum": ["statement_mismatch", "forbidden_axiom", "invalid_proof"]},
+            "solution_sha256": {"$ref": "#/$defs/digest"}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["schema", "assignment", "verifier_build_sha256", "challenge_sha256", "status", "reason"],
+          "properties": {
+            "schema": {"const": "glitnir.goal.receipt/v1"},
+            "assignment": {"$ref": "#/$defs/attempt"},
+            "verifier_build_sha256": {"$ref": "#/$defs/digest"},
+            "challenge_sha256": {"$ref": "#/$defs/digest"},
+            "status": {"const": "rejected"},
+            "reason": {"const": "elaboration_error"}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["schema", "assignment", "verifier_build_sha256", "challenge_sha256", "status", "reason"],
+          "properties": {
+            "schema": {"const": "glitnir.goal.receipt/v1"},
+            "assignment": {"$ref": "#/$defs/attempt"},
+            "verifier_build_sha256": {"$ref": "#/$defs/digest"},
+            "challenge_sha256": {"$ref": "#/$defs/digest"},
+            "status": {"const": "unavailable"},
+            "reason": {"enum": ["unsupported", "timeout", "incomplete", "untrusted", "resource_limit", "tool_failure"]}
+          }
+        }
+      ]
+    }
+  }
+}

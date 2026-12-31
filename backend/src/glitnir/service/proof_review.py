@@ -15,8 +15,8 @@ from glitnir.lean.project_checking import (
     _check_text,
     _frozen_text,
     _refuse_unsupported,
+    statement_environment,
 )
-from glitnir.lean.project_inspection import TOOLCHAIN
 from glitnir.lean.sandbox import SandboxUnavailable
 
 
@@ -61,26 +61,15 @@ def review(
             cancel=cancel,
             progress=lambda _: None,
         ) as (_, environment, frozen):
-            inputs_id = frozen.snapshot.environment_identity
-            if not inputs_id or read_regular(source, MAX_SOURCE_BYTES) != saved:
+            if read_regular(source, MAX_SOURCE_BYTES) != saved:
                 raise ValueError("Notebook inputs changed. Review again.")
             return {
                 "sha": digest(text),
                 "snapshot": frozen.identity,
-                "environment": digest(
-                    json.dumps(
-                        [
-                            inputs_id,
-                            environment.resolution,
-                            environment.module,
-                            TOOLCHAIN,
-                        ]
-                    )
-                ),
+                "environment": statement_environment(frozen.snapshot, environment),
             }
     canonical: dict[str, str] = {}
     dependencies: dict[str, list[str]] = {}
-    inputs: list[str] = []
     result = _check_text(
         source,
         text,
@@ -90,9 +79,10 @@ def review(
         job_kind="candidate",
         canonical=canonical,
         dependencies=dependencies,
-        observed_inputs=lambda snapshot: inputs.append(snapshot.environment_identity),
     )
-    if read_regular(source, MAX_SOURCE_BYTES) != saved or not inputs[0]:
+    if read_regular(source, MAX_SOURCE_BYTES) != saved or not result.get(
+        "statement_environment_sha256"
+    ):
         raise ValueError("Notebook inputs changed. Review again.")
     claims = []
     for item in result["theorems"]:
@@ -115,11 +105,7 @@ def review(
     return {
         "sha": result["source_sha256"],
         "snapshot": result["environment_sha256"],
-        "environment": digest(
-            json.dumps(
-                [inputs[0], result["resolution"], result["module"], result["toolchain"]]
-            )
-        ),
+        "environment": result["statement_environment_sha256"],
         "claims": claims,
     }
 

@@ -2684,3 +2684,23 @@ def test_preserve_canonical_statement_for_discussions():
     first, second = claim_views(TEXT, saved, FP)
     assert first["canonical_type_sha256"] == FP
     assert "canonical_type_sha256" not in second
+
+
+def test_statement_environment_is_optional_validated_and_per_claim(tmp_path: Path):
+    """Older claims retain their original evidence after partial rechecks."""
+    result = copy.deepcopy(RESULT)
+    result["statement_environment_sha256"] = GP
+    saved = records_from_check(TEXT, result, FP)
+    notebook = tmp_path / "N.lean"
+    save_records(notebook, saved)
+    assert load_records(notebook) == saved
+    assert claim_views(TEXT, saved, FP)[0]["statement_environment_sha256"] == GP
+    result["statement_environment_sha256"] = NEW
+    result["theorems"].pop()
+    result["withheld"] = {"from_line": 6, "message": "failed"}
+    updated = records_from_check(TEXT, result, FP, saved)
+    assert [c["statement_environment_sha256"] for c in updated["claims"]] == [NEW, GP]
+    saved["claims"][0]["statement_environment_sha256"] = "invalid"
+    _write_unchecked(notebook, saved)
+    assert load_records(notebook) is None
+    assert "statement_environment_sha256" not in views(TEXT)["A.result"]
