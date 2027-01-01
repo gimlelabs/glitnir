@@ -148,7 +148,8 @@
   }
 
   function pinWarning(claim, pin) {
-    if (!hasIdentity(claim) || !hasIdentity(pin)) return 'Statement unverified. Recheck, then unprotect and protect again.';
+    if (!hasIdentity(claim)) return 'Statement unverified. Run Check first. Keep the existing protection.';
+    if (!hasIdentity(pin)) return 'Statement unverified. Inspect the checked statement. Only if it matches your intent, choose Unprotect, then Protect theorem.';
     if (claim.canonical_type_sha256 !== pin.canonical_type_sha256) return 'Recorded statement changed';
     if (claim.statement_environment_sha256 !== pin.statement_environment_sha256) return 'Statement environment changed';
   }
@@ -1112,7 +1113,9 @@
       missing:'The goal is missing from the saved results. Check the file or choose another goal.',
       stale:'Results are out of date. Check the saved notebook.',
       changed:'Statement or project inputs changed. Compare the theorem before continuing.',
-      reselect:'Statement unverified. Recheck the file, review the statement and set the goal again.',
+      reselect:hasIdentity(model.after.claims.get(name))
+        ? 'Statement unverified. Inspect the checked statement before choosing Update goal.'
+        : 'Statement unverified. Run Check first. Keep the existing goal.',
       blocked:'Check dependencies and assumptions before continuing.',
       open:next === name ? 'This theorem needs a proof.' : 'Start with the unfinished prerequisite.',
       checked:'Project inputs match the saved check.',
