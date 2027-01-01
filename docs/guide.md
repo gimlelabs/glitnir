@@ -173,10 +173,14 @@ definitions reached by the statement and can flag unrelated project changes.
 It relies on the saved evidence and your workspace. It does not independently
 verify a proof against a frozen, owner-approved proposition.
 
-Older goals and protections may say **Statement unverified**. Run **Check**,
-inspect the statement and its definitions, then choose **Update goal**.
-For a protected theorem, choose **Unprotect**, then **Protect theorem**.
-These actions replace the previous selection with the one you just inspected.
+If you see **Statement unverified**, run **Check** first. Keep the existing
+protection or goal while you check. If the statement matches, keep the
+selection and review any remaining warnings separately.
+
+If the saved selection predates statement tracking, compare the checked
+statement and its definitions with the original. Only if they match your intent,
+choose **Update goal** for a goal or **Unprotect** then **Protect theorem** for
+a protection. These actions replace the original selection.
 
 ### Ask Odin for a proof
 

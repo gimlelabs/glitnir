@@ -10385,6 +10385,23 @@ test('Impact progress replaces only its own duplicate Started elsewhere notice',
   } finally { w.close(); }
 });
 
+test('Review asks for a check before suggesting any change to a protection or goal', async () => {
+  for (const pin of [statementIdentity, {typeHash:'old'}]) {
+    const current = projectNotebook(), {name} = current.project_claims[0];
+    const w = await renderSnapshot(current), d = w.document;
+    try {
+      w.glitnirHost.reviewPoint = async () => ({current, pins:[{name,...pin}], goal:{state:'reselect',name}});
+      d.querySelector('[data-mode=review]').click();
+      await new Promise(resolve => setTimeout(resolve, 40));
+      for (const selector of ['#review-tab .risk', '.research-goal']) {
+        const message = d.querySelector(selector).textContent;
+        assert.match(message, /Statement unverified.*Run Check/);
+        assert.doesNotMatch(message, /unprotect|set the goal again|update goal/i);
+      }
+    } finally { w.close(); }
+  }
+});
+
 test('Review and exported protection labels flag legacy, changed and matching observations',async()=>{
   for (const [pin,warning] of [
     [{typeHash:'old'},'Statement unverified'],
@@ -10408,8 +10425,8 @@ test('Review and exported protection labels flag legacy, changed and matching ob
       assert.equal(risk.hidden,!warning);
       if (warning) assert.ok(risk.textContent.toLowerCase().includes(warning.toLowerCase()),risk.textContent);
       if (goal) {
-        assert.match(d.querySelector('.research-goal').textContent,/set the goal again/);
-        assert.match(risk.textContent,/unprotect and protect again/);
+        assert.match(d.querySelector('.research-goal').textContent,/Update goal/);
+        assert.match(risk.textContent,/inspect.*Unprotect.*Protect theorem/i);
         assert.equal(d.querySelector('.research-milestone'),null);
         d.querySelector('[data-next-proof]').click();
         assert.equal(d.querySelector('[data-set-goal]').textContent,'Update goal');
