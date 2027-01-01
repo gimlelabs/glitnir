@@ -9,7 +9,7 @@
     markLiveChanges, namespaceScopes, openNotebook, openSource, projectCheckHTML, projectResolutionHTML,
     leaveImpact, projectAction, proofGraphHTML, proofProgressHTML, proofSections, readingFolds, recorded, reduced, renderDiagramDialog, renderDoc, renderInspector,
     renderProofGraph, renderSource, renderTrail, requestedCut, restoreDiagramUI, revealSection, runEvidence, saveDiagramUI, sourceViewHTML, sourceClaimRanges,
-    selectGoalStep, selectedHoareClaim, showNotebookAt, statusOf, title, toneOf, typesetMath, walkthroughMessage, walkthroughUnchecked, when, withheldBannerHTML} = workbench;
+    selectGoalStep, selectedContractClaim, showNotebookAt, statusOf, title, toneOf, typesetMath, walkthroughMessage, walkthroughUnchecked, when, withheldBannerHTML} = workbench;
   const MAX_EXPORT_SOURCE_CHARACTERS = 1_000_000;
   const MAX_EXPORT_SOURCE_LINES = 20_000;
   let helpTimer;
@@ -692,13 +692,13 @@
     $('graph-view').hidden = UI.mode !== 'graph';
     const exploreTabs = $('explore-tabs');
     exploreTabs.hidden = UI.mode !== 'graph' || !hasExploreDerivation();
-    const current = UI.exploreHoare ? 'explore-hoare' : UI.exploreDerivation ? 'explore-derivation' : 'explore-graph';
-    const hoareTab = exploreTabs.querySelector('[data-act="explore-hoare"]');
-    const hideHoare = !selectedHoareClaim();
-    if (hideHoare && document.activeElement === hoareTab && !exploreTabs.hidden) {
+    const current = UI.exploreContract ? 'explore-contract' : UI.exploreDerivation ? 'explore-derivation' : 'explore-graph';
+    const contractTab = exploreTabs.querySelector('[data-act="explore-contract"]');
+    const hideContract = !selectedContractClaim();
+    if (hideContract && document.activeElement === contractTab && !exploreTabs.hidden) {
       exploreTabs.querySelector('[data-act="explore-graph"]').focus({preventScroll: true});
     }
-    hoareTab.hidden = hideHoare;
+    contractTab.hidden = hideContract;
     for (const button of exploreTabs.querySelectorAll('button')) {
       button.setAttribute('aria-pressed', String(button.dataset.act === current));
     }
@@ -1292,7 +1292,7 @@
         hideHelp();
         UI.mode = 'graph';
         UI.exploreDerivation = false;
-        UI.exploreHoare = false;
+        UI.exploreContract = false;
         UI.graphFocused = true;
         UI.graphFit = true;
         render({openClaimGraph: true});
@@ -1307,9 +1307,9 @@
       }
       case 'explore-graph':
       case 'explore-derivation':
-      case 'explore-hoare':
+      case 'explore-contract':
       case 'graph-proof-steps':
-        UI.exploreHoare = b.dataset.act === 'explore-hoare';
+        UI.exploreContract = b.dataset.act === 'explore-contract';
         UI.exploreDerivation = b.dataset.act === 'explore-derivation' || b.dataset.act === 'graph-proof-steps';
         render();
         if (b.dataset.act === 'graph-proof-steps') {
@@ -1317,7 +1317,7 @@
           $('explore-tabs').querySelector('[data-act="explore-derivation"]').focus();
         }
         break;
-      case 'hoare-premise': workbench.selectHoarePremise(b); break;
+      case 'contract-premise': workbench.selectContractPremise(b); break;
       case 'derivation-layout': workbench.selectDerivationLayout(b); break;
       case 'derivation-step': workbench.selectDerivationStep(b); break;
       case 'derivation-details': {

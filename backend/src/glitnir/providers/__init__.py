@@ -11,7 +11,7 @@ from .handoff import HandoffProvider
 GROUP = "glitnir.providers"
 
 
-class HoareProof(TypedDict):
+class ContractProof(TypedDict):
     """A display of a saved source declaration, with optional rule information."""
 
     pre: NotRequired[str]
@@ -42,7 +42,9 @@ class ViewProvider:
     preamble: str
     marker: str
     command: Callable[[str, str, tuple[str, ...]], str]
-    hoare_proofs: Callable[[Mapping[str, str]], dict[str, HoareProof]] | None = None
+    contract_proofs: Callable[[Mapping[str, str]], dict[str, ContractProof]] | None = (
+        None
+    )
 
 
 @dataclass(frozen=True)
@@ -174,8 +176,8 @@ def _checked(provider: Any) -> AnyProvider:
         if isinstance(provider.kinds, str):
             raise TypeError("declared kinds as a string")
         functions = {"command": provider.command}
-        if provider.hoare_proofs is not None:
-            functions["hoare_proofs"] = provider.hoare_proofs
+        if provider.contract_proofs is not None:
+            functions["contract_proofs"] = provider.contract_proofs
     elif isinstance(provider, EvidenceProvider):
         if isinstance(provider.verbs, str):
             raise TypeError("declared verbs as a string")

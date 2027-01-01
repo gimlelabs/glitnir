@@ -276,7 +276,7 @@ with that snapshot. It leaves the working tree alone.
 
 ## Extension packages
 
-For the optional Gimle and Forseti providers, see [setup](../extension/media/setup.md#gimle-and-forseti).
+For the optional Gimle provider, see [setup](../extension/media/setup.md#gimle-provider).
 `-- @view` draws a model, `-- @evidence` runs a simulation, and `-- @decide`
 proposes a block for Glitnir to check. Saved records can be edited. Choose
 **Accept** to review the proposed code in a read-only tab. Choose **Insert

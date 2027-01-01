@@ -29,18 +29,11 @@ const iteration = 'iterate evidence also needs Python Asgard (gimle-asgard), whi
 
 export const KNOWN_PACKAGES: readonly KnownPackage[] = [{
   label: 'Gimle',
-  description: 'Hedging, Forseti diagrams, simulation evidence and decision procedures',
+  description: 'Hedging, circuit diagrams, simulation evidence and decision procedures',
   distribution: 'glitnir-gimle',
   asset: version => `glitnir_gimle-${version}-py3-none-any.whl`,
   extras: [solver],
-  notes: ['Gimle includes Forseti. Choose the private wheel matching your Glitnir backend.', iteration],
-}, {
-  label: 'Forseti',
-  description: 'Legacy standalone package for earlier backends',
-  distribution: 'glitnir-forseti',
-  asset: version => `glitnir_forseti-${version}-py3-none-any.whl`,
-  extras: [solver],
-  notes: ['Forseti is privately distributed. Choose a verified local wheel.', iteration],
+  notes: ['Gimle is privately distributed. Choose the private wheel matching your Glitnir backend.', iteration],
 }];
 
 /** The registry entry for a distribution, by normalized name. */

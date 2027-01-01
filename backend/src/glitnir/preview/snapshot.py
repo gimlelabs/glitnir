@@ -68,7 +68,7 @@ from glitnir.preview.cards import (
 from glitnir.preview.explanations import Explanation, project_explanations
 from glitnir.preview.linked import LEAN_NAME, Reference, sibling_references
 from glitnir.preview.walkthrough import WalkthroughMap, load_walkthrough
-from glitnir.providers import HoareProof, Providers
+from glitnir.providers import ContractProof, Providers
 
 NOTICE = (
     "Saved-source preview. Check this file explicitly "
@@ -206,7 +206,7 @@ class Snapshot(TypedDict):
     explanations: list[Explanation]
     claims: list[Any]
     project_claims: list[ClaimView]
-    hoare_proofs: NotRequired[dict[str, HoareProof]]
+    contract_proofs: NotRequired[dict[str, ContractProof]]
     project_non_claims: list[NonClaimView]
     project_withheld: WithheldView | None
     #: Why a records file that exists is not read (and never replaced), or None.
@@ -612,9 +612,9 @@ class Fingerprints:
         return str(self.environment(imports)["sha256"])
 
 
-def _hoare_proofs(
+def _contract_proofs(
     providers: Providers, cells: list[Cell], claims: list[ClaimView]
-) -> dict[str, HoareProof]:
+) -> dict[str, ContractProof]:
     """Keep bounded proof displays whose declarations have source ranges."""
     sources = {cell["claim"]: cell["text"] for cell in cells if "claim" in cell}
     uses = {
@@ -623,9 +623,9 @@ def _hoare_proofs(
         }
         for claim in claims
     }
-    result: dict[str, HoareProof] = {}
+    result: dict[str, ContractProof] = {}
     for provider in {id(value): value for value in providers.views.values()}.values():
-        callback = provider.hoare_proofs
+        callback = provider.contract_proofs
         if callback is None:
             continue
         try:
@@ -641,7 +641,7 @@ def _hoare_proofs(
                     or not all(isinstance(p, str) and p in sources for p in premises)
                 ):
                     continue
-                display: HoareProof = {"rule": rule, "premises": premises}
+                display: ContractProof = {"rule": rule, "premises": premises}
                 terms: tuple[str, ...]
                 if "equivalence" in proof:
                     pair = proof["equivalence"]
@@ -849,9 +849,9 @@ def build_snapshot(
         "assets": assets.statuses(path, assets.references(prose(entries))),
     }
     if loaded is not None and proof_source:
-        proofs = _hoare_proofs(loaded, entries, project_claims)
+        proofs = _contract_proofs(loaded, entries, project_claims)
         if proofs:
-            snapshot["hoare_proofs"] = proofs
+            snapshot["contract_proofs"] = proofs
     walkthrough = load_walkthrough(path)
     if walkthrough is not None:
         snapshot["walkthrough"] = walkthrough

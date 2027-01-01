@@ -644,14 +644,18 @@ function words(names: Record<string, string> | undefined, unavailable: Record<st
   return [...(ready.length ? [ready.join(', ')] : []), ...[...reasons].map(([reason, blocked]) => `${blocked.join(', ')} (unavailable: ${reason})`)].join(', ');
 }
 
+const COMBINED = 'glitnir-gimle';
+
 function checkProviderInstall(info: WheelInfo, before: ProviderReport, python: string): void {
-  // The combined Gimle wheel and standalone Forseti share Python files.
-  // Entry point labels alone need not be unique across unrelated wheels.
+  // The Gimle wheel shares Python files with earlier standalone providers, which
+  // use the same entry point names. Between two other wheels, a shared name alone
+  // does not mean shared files.
   const name = normalized(info.name);
-  const other = name === 'glitnir-gimle' ? 'glitnir-forseti' : name === 'glitnir-forseti' ? 'glitnir-gimle' : undefined;
-  if (other && info.entryPoints.includes('forseti') &&
-      before.packages.some(p => normalized(p.name) === other && p.entryPoints.includes('forseti'))) {
-    throw new Error(`${other} already provides forseti. Install ${info.name} in a fresh backend environment to avoid overwriting provider files.`);
+  for (const installed of before.packages) {
+    const other = normalized(installed.name);
+    if (other === name || (name !== COMBINED && other !== COMBINED)) continue;
+    const shared = info.entryPoints.find(entry => installed.entryPoints.includes(entry));
+    if (shared) throw new Error(`${other} already provides ${shared}. Install ${info.name} in a fresh backend environment to avoid overwriting provider files.`);
   }
   checkCommands(info, before.commands ?? missingCommands(python));
 }
