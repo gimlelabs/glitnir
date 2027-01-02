@@ -4,7 +4,10 @@ import errno
 import os
 import threading
 import time
+from concurrent.futures import Future
 from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, BinaryIO
 
 import pytest
 
@@ -431,8 +434,189 @@ def test_proof_capture_parallel_store_miss(
     assert snap.environment_identity == _sample(project_snapshot_inputs)
 
 
+def test_goal_library_capture(
+    tmp_path: Path,
+    project_snapshot_inputs: tuple[Path, Path, Path, Path, dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
+) -> None:
+    """Match serial inputs and links while rehashing even same-size edits."""
+    _, toolchain, source, _, setup = project_snapshot_inputs
+    library = toolchain / "lib/lean/Lean.olean"
+    library.with_name("Alias.olean").symlink_to(library.name)
+    (library.parent / "Init.olean").write_bytes(b"distinct library")
+    (library.parent / "Small").write_bytes(b"x")
+
+    def snapshot(name: str) -> capture.ProjectSnapshot:
+        """Share only the blob store across independently captured inputs."""
+        destination = tmp_path / name
+        destination.mkdir()
+        with capture.artifact_store.lease(tmp_path / "store", prune=False) as store:
+            return capture.capture(
+                destination,
+                source,
+                {**setup, "importArts": {}},
+                toolchain,
+                None,
+                threading.Event(),
+                store=store,
+            )
+
+    monkeypatch.setattr(capture, "PARALLEL_HASH_BYTES", 8)
+    original = capture._hash_library
+    workers = []
+    second_done = threading.Event()
+
+    def observe(
+        stream: BinaryIO, size: int, cancel: threading.Event, deadline: float
+    ) -> str:
+        """Record worker use on both cold and warm captures."""
+        workers.append(threading.current_thread())
+        if len(workers) == 1:
+            assert second_done.wait(timeout=5)
+        digest = original(stream, size, cancel, deadline)
+        second_done.set()
+        return digest
+
+    monkeypatch.setattr(capture, "_hash_library", observe)
+    expected = snapshot("serial")
+    assert not workers
+    request.getfixturevalue("goal_capture")
+    actual = snapshot("goal")
+    assert len(workers) == 3 and threading.current_thread() not in workers
+    assert actual.identity == expected.identity
+    assert actual.environment_identity == expected.environment_identity
+    assert list(actual.digests.items()) == list(expected.digests.items())
+    assert actual.bytes == expected.bytes
+    for path, digest in actual.digests.items():
+        if path.startswith("toolchain/lib/"):
+            assert (actual.root / path).readlink() == actual.stored(path, digest)
+            assert (actual.root / path).read_bytes() == (
+                expected.root / path
+            ).read_bytes()
+    info = library.stat()
+    library.write_bytes(b"b" * info.st_size)
+    os.utime(library, ns=(info.st_atime_ns, info.st_mtime_ns))
+    assert snapshot("changed").identity != expected.identity
+    assert (actual.toolchain / "lib/lean/Lean.olean").read_bytes() == b"trusted library"
+
+
+@pytest.mark.parametrize("failure", ["pressure", "budget", "cache"])
+def test_goal_library_guards(
+    tmp_path: Path,
+    project_snapshot_inputs: tuple[Path, Path, Path, Path, dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    goal_capture: None,
+    failure: str,
+) -> None:
+    """Fail before publishing a library when a goal guard intervenes."""
+    _, toolchain, source, _, setup = project_snapshot_inputs
+    monkeypatch.setattr(capture, "PARALLEL_HASH_BYTES", 1)
+    started = threading.Event()
+    release = threading.Event()
+    original = capture._hash_library
+
+    def pressure() -> int:
+        if started.is_set():
+            release.set()
+            return 4
+        return 1
+
+    def hash_library(
+        stream: BinaryIO, size: int, cancel: threading.Event, deadline: float
+    ) -> str:
+        started.set()
+        if failure == "pressure":
+            assert release.wait(timeout=3)
+        return original(stream, size, cancel, deadline)
+
+    monkeypatch.setattr(capture, "_hash_library", hash_library)
+    cache = tmp_path / "links"
+    cache.mkdir()
+    (cache / "sentinel").touch()
+    if failure == "pressure":
+        monkeypatch.setattr(capture.goal_resources, "_pressure_level", pressure)
+    if failure == "budget":
+        monkeypatch.setattr(
+            capture.goal_resources,
+            "SNAPSHOT_BYTES",
+            (toolchain / "bin/lean").stat().st_size,
+        )
+    error = (
+        capture.SnapshotError
+        if failure == "cache"
+        else capture.goal_resources.ResourceLimit
+    )
+    with pytest.raises(error):
+        capture.capture(
+            tmp_path / "run",
+            source,
+            {**setup, "importArts": {}},
+            toolchain,
+            None,
+            threading.Event(),
+            library_cache=cache if failure == "cache" else None,
+        )
+    assert started.is_set() == (failure == "pressure")
+    assert (cache / "sentinel").exists()
+    assert not (tmp_path / "run/inputs/toolchain/lib").exists()
+
+
+def test_goal_abort_with_queued_reads(
+    snapshot_paths: tuple[capture._CapturePaths, Path, threading.Event],
+    monkeypatch: pytest.MonkeyPatch,
+    goal_capture: None,
+) -> None:
+    """Close running and cancelled streams without waiting on cancelled futures."""
+    paths, parent, cancel = snapshot_paths
+    hashes = capture._LibraryHashes()
+    submit = hashes._pool.submit
+    wait = capture.wait
+    streams = []
+    futures = []
+    release = threading.Event()
+    started = threading.Barrier(3, timeout=5)
+
+    def hold(*args: Any) -> str:
+        started.wait()
+        assert release.wait(timeout=5)
+        return "unused"
+
+    def record(fn: Any, stream: BinaryIO, *args: Any) -> Future[str]:
+        streams.append(stream)
+        future = submit(hold)
+        futures.append(future)
+        future.add_done_callback(lambda _: release.set())
+        return future
+
+    def bounded(items: list[Future[str]], **kwargs: Any) -> None:
+        # A cancelled future removed from the executor queue may never notify wait().
+        assert not any(item.cancelled() for item in items)
+        wait(items, timeout=5)
+
+    monkeypatch.setattr(hashes._pool, "submit", record)
+    monkeypatch.setattr(capture, "wait", bounded)
+    try:
+        for _ in range(4):
+            hashes.submit(
+                parent / "first",
+                5,
+                paths,
+                cancel,
+                time.monotonic() + 10,
+                lambda *_: pytest.fail("unexpected publication"),
+            )
+        started.wait()
+        cancel.set()
+    finally:
+        hashes.close()
+    assert any(item.cancelled() for item in futures)
+    assert all(stream.closed for stream in streams)
+
+
+@pytest.mark.parametrize("goal", [False, True])
 def test_cold_library_changed_between_hash_and_publication(
-    tmp_path, project_snapshot_inputs, monkeypatch
+    tmp_path, project_snapshot_inputs, monkeypatch, request, goal
 ):
     """The owner must reject a second read with different bytes at the same size."""
     root, toolchain, source, _, setup = project_snapshot_inputs
@@ -455,15 +639,17 @@ def test_cold_library_changed_between_hash_and_publication(
 
     monkeypatch.setattr(capture, "_hash_library", swapped)
     monkeypatch.setattr(capture.ArtifactStore, "add", publish)
+    if goal:
+        request.getfixturevalue("goal_capture")
     with pytest.raises(capture.SnapshotError, match="changed while it was captured"):
         capture.capture(
             tmp_path / "run",
             source,
-            setup,
+            {**setup, "importArts": {}} if goal else setup,
             toolchain,
-            root,
+            None if goal else root,
             threading.Event(),
-            library_cache=tmp_path / "links",
+            library_cache=None if goal else tmp_path / "links",
         )
     assert streams and all(stream.closed for stream in streams)
 

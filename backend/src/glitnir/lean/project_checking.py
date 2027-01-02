@@ -31,7 +31,7 @@ from glitnir.lean.failures import (
     first_error_offset,
     line_range,
 )
-from glitnir.lean.goal_resources import GOAL_DEADLINE, ResourceLimit
+from glitnir.lean.goal_resources import GOAL_DEADLINE, SNAPSHOT_BYTES, ResourceLimit
 from glitnir.lean.lexing import CommandBoundaries, command_boundaries
 from glitnir.lean.limits import check_seconds, memory_limit_mb
 from glitnir.lean.observer import (
@@ -422,7 +422,7 @@ def _capture(
             store=store,
             deadline=GOAL_DEADLINE.get(),
         )
-    if GOAL_DEADLINE.get() is not None and snapshot.bytes > 4 * 1024**3:
+    if GOAL_DEADLINE.get() is not None and snapshot.bytes > SNAPSHOT_BYTES:
         raise ResourceLimit("Standalone toolchain snapshot exceeds its budget.")
     digest = hashlib.sha256(snapshot.source.read_bytes()).hexdigest()
     if digest != check.text_sha256:
