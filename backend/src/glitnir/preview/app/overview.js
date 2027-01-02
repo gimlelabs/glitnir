@@ -147,17 +147,20 @@
   function sectionCard(group, lines, state) {
     const {items, id, label} = group;
     const gaps = items.filter(row => row.gap);
+    // An admission can be inherited. Show the checked status without blaming a local proof.
+    const admitted = items.filter(row => row.status === 'Contains sorry');
     const targets = items.filter(row => row.target);
     const peek = state.peek === id;
     const sample = targets.at(-1) || items.at(-1);
     const info = [count(items.length,'claim')];
     if (targets.length) info.push(count(targets.length,'goal'));
     if (gaps.length) info.push(count(gaps.length,'gap'));
+    if (admitted.length) info.push(admitted.length + ' with sorry at last check');
     const caption = `<small>Section ${String(id+1).padStart(2,'0')}</small>
       <strong>${esc(label)}</strong>${peek ? '' : formula(sample, lines)}<span>${info.join(' · ')}</span>`;
     const expand = control('peek', id, peek ? '−' : '+',
       `class="overview-toggle" aria-expanded="${peek}" aria-label="${peek ? 'Collapse' : 'Expand'} ${esc(label)}"`);
-    const highlights = new Set([...gaps,...targets,items[0],items.at(-1)].slice(0,6));
+    const highlights = new Set([...gaps, ...admitted.slice(0,1), ...targets, items[0], items.at(-1)].slice(0,6));
     const visible = items.filter(row => highlights.has(row));
     return `<article class="overview-section" data-risk="${!!gaps.length}" data-card="${id}">
       ${control('section',id,caption,'class="overview-caption"')}${expand}
@@ -235,8 +238,10 @@
     const trace = !linkedPath() && !recorded() && currentGoalTrace();
     const nodes = trace ? workbench.readingSteps(trace.nodes.filter(node =>
       node.declaration === row.name && node.range.start.line >= row.range.start && node.range.start.line <= row.range.end)) : [];
-    // Branch markers already have their own presentation in Derivation.
-    const tactics = nodes.filter(node => node.kind !== 'Lean.cdot').sort((a,b) => a.start-b.start);
+    // Keep branch markers and empty calc wrappers in the full Derivation only.
+    const tactics = nodes.filter(node => node.kind !== 'Lean.cdot' &&
+      (node.kind !== 'Lean.calcSteps' || node.before.length || node.after.length))
+      .sort((a,b) => a.start-b.start);
     const index = Math.max(0,tactics.findIndex(node => String(node.id) === state.step && trace.id === state.trace));
     const selected = tactics[index];
     const options = tactics.map((node,i) => {

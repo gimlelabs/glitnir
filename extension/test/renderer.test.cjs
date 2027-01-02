@@ -10796,6 +10796,24 @@ test('proof overview expands real sections and retains the gap across a 263-clai
   }finally{w.close();}
 });
 
+test('proof overview shows admissions even with no tracked goals and no known origin',async()=>{
+  const snap=projectNotebook();
+  const last={...snap.cells[3],index:5,start:18,end:21,claim:'Demo.last',text:snap.cells[3].text.replace('k_pos','last')};
+  Object.assign(snap.cells[5],{index:6,start:22,end:22});
+  snap.cells.splice(5,0,last);
+  snap.project_claims.push({...snap.project_claims[0],name:'Demo.last',start_line:18,end_line:21});
+  const w=await renderSnapshot(snap);
+  const d=w.document;
+  try{
+    d.querySelector('[data-mode=graph]').click();
+    d.querySelector('[data-act=graph-overview]').click();
+    assert.match(d.querySelector('.overview-caption').textContent,/1 with sorry/);
+    d.querySelector('[data-act=overview-peek]').click();
+    assert.match(d.querySelector('.overview-node[data-id="Demo.floor"]').textContent,/Contains sorry/);
+    assert.doesNotMatch(d.querySelector('.overview-map').textContent,/Proof gap/);
+  }finally{w.close();}
+});
+
 test('proof overview does not invent local gaps from unchecked or imported evidence',async()=>{
   const snap=projectNotebook({current:false});
   const w=await renderSnapshot(snap);
@@ -10804,6 +10822,7 @@ test('proof overview does not invent local gaps from unchecked or imported evide
     d.querySelector('[data-mode=graph]').click();
     d.querySelector('[data-act=graph-overview]').click();
     assert.doesNotMatch(d.querySelector('.overview-map').textContent,/Proof gap/);
+    assert.doesNotMatch(d.querySelector('.overview-caption').textContent,/with sorry/);
     d.querySelector('[data-act=overview-section]').click();
     assert.match(d.querySelector('.overview-map').textContent,/Out of date/);
     assert.ok(d.querySelector('[data-act=overview-claim][data-id="Demo.floor"]'));
@@ -10834,6 +10853,8 @@ test('proof overview follows the Derivation selection and shows only matching, q
     const snap=projectNotebook();
     const trace=goalTrace(snap.sha256,{saved:true,status:'partial',freshness:{status:matched?'matched':'stale'}});
     trace.nodes.push({...trace.nodes[0],id:5,text:'· unfold k',kind:'Lean.cdot'});
+    trace.nodes.push({...trace.nodes[0],id:6,kind:'Lean.calcSteps',before:[],after:[]});
+    trace.nodes.push({...trace.nodes[0],id:7,kind:'Lean.calcSteps',before:['⊢ retained goal']});
     const calls=[];
     const w=await renderSnapshot(snap,{onProof:message=>{calls.push(message.method);return trace;}});
     const d=w.document;
@@ -10849,7 +10870,9 @@ test('proof overview follows the Derivation selection and shows only matching, q
       assert.deepEqual(calls,['GET']);
       if (matched) {
         const picker=d.querySelector('.overview-steps select');
-        assert.equal(picker.options.length,3);
+        assert.equal(picker.options.length,4);
+        assert.ok(!picker.querySelector('option[value="6"]'));
+        assert.ok(picker.querySelector('option[value="7"]'));
         assert.match(d.querySelector('.overview-steps').textContent,/errors/);
         picker.value='0';
         picker.dispatchEvent(new w.Event('change',{bubbles:true}));
