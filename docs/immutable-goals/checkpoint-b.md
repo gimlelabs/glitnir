@@ -57,6 +57,25 @@ access to the verifier account. Such agents need a separate service identity.
    and revision enter the verifier build digest. The OS account protects these
    files. Local build digests identify a preview. They confer no release trust.
 
+## Snapshot performance and qualification
+
+Every standalone goal capture builds a fresh library tree. The owner opens
+files through pinned parents, checks link targets and reserves file and byte
+budgets before dispatching large library reads. At most two threads hash up
+to four outstanding streams. The owner checks the 4 GiB snapshot budget
+before dispatch and polls memory pressure while waiting for workers.
+On failure, cleanup joins active reads before closing their streams.
+Only the owner publishes store entries and snapshot links. Even on a warm
+store hit, the key comes from freshly read toolchain bytes. On a cold miss,
+the second read of a worker's stream must match its original digest.
+
+Compare capture and reader timings on identical inputs with alternating
+build order. Check that the input digests, snapshot identities and reader
+declarations agree. Keep the reader's internal timings separate from the
+wall time of the entire subprocess. Stage comparisons guide optimization.
+Repeat C1 and C3 on the exact candidate before reconsidering the release
+gate, including the full cold and warm runs described below.
+
 ## C2 · try it on an isolated Mac
 
 Prepare the ordinary [developer installation](../../DEVELOPMENT.md) with the
