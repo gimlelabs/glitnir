@@ -520,7 +520,7 @@
   }
   open.onclick = () => { dialog.showModal(); void load(); };
   document.addEventListener('glitnir-snapshot', event => {
-    Object.assign(window.glitnirWorkbench, {reviewSnapshot, reviewChanges, comparison, traceChange});
+    Object.assign(window.glitnirWorkbench, {reviewSnapshot, reviewChanges, changedLines, comparison, traceChange});
     open.hidden = event.detail?.preview?.mode !== 'project';
   });
 })();
