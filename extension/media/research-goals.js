@@ -216,7 +216,8 @@ window.glitnirGoals = (tab, load, select, announcement) => {
       ${head?`<div class="rg-statement">${code(head)}</div>`:''}
       <div class="rg-row rg-meta">${heading!==name ? code(name) : ''}${model.guards.has(name)?shield+' Protected':''}${range}</div></div>
       <div class="rg-body">${investigation(name,claim)}</div>
-      <div class="rg-row rg-actions">${claim ? inspect(name,'Open in Review →') : ''}${actions}</div>`;
+      <div class="rg-row rg-actions">${claim ? inspect(name,'Open in Review →') : ''}
+        ${goal && claim ? '<button class="secondary" data-rg-graph>View in graph</button>' : ''}${actions}</div>`;
   }
 
   function eligible(n) {
@@ -318,6 +319,8 @@ window.glitnirGoals = (tab, load, select, announcement) => {
     } else if (d.rgReview) {
       leave();
       select(d.rgReview);
+    } else if ('rgGraph' in d) {
+      workbench().showGoalGraph(name);
     } else if (d.rgSource) {
       const claim=model.after.claims.get(d.rgSource);
       if (claim?.start) workbench().showSourceLines(claim.start,claim.end);

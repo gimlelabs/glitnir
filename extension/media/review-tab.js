@@ -1260,6 +1260,7 @@
     try {
       if (action !== 'read') {
         const result = await host.reviewPoint(action, writingGoal ? goalToken : identity, name);
+        if (goalActions.has(action)) void workbench().refresh();
         if (id !== request) return;
         if (action === 'mark' || action === 'unmark') {
           reviewed = new Set(result.reviewed.filter(item => model.rows.has(item)));

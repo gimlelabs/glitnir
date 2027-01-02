@@ -132,3 +132,34 @@ function nearestReady(rows: Map<string, Row>, ready: Set<string>, name: string) 
 export function researchNext(source: Source, goal: ResearchGoal) {
   return researchOverview(source, [goal]).goals[0];
 }
+
+/** Project only display evidence into Explore, never a proof assignment or workspace identity. */
+export function goalGraph(source: Source, goals: ResearchGoal[]) {
+  if (!goals.length) return;
+  const {claims, goals: tracked} = researchOverview(source, goals, []);
+  const check = source.preview?.check;
+  // A reopened notebook can have saved records and no check in this process.
+  const saved = !check;
+  const incomplete = Boolean(source.project_withheld || check && (check.status !== 'checked_snapshot' ||
+    check.source_sha256 !== source.sha256 || check.through_line != null || check.withheld));
+  const rows = new Map(source.project_claims.map(row => [row.name, row]));
+  const kinds = new Map(claims.map(item => [item.name,item.kind]));
+  const counts = new Map<string,number>();
+  // Count each goal once per gap, even if several paths converge on it.
+  // Bound work on dense files. Never present a partial ranking as complete.
+  let budget = 200_000;
+  for (const goal of tracked) {
+    if (incomplete || goal.state !== 'blocked') continue;
+    const visit = new Set([goal.name]);
+    for (const name of visit) {
+      if (kinds.get(name) === 'gap') counts.set(name, (counts.get(name) ?? 0) + 1);
+      if (kinds.get(name) !== 'blocked') continue;
+      for (const edge of rows.get(name)?.uses ?? []) {
+        if (--budget < 0) return {claims, goals:tracked, gaps:[], saved, incomplete, limited:true};
+        if (edge.in_notebook) visit.add(edge.name);
+      }
+    }
+  }
+  const gaps = [...counts].map(([name,count]) => ({name,count})).sort((a,b) => b.count - a.count);
+  return {claims, goals:tracked, gaps, saved, incomplete};
+}

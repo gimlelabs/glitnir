@@ -187,3 +187,22 @@ test('local traces distinguish competing roots, imported admissions and incomple
   s.project_claims.push(row('goal'));
   assert.ok(researchOverview(s,[goal]).claims.every(c=>c.kind==='unknown'));
 });
+
+test('the goal graph counts distinct original goals, including multiple gaps and shared paths', () => {
+  const {goalGraph} = require('../../dist/research');
+  const input = structuredClone(source);
+  input.project_claims.push(row('fork',['middle','helper','independent']),row('other',['helper']));
+  const goals = ['goal','fork','other','absent'].map(name=>({...identity,name}));
+  assert.equal(goalGraph(input, []), undefined);
+  const model = goalGraph(input,goals);
+  assert.deepEqual(model.gaps,[{name:'helper',count:3},{name:'independent',count:1}]);
+  assert.equal(model.goals[3].state,'missing');
+  assert.doesNotMatch(JSON.stringify(model), /_sha256/);
+  input.project_claims.at(-1).canonical_type_sha256 = 'f'.repeat(64);
+  input.project_claims.at(-2).uses_truncated = true;
+  assert.deepEqual(goalGraph(input,goals).gaps,[{name:'helper',count:1}]);
+  input.project_claims[1].current = false;
+  assert.deepEqual(goalGraph(input,goals).gaps,[]);
+  input.preview.check.through_line = 10;
+  assert.equal(goalGraph(input,goals).incomplete,true);
+});

@@ -287,6 +287,7 @@
         // A newer write was observed while reading, or another notebook was
         // opened: never flash the old reply.
         if (epoch !== sourceEpoch) return;
+        if (!link && response.research) workbench.setGraphGoals(data, response.research);
         // Never deduplicate explicit reads, file events, recovery or changed evidence.
         if (periodic === true && !link && !opening && !heldRendering && UI.connected && !UI.pendingClaim
           && workbench.proofInProgress?.() && readableSnapshot === UI.data
