@@ -4,18 +4,17 @@ const path = require('node:path');
 const {test} = require('node:test');
 const {JSDOM} = require('jsdom');
 
-function rendererScripts(media, {katex = false, bridge = false, extensions = []} = {}) {
+function rendererScripts(media, {katex = false, bridge = false} = {}) {
   const html = readFileSync(path.join(media, 'index.html'), 'utf8');
   const scripts = [];
-  for (const match of html.matchAll(/<!-- host scripts -->|<!-- extension scripts -->|<script src="\/([^"]+)"><\/script>/g)) {
-    if (match[0] === '<!-- extension scripts -->') scripts.push(...extensions);
-    else if (match[1] === undefined) { if (bridge) scripts.push('bridge.js', 'review.js', 'research-goals.js', 'review-tab.js'); }
+  for (const match of html.matchAll(/<!-- host scripts -->|<script src="\/([^"]+)"><\/script>/g)) {
+    if (match[1] === undefined) { if (bridge) scripts.push('bridge.js', 'review.js', 'research-goals.js', 'review-tab.js'); }
     else if (katex || !match[1].startsWith('katex/')) scripts.push(match[1]);
   }
   return scripts;
 }
 
-async function renderSnapshot(snapshot, {katex = false, onPoll, onMessage, onView, onProof, onGit, onNotebook, onLinked, onResearch, onAsset, onLeanJobs, onPrepareCheck, onWindow, browser = false, extensions = []} = {}) {
+async function renderSnapshot(snapshot, {katex = false, onPoll, onMessage, onView, onProof, onGit, onNotebook, onLinked, onAsset, onLeanJobs, onPrepareCheck, onWindow, browser = false} = {}) {
   const media = path.resolve(__dirname, '../../dist/media');
   const html = readFileSync(path.join(media, 'index.html'), 'utf8').replace('<body>', '<body><div id="editor-state"></div><button id="open-source"></button><button id="next-unresolved" hidden></button>');
   const dom = new JSDOM(html, {runScripts: 'outside-only', url: 'https://preview.invalid/'});
@@ -62,10 +61,6 @@ async function renderSnapshot(snapshot, {katex = false, onPoll, onMessage, onVie
       Promise.resolve(onLinked?.(message.path) ?? {status: 404, json: {error: 'There is no such notebook.'}}).then(reply => window.dispatchEvent(new window.MessageEvent('message', {data: {type: 'response', id: message.id, status: reply.status ?? 200, json: structuredClone(reply.json)}})));
       return;
     }
-    if (message.path.startsWith('/api/research?') && onResearch) {
-      Promise.resolve(onResearch(message.path)).then(reply => window.dispatchEvent(new window.MessageEvent('message', {data: {type: 'response', id: message.id, status: reply.status ?? 200, json: structuredClone(reply.json)}})));
-      return;
-    }
     if (message.path.startsWith('/api/proof/') && onProof) {
       // A reply may name its HTTP status: {httpStatus, json}.
       const reply = onProof(message) || {};
@@ -82,7 +77,7 @@ async function renderSnapshot(snapshot, {katex = false, onPoll, onMessage, onVie
   }});
   if (browser) window.fetch = async (url, options) => typeof browser === 'function' ? browser(url, options, window) : {ok: true, json: async () => snapshot};
   onWindow?.(window);
-  for (const name of rendererScripts(media, {katex, bridge: !browser, extensions})) window.eval(readFileSync(path.resolve(media, name), 'utf8'));
+  for (const name of rendererScripts(media, {katex, bridge: !browser})) window.eval(readFileSync(path.resolve(media, name), 'utf8'));
   await new Promise(resolve => setTimeout(resolve, 60));
   return window;
 }

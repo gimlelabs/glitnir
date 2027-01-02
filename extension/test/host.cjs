@@ -253,7 +253,9 @@ async function run() {
   const commands = await vscode.commands.getCommands(true);
   assert.ok(commands.includes('glitnir.setup'));
   assert.ok(commands.includes('glitnir.forgetGimleKey'));
-  assert.equal(extension.exports.apiVersion, 1);
+  assert.equal(extension.exports.apiVersion, 2);
+  assert.equal(typeof extension.exports.registerIntegration, 'function');
+  assert.equal('handoffStorage' in extension.exports, false);
   for (const command of ['sendNotebook', 'recoverNotebookHandoff', 'setHandoffCredential']) assert.ok(!commands.includes('glitnir.' + command));
   assert.ok(commands.includes('glitnir.setupAgent'));
   assert.ok(commands.includes('glitnir.installExtensionPackage'));

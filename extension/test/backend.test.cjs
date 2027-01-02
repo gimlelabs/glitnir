@@ -19,7 +19,7 @@ test('unsaved Lean files hold back preview actions except stopping work, in the 
 
 test('preview bridge permits saved-file checks but rejects file edits and arbitrary requests', () => {
   assert.equal(validateRequest('/api/notebook', 'GET'), '/api/notebook');
-  assert.equal(validateRequest('/api/research?claim=target', 'GET'), '/api/research?claim=target');
+  assert.throws(() => validateRequest('/api/research?claim=target', 'GET'));
   assert.equal(validateRequest('/api/view?cell=0&line=1', 'GET'), '/api/view?cell=0&line=1');
   assert.equal(validateRequest('/api/proof/start', 'POST'), '/api/proof/start');
   assert.equal(validateRequest('/api/project/inspect', 'POST'), '/api/project/inspect');

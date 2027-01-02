@@ -8116,19 +8116,18 @@ test('Contract circuit substitution renders an equivalence as a clickable premis
 });
 
 
-test('Jobs opens a durable notebook request without offering Stop', async () => {
-  const id = 'handoff:' + '1'.repeat(36), messages = [];
+test('Lean jobs ignore legacy request actions', async () => {
   const w = await renderSnapshot(projectNotebook(), {
-    onLeanJobs: () => ({jobs: [{id, label: 'Notebook request', file: 'Demo.lean', state: 'Results need review', canStop: false, canReview: true}], incomplete: false}),
-    onMessage: message => messages.push(message),
+    onLeanJobs: () => ({jobs: [{id: '1'.repeat(32), label: 'Check', file: 'Demo.lean', state: 'Running', canStop: false, canReview: true}], incomplete: false}),
   });
   try {
     const drawer = w.document.getElementById('lean-jobs-drawer');
-    assert.equal(w.document.getElementById('lean-jobs').textContent, 'Jobs · 1');
-    assert.match(drawer.getAttribute('aria-label'), /^Jobs/);
+    assert.equal(w.document.getElementById('lean-jobs').textContent, 'Lean jobs · 1');
+    assert.equal(drawer.getAttribute('aria-label'), 'Lean jobs in this window');
     assert.equal(drawer.querySelector('[data-act="lean-row-stop"]'), null);
-    drawer.querySelector('[data-act="notebook-request"]').click();
-    assert.ok(messages.some(message => message.type === 'openNotebookRequest' && message.id === id));
+    assert.equal(drawer.querySelector('[data-act="notebook-request"]'), null);
+    assert.equal(w.glitnirHost.openNotebookRequest, undefined);
+    assert.equal(w.glitnirHost.integration, undefined);
   } finally {w.close();}
 });
 

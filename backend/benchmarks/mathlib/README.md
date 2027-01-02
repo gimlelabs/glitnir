@@ -57,7 +57,7 @@ sequential controls followed by two concurrent proof-heavier checks. Each worker
 gets its own actual `tempfile` root, Lean slot, scratch, manifests, receipts and
 outputs. Workers share the same prepared project and normal cooperating CAS/replay
 caches, with existing leases, immutable blobs and atomic record publication.
-This is a checker experiment on one host, not Taskvalet agent/deployment testing.
+The measurements cover checker performance on a single host.
 
 Both modes use the same explicit per-worker settings: two Lean threads and
 `min(16384, floor((physical MiB - 4096) / 2))` for Lean's allocation budget. The

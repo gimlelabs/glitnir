@@ -2,7 +2,7 @@ import {createHash, randomUUID} from 'node:crypto';
 import {lstat, realpath} from 'node:fs/promises';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import {EditorIntegrations} from './editor-integrations';
+import {EditorIntegrations, localEnvironment} from './editor-integrations';
 import {Backend, heldWhileDirty} from './backend';
 import {registerLocalGoal} from './local-goal';
 import {registerWelcome} from './welcome';
@@ -210,8 +210,7 @@ export function activate(context: vscode.ExtensionContext) {
       return [{id: job.id, label, file: vscode.workspace.asRelativePath(uri, true), state, canStop}];
     }));
     preview.leanJobOwners = owners;
-    const requests = (await Promise.all([...integrations.entries.values()].map(item => item.jobs?.() ?? []))).flat();
-    return {jobs: [...jobs, ...requests], incomplete: replies.some(reply => reply.jobs === null)};
+    return {jobs, incomplete: replies.some(reply => reply.jobs === null)};
   }
 
   async function openPreview(requested?: vscode.Uri, starter = false): Promise<void> {
@@ -251,7 +250,7 @@ export function activate(context: vscode.ExtensionContext) {
     if (epoch !== environmentEpoch || shuttingDown) throw new Error('Glitnir settings changed. Open the preview again.');
     if (!vscode.workspace.isTrusted) throw new Error('Trust this workspace before starting Glitnir.');
     if (previews.has(key)) { previews.get(key)!.panel.reveal(); return; }
-    const localEnv = {...(environment.processEnv ?? process.env),
+    const localEnv = {...localEnvironment(environment.processEnv ?? process.env),
         GLITNIR_ELABORATION_TIMEOUT_MS: String(config.get<number>('elaborationTimeoutMs', 600000)),
         // Left unset unless the user chose a value: the backend then sizes the default to the machine.
         ...(memoryLimitChosen ? {GLITNIR_MEMORY_LIMIT_MB: String(config.get<number>('memoryLimitMb', 16384))} : {})};
@@ -266,7 +265,7 @@ export function activate(context: vscode.ExtensionContext) {
     let panel: vscode.WebviewPanel;
     try {
       panel = vscode.window.createWebviewPanel('glitnir.notebook', `Glitnir: ${path.basename(uri.fsPath)}`, vscode.ViewColumn.Active, {
-        enableScripts: true, localResourceRoots: [media, ...[...integrations.entries.values()].map(item => item.resources)], retainContextWhenHidden: true,
+        enableScripts: true, localResourceRoots: [media], retainContextWhenHidden: true,
       });
     } catch (error) { await backend.close(); throw error; }
     const development = context.extensionMode !== undefined && context.extensionMode === vscode.ExtensionMode.Development;
@@ -438,15 +437,6 @@ export function activate(context: vscode.ExtensionContext) {
         } catch { await replyToPreview(message.id,409,{error:'Check access and the shared source.'}); }
         return;
       }
-      if (message.type === 'integration' || message.type === 'openNotebookRequest') {
-        try {
-          if (!vscode.workspace.isTrusted) throw new Error('The workspace is no longer trusted.');
-          for (const integration of integrations.entries.values()) {
-            if (await integration.message?.(message, {uri, python: environment.python, post: value => panel.webview.postMessage(value)})) break;
-          }
-        } catch { void vscode.window.showErrorMessage('Editor integration could not handle the request.'); }
-        return;
-      }
       if (message.type === 'cancelRecheck') {
         if (impactRun && message.run === impactRun.id && currentPreview()) impactRun.cancel();
         return;
@@ -595,9 +585,6 @@ export function activate(context: vscode.ExtensionContext) {
           if (pins?.length) void panel.webview.postMessage({type: 'protectedTheorems', pins});
         }
         updateState();
-        for (const integration of integrations.entries.values()) {
-          void integration.ready?.({uri, python: environment.python, post: value => panel.webview.postMessage(value)}).catch(() => {});
-        }
         if (preview.pendingReveal) {
           void panel.webview.postMessage(preview.pendingReveal);
           preview.pendingReveal = undefined;
@@ -808,7 +795,7 @@ export function activate(context: vscode.ExtensionContext) {
       }
     });
     try {
-      panel.webview.html = previewHtml(panel.webview, media, context.workspaceState?.get<string>(positionKey), [...integrations.entries.values()], /^OddSum(-[0-9]+)?\.lean$/.test(path.basename(uri.fsPath)));
+      panel.webview.html = previewHtml(panel.webview, media, context.workspaceState?.get<string>(positionKey), /^OddSum(-[0-9]+)?\.lean$/.test(path.basename(uri.fsPath)));
       await backend.ready;
       updateState();
     }
@@ -916,7 +903,7 @@ export function activate(context: vscode.ExtensionContext) {
           {enableScripts:true,localResourceRoots:[media]});
         inboxes.add(panel);
         panel.onDidDispose(()=>inboxes.delete(panel));
-        panel.webview.html = previewHtml(panel.webview,media,'',[],false,saved);
+        panel.webview.html = previewHtml(panel.webview,media,'',false,saved);
       } catch {
         void vscode.window.showErrorMessage(command === 'glitnir.openSharedClaim'
           ? 'Could not open this shared claim. Check the link, signed-in server and revision access.'
@@ -988,13 +975,11 @@ export function activate(context: vscode.ExtensionContext) {
     vscode.workspace.onDidCloseTextDocument(updateState),
   );
   return {
-    apiVersion: 1,
+    apiVersion: 2,
     registerIntegration: integrations.register.bind(integrations),
     resolveEnvironment: (uri: vscode.Uri) => setup!.resolve(uri),
     activeNotebook: () => [...previews.values()].find(p => p.panel.active)?.uri,
     invalidate: () => { environmentEpoch++; for (const preview of [...previews.values()]) preview.panel.dispose(); },
-    // Existing recovery journals and scoped secrets retain their original owner.
-    handoffStorage: {globalStorageUri: context.globalStorageUri, globalState: context.globalState, secrets: context.secrets},
   };
 
 }
