@@ -26,7 +26,7 @@
     leaveImpact();
     revealed.clear();
     Object.assign(UI, {mode:'graph', exploreDerivation:false, exploreContract:false,
-      graphGoals:true, graphBranches:false, graphFocused:false, graphFit:'auto',
+      overview:null, graphGoals:true, graphBranches:false, graphFocused:false, graphFit:'auto',
       goalFilter:name, graphSelected:name ? localId(name) : null, mapHighlight:null});
     render();
     const picker = $('graph-view').querySelector('[data-act="graph-goal-picker"]');
@@ -161,16 +161,19 @@
       data-graph-id="${esc(localId(item.name))}">Proof gap · ${esc(item.name)} · ${steps} ${steps === 1 ? 'step' : 'steps'}</button>`;
   }
 
+  function trackedGoalLabel(scope, goal) {
+    const labels = {changed:goal.reason === 'environment' ? 'Inputs changed' : 'Statement changed',
+      reselect:'Review statement', stale:'Recheck needed', incomplete:scope.report.saved ? 'Saved proof' : 'Incomplete',
+      checked:'Checked', unverified:'Saved proof', missing:'Missing'};
+    return labels[goal.state];
+  }
   function goalLabel(scope, node) {
     if (!scope || node.kind !== 'local') return '';
     const goal = scope.tracked.get(node.name);
     const kind = scope.evidence.get(node.name)?.kind;
     const gap = kind === 'gap' ? 'Proof gap' : kind === 'blocked' ? 'Blocked' : '';
     if (!goal) return scope.active ? gap : '';
-    const labels = {changed:goal.reason === 'environment' ? 'Inputs changed' : 'Statement changed',
-      reselect:'Review statement', stale:'Recheck needed', incomplete:scope.report.saved ? 'Saved proof' : 'Incomplete',
-      checked:'Checked', unverified:'Saved proof', missing:'Missing'};
-    return 'Tracked goal · ' + (labels[goal.state] || gap || 'Needs review');
+    return 'Tracked goal · ' + (trackedGoalLabel(scope,goal) || gap || 'Needs review');
   }
 
   // Only an explicit click reads another file. Keep saved snapshots
@@ -978,12 +981,14 @@
       const group = node.section || sections.get(ranges.get(node.name)?.start) || (node.kind === 'imported' ? 'Imports' : 'Claims');
       if (!groups.has(group)) groups.set(group, []);
       const label = model.impact ? node.name : node.kind === 'local' ? node.label : node.fullLabel || node.name;
-      groups.get(group).push(`<button ${model.walkthrough ? '' : 'tabindex="-1"'} title="${esc(node.fullLabel || node.name)}" type="button" data-act="graph-select" data-graph-id="${esc(node.id)}" aria-pressed="${selected === node.id}">${esc(label)}</button>`);
+      const range = UI.overview && node.kind === 'local' && ranges.get(node.name);
+      const lines = range ? `data-first="${Number(range.start)}" data-last="${Number(range.end)}"` : '';
+      groups.get(group).push(`<button ${lines} ${model.walkthrough ? '' : 'tabindex="-1"'} title="${esc(node.fullLabel || node.name)}" type="button" data-act="graph-select" data-graph-id="${esc(node.id)}" aria-pressed="${selected === node.id}">${esc(label)}</button>`);
     }
     const sectionsHTML = [...groups].map(([group, buttons]) =>
       `<details open><summary>${esc(group)} · <span>${buttons.length}</span></summary>${buttons.join('')}</details>`).join('');
     if (model.walkthrough) return `<div class="claim-directory"><input type="search" placeholder="Find a statement" aria-label="Search graph statements">${sectionsHTML}</div>`;
-    const label = model.impact ? 'Find in impact graph' : 'Find a claim';
+    const label = model.impact ? 'Find in impact graph' : 'Find a claim' + (UI.overview ? ' or line' : '');
     return `<div class="claim-directory graph-search">
       <svg class="ic" aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
       <input type="search" placeholder="${label}…" aria-label="${label}" role="combobox" aria-haspopup="dialog" autocomplete="off" aria-controls="graph-results" aria-describedby="graph-search-keys" aria-expanded="false">
@@ -995,11 +1000,13 @@
   function filterDirectory(input) {
     const query = input.value.toLowerCase().trim();
     const directory = input.parentElement;
+    const atLine = button => +query >= +button.dataset.first && +query <= +button.dataset.last;
+    const line = /^\d+$/.test(query) && [...directory.querySelectorAll('[data-first]')].some(atLine);
     for (const section of directory.querySelectorAll('details')) {
       const buttons = section.querySelectorAll('button');
       let matches = 0;
       for (const button of buttons) {
-        button.hidden = !(button.title + ' ' + button.textContent).toLowerCase().includes(query);
+        button.hidden = line ? !atLine(button) : !(button.title + ' ' + button.textContent).toLowerCase().includes(query);
         if (!button.hidden) matches++;
       }
       section.querySelector('summary span').textContent = matches === buttons.length ? matches : matches + ' of ' + buttons.length;
@@ -1119,8 +1126,9 @@
     const local = !staticPage && node.kind === 'local';
     const goal = goalLabel(model.goals, node);
     const withSteps = local && node.hasProofSteps && !linkedPath();
-    const steps = withSteps && HOST?.capabilities?.recording !== false
-      ? `<button type="button" class="primary" data-act="graph-proof-steps">${icon('branch')}View proof steps</button>` : '';
+    const inline = UI.overview && recorded();
+    const steps = withSteps && HOST?.capabilities?.recording !== false && (!inline || HOST?.recordedTrace?.(UI.data.sha256,node.name))
+      ? `<button type="button" class="primary" data-act="graph-proof-steps">${icon('branch')}${inline ? 'Open Derivation' : 'View proof steps'}</button>` : '';
     const actions = expand + steps + action + (withSteps ? explanationLink(node) : '');
     const verification = local ? localVerification(node) : graphStatusHTML(node, staticPage);
     let uses = relationList(node, model, 'uses', staticPage);
@@ -1317,6 +1325,24 @@
       return `<section class="proof-graph-view" aria-label="Graph"><h2 tabindex="-1">${esc(message)}</h2>${search}${search ? projectControls(model) : ''}</section>`;
     }
     const showFocus = focused && !staticPage && model.byId.has(selected);
+    const node = model.byId.get(selected);
+    const canImpact = search && model.linked && (node?.kind === 'local' || node?.path);
+    const mode = (action, text, pressed, help) => `<button type="button" data-act="${action}" aria-pressed="${pressed}" title="${help}">${text}</button>`;
+    const available = !staticPage && !model.walkthrough && data.preview?.mode === 'project';
+    const exploring = available && !!UI.overview && !model.impact;
+    const scope = staticPage ? '' : `<div class="proof-graph-scope graph-segments" role="group" aria-label="Graph scope">
+      ${available ? mode('graph-overview', 'Overview', exploring, 'Explore sections and proofs') : ''}
+      ${mode('graph-full', 'Full graph', !exploring && !showFocus && !model.impact && !model.goals?.active, 'Show the notebook graph')}
+      ${mode('graph-focus', model.walkthrough ? 'Selected statement' : 'Focus', showFocus, 'Show direct connections')}
+      ${model.goals ? mode('graph-goals', 'Goals', model.goals.active, 'Show tracked goals and their proof gaps') : ''}
+      ${model.impact || canImpact ? mode('project-impact', 'Impact', !!model.impact, 'Explore affected proofs and prerequisites') : ''}</div>`;
+    const directory = !staticPage && !showFocus && model.nodes.length > 5;
+    const listOnly = directory && !model.edges.length && !model.goals?.active;
+    const finder = staticPage || model.walkthrough ? '' : directoryHTML(data, model, selected, search);
+    if (exploring) {
+      return `<section class="proof-graph-view" aria-label="Proof overview"><header>${finder}${scope}</header>
+        ${workbench.proofOverviewHTML(data, model, node)}</section>`;
+    }
     const canvas = showFocus ? focusedGraph(model, selected) : model;
     const layout = graphLayout(canvas, showFocus), boxWidth = 188;
     const showInputs = node => !staticPage && !model.impact && graphResultLabel(node) !== 'Out of date' && (node.freshness || node.stale);
@@ -1409,17 +1435,6 @@
       return `<li>${staticLink(node, esc(node.label))} <small>${esc(recordedGraphStatus(node) + (node.stale && node.status !== 'Out of date' ? ' · Out of date' : ''))}</small>${links.length ? '<div>Uses ' + links.join(', ') + '</div>' : ''}</li>`;
     }).join('') + '</ul>' : '';
     const svgWidth = !staticPage && fit && !showFocus ? '100%' : Math.round(layout.width * (!staticPage && fit ? 1 : zoom));
-    const node = model.byId.get(selected);
-    const canImpact = search && model.linked && (node?.kind === 'local' || node?.path);
-    const mode = (action, text, pressed, help) => `<button type="button" data-act="${action}" aria-pressed="${pressed}" title="${help}">${text}</button>`;
-    const scope = staticPage ? '' : `<div class="proof-graph-scope graph-segments" role="group" aria-label="Graph scope">
-      ${mode('graph-full', 'Full graph', !showFocus && !model.impact && !model.goals?.active, 'Show the notebook graph')}
-      ${mode('graph-focus', model.walkthrough ? 'Selected statement' : 'Focus', showFocus, 'Show direct connections')}
-      ${model.goals ? mode('graph-goals', 'Goals', model.goals.active, 'Show tracked goals and their proof gaps') : ''}
-      ${model.impact || canImpact ? mode('project-impact', 'Impact', !!model.impact, 'Explore affected proofs and prerequisites') : ''}</div>`;
-    const directory = !staticPage && !showFocus && model.nodes.length > 5;
-    const listOnly = directory && !model.edges.length && !model.goals?.active;
-    const finder = staticPage || model.walkthrough ? '' : directoryHTML(data, model, selected, search);
     const skip = finder ? '<button type="button" class="graph-skip" data-act="graph-skip">Skip to selected details</button>' : '';
     const browse = listOnly ? (finder || directoryHTML(data, model, selected)) : directory && model.walkthrough
       ? '<details class="graph-index"><summary>Browse by section</summary>' + directoryHTML(data, model, selected) + '</details>' : '';
@@ -1446,6 +1461,7 @@
     const root = document.getElementById('graph-view');
     if (!root || !UI.data) return;
     if (openClaimGraph || openExplore || UI.exploreDerivation || UI.exploreContract) leaveImpact();
+    if (openClaimGraph || impact || UI.overview?.key !== workbench.overviewKey(UI.data)) UI.overview = null;
     if (openClaimGraph || !research.has(UI.data)) UI.graphGoals = false;
     if (workbench.renderAtlas?.(UI.data, {openClaimGraph, openExplore})) return;
     const derivationAvailable = workbench.hasExploreDerivation();
@@ -1474,7 +1490,7 @@
     const readingSidebarScroll = root.querySelector('.atlas-sidebar')?.scrollTop || 0;
     const graphContent = (UI.data.walkthrough?.atlas ? workbench.atlasViewControls('graph') : '') + proofGraphHTML(UI.data, {selected: UI.graphSelected, zoom: UI.graphZoom || 1, fit: UI.graphFit === true, focused: UI.graphFocused}, model);
     const sameGraph = root.dataset.impact === (impact?.map.token || '');
-    const previous = sameGraph ? root.querySelector('.claim-directory') : null;
+    const previous = sameGraph && !UI.overview?.focus ? root.querySelector('.claim-directory') : null;
     const selection = JSON.stringify([workbench.readingNotebookKey(), UI.graphSelected]);
     const previousDetail = sameGraph && root.dataset.selection === selection ? root.querySelector('#graph-detail') : null;
     root.dataset.selection = selection;
@@ -1512,10 +1528,11 @@
         }
       }
     }
+    workbench.setupOverview(root, active);
     const readingSidebar = root.querySelector('.atlas-sidebar');
     if (readingSidebar) readingSidebar.scrollTop = readingSidebarScroll;
   }
   const graphNode = id => graphModel(UI.data, UI.graphSelected, null, UI.graphFocused).byId.get(id);
 
-  Object.assign(workbench, {impactProgressHTML, canReviewImpact, showReviewImpact, leaveImpact, projectAction, centreMap, mapButtons, mapGestures, syncMapScreen, toggleMapScreen, clearExpansion, expandGraph, collapseGraph, claimGraphModel, graphDetailHTML, graphNode, graphStatusHTML, proofGraphHTML, renderProofGraph, walkthroughGraphModel, walkthroughId});
+  Object.assign(workbench, {trackedGoalLabel, impactProgressHTML, canReviewImpact, showReviewImpact, leaveImpact, projectAction, centreMap, mapButtons, mapGestures, syncMapScreen, toggleMapScreen, clearExpansion, expandGraph, collapseGraph, claimGraphModel, graphDetailHTML, graphNode, graphStatusHTML, proofGraphHTML, renderProofGraph, walkthroughGraphModel, walkthroughId});
 })();

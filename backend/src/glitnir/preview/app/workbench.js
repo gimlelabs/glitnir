@@ -131,6 +131,9 @@
   }
   function scheduleLoad(delay, periodic = false) {
     clearTimeout(loadTimer);
+    // An embedded revision never changes. Replaying it would reset focus and
+    // the saved reading position. The host updates discussion counts separately.
+    if (periodic && recorded() && HOST?.capabilities?.runLean === false) return;
     loadTimer = setTimeout(() => load(periodic), delay);
   }
   document.addEventListener('glitnir-source-changed', () => {

@@ -39,6 +39,10 @@ test('open a shared claim only from the signed-in origin at the exact digest and
     await assert.rejects(downloadClaim(account,bad,send));
   assert.equal(calls,0);
   assert.equal((await downloadClaim(account,link,send)).name,'first');
+  const proof=await downloadClaim(account,link.replace('#claim-','#proof-'),send);
+  assert.equal(proof.proof,true);
+  assert.equal(proof.index,0);
+  await assert.rejects(downloadClaim(account,link.replace('#claim-','#proof-0'),send));
   await assert.rejects(downloadClaim(account,link.slice(0,-1)+'1',send));
   await assert.rejects(downloadClaim(account,link,async()=>new Response(body+' ')));
   await assert.rejects(downloadClaim(account,link,async()=>new Response('',{status:404})));

@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs';
 import * as vscode from 'vscode';
 
 /** Reuse the packaged browser renderer with local resources and a narrow CSP. */
-export function previewHtml(webview: vscode.Webview, media: vscode.Uri, atlasPosition = '', starter = false, saved?: {body:unknown;revision:string;index:number;base:string}): string {
+export function previewHtml(webview: vscode.Webview, media: vscode.Uri, atlasPosition = '', starter = false, saved?: {body:unknown;revision:string;index:number;base:string;proof?:boolean}): string {
   const nonce = randomBytes(24).toString('hex');
   const resource = (name: string) => webview.asWebviewUri(vscode.Uri.joinPath(media, name)).toString();
   let html = readFileSync(vscode.Uri.joinPath(media, 'index.html').fsPath, 'utf8');
@@ -18,7 +18,7 @@ export function previewHtml(webview: vscode.Webview, media: vscode.Uri, atlasPos
   if (saved) {
     // Shared data is inert. Never load the local editor bridge here.
     const data = JSON.stringify(saved.body).replaceAll('<','\\u003c');
-    const meta = `<meta name="glitnir-desktop-link" data-revision="${saved.revision}" data-index="${saved.index}" data-base="${encodeURIComponent(saved.base)}">`;
+    const meta = `<meta name="glitnir-desktop-link" data-revision="${saved.revision}" data-index="${saved.index}" data-proof="${saved.proof ? 1 : 0}" data-base="${encodeURIComponent(saved.base)}">`;
     return html.replace('</head>',()=>meta+`<link rel="stylesheet" href="${resource('reader.css')}"></head>`)
       .replace('<!-- host scripts -->',()=>`<script type="application/json" id="revision" nonce="${nonce}">${data}</script>`+script('reader.js'));
   }

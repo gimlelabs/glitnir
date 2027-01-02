@@ -10735,3 +10735,329 @@ test('goal scope keeps the dependency between two saved goals after a gap is fix
     assert.match(d.querySelector('.graph-fold').textContent,/2 claims/);
   } finally {w.close();}
 });
+
+test('proof overview expands real sections and retains the gap across a 263-claim chain', async()=>{
+  const snap=projectNotebook();
+  const names=Array.from({length:263},(_,i)=>'sum_'+i);
+  snap.cells=[{kind:'prose',markdown:'## Basics',start:1,end:1,text:'## Basics'}];
+  snap.project_claims=names.map((name,i)=>{
+    if(i===3)snap.cells.push({kind:'prose',markdown:'## Proofs <svg>',start:5,end:5,text:'## Proofs'});
+    const n=i<3?i+2:i+3;
+    snap.cells.push({index:snap.cells.length,kind:'source',start:n,end:n,claim:name,
+      text:'theorem '+name+' : True := by '+(i===23?'sorry':'trivial')+'\n'});
+    return {...snap.project_claims[Number(i>=23)],name,start_line:n,end_line:n,
+      uses:i&&i!==23?[{in_notebook:true,module:'Demo',name:names[i-1]}]:[]};
+  });
+  const research={goals:[{name:'sum_256',state:'blocked'}],gaps:[{name:'sum_23',count:1}],
+    claims:names.map((name,i)=>({name,kind:i===23?'gap':i>23?'blocked':'checked'}))};
+  const calls=[];
+  const w=await renderSnapshot(snap,{onNotebook:()=>({json:snap,research}),onProof:m=>{calls.push(m);return {status:'unavailable'};}});
+  const d=w.document, button=(act,id='')=>d.querySelector('[data-act="overview-'+act+'"]'+(id?'[data-id="'+id+'"]':''));
+  try{
+    d.querySelector('[data-mode=graph]').click();
+    d.querySelector('[data-act=graph-overview]').click();
+    assert.equal(d.querySelectorAll('.overview-section').length,2);
+    const second=d.querySelector('.overview-section[data-card="1"]');
+    assert.match(second.textContent,/Proofs <svg>/);
+    assert.equal(second.querySelector('svg'),null);
+    button('peek','1').click();
+    assert.ok(button('claim','sum_23') && button('claim','sum_256'));
+    assert.equal(calls.length,0);
+    button('section','1').click();
+    assert.ok(button('fold'));
+    assert.ok(d.querySelectorAll('.overview-node').length<12);
+    const mid=button('fold').dataset.id;
+    button('fold').click();
+    assert.ok(button('claim',mid));
+    await w.glitnirPoll();
+    assert.ok(button('claim',mid));
+    button('claim','sum_23').click();
+    assert.match(d.querySelector('.overview-proof').textContent,/sorry/);
+    assert.match(d.querySelector('.overview-detail').textContent,/Proof gap/);
+    assert.ok(d.querySelector('[data-act=graph-proof-steps]'));
+    assert.equal(calls.length,0,'navigation does not check or request tactics');
+    button('back').click();
+    assert.ok(button('claim',mid));
+    assert.equal(d.activeElement.dataset.id,'sum_23');
+    const input=d.querySelector('.graph-search input');
+    input.focus();
+    input.value='259';input.dispatchEvent(new w.Event('input'));
+    input.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+    assert.match(d.querySelector('.overview-proof').textContent,/sum_256/);
+    assert.ok(d.querySelector('#graph-results').hidden);
+    assert.equal(d.activeElement,d.querySelector('.overview-map h2'));
+    d.activeElement.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+    assert.equal(d.activeElement,d.querySelector('.graph-search input'));
+    d.querySelector('[data-act=graph-full]').click();
+    assert.equal(d.querySelector('.overview-proof'),null);
+    assert.ok(d.querySelector('.proof-node'));
+    assert.doesNotMatch(w.glitnirWorkbench.proofGraphHTML(w.glitnirWorkbench.UI.data,{staticPage:true}),/overview-/);
+  }finally{w.close();}
+});
+
+test('proof overview shows admissions even with no tracked goals and no known origin',async()=>{
+  const snap=projectNotebook();
+  const last={...snap.cells[3],index:5,start:18,end:21,claim:'Demo.last',text:snap.cells[3].text.replace('k_pos','last')};
+  Object.assign(snap.cells[5],{index:6,start:22,end:22});
+  snap.cells.splice(5,0,last);
+  snap.project_claims.push({...snap.project_claims[0],name:'Demo.last',start_line:18,end_line:21});
+  const w=await renderSnapshot(snap);
+  const d=w.document;
+  try{
+    d.querySelector('[data-mode=graph]').click();
+    d.querySelector('[data-act=graph-overview]').click();
+    assert.match(d.querySelector('.overview-caption').textContent,/1 with sorry/);
+    d.querySelector('[data-act=overview-peek]').click();
+    assert.match(d.querySelector('.overview-node[data-id="Demo.floor"]').textContent,/Contains sorry/);
+    assert.doesNotMatch(d.querySelector('.overview-map').textContent,/Proof gap/);
+  }finally{w.close();}
+});
+
+test('proof overview does not invent local gaps from unchecked or imported evidence',async()=>{
+  const snap=projectNotebook({current:false});
+  const w=await renderSnapshot(snap);
+  const d=w.document;
+  try{
+    d.querySelector('[data-mode=graph]').click();
+    d.querySelector('[data-act=graph-overview]').click();
+    assert.doesNotMatch(d.querySelector('.overview-map').textContent,/Proof gap/);
+    assert.doesNotMatch(d.querySelector('.overview-caption').textContent,/with sorry/);
+    d.querySelector('[data-act=overview-section]').click();
+    assert.match(d.querySelector('.overview-map').textContent,/Out of date/);
+    assert.ok(d.querySelector('[data-act=overview-claim][data-id="Demo.floor"]'));
+  }finally{w.close();}
+});
+
+test('proof overview distinguishes changed inputs from statements and keeps earlier checks muted',async()=>{
+  const snap=projectNotebook();
+  snap.project_claims[0].not_rechecked=true;
+  const research={goals:[{name:'Demo.floor',state:'changed',reason:'environment'}],
+    gaps:[],claims:[{name:'Demo.floor',kind:'gap'}]};
+  const w=await renderSnapshot(snap,{onNotebook:()=>({json:snap,research})});
+  const d=w.document;
+  try {
+    d.querySelector('[data-mode=graph]').click();
+    d.querySelector('[data-act=graph-overview]').click();
+    d.querySelector('[data-act=overview-section]').click();
+    assert.match(d.querySelector('.overview-detail').textContent,/Inputs changed/);
+    const earlier=d.querySelector('.overview-node[data-id="Demo.k_pos"]');
+    assert.match(earlier.textContent,/Earlier check/);
+    assert.ok(!earlier.querySelector('[data-tone=green]'));
+    assert.match(d.querySelector('.overview-node[data-id="Demo.floor"]').textContent,/Proof gap/);
+  } finally {w.close();}
+});
+
+test('proof overview follows the Derivation selection and shows only matching, qualified recorded steps',async()=>{
+  for (const matched of [true,false]) {
+    const snap=projectNotebook();
+    const trace=goalTrace(snap.sha256,{saved:true,status:'partial',freshness:{status:matched?'matched':'stale'}});
+    trace.nodes.push({...trace.nodes[0],id:5,text:'· unfold k',kind:'Lean.cdot'});
+    trace.nodes.push({...trace.nodes[0],id:6,kind:'Lean.calcSteps',before:[],after:[]});
+    trace.nodes.push({...trace.nodes[0],id:7,kind:'Lean.calcSteps',before:['⊢ retained goal']});
+    const calls=[];
+    const w=await renderSnapshot(snap,{onProof:message=>{calls.push(message.method);return trace;}});
+    const d=w.document;
+    try {
+      const click=act=>d.querySelector('[data-act="'+act+'"]').click();
+      d.querySelector('[data-mode=graph]').click();
+      click('graph-overview');
+      click('overview-section');
+      click('overview-claim');
+      click('graph-proof-steps');
+      await new Promise(resolve=>setTimeout(resolve,70));
+      click('explore-graph');
+      assert.deepEqual(calls,['GET']);
+      if (matched) {
+        const picker=d.querySelector('.overview-steps select');
+        assert.equal(picker.options.length,4);
+        assert.ok(!picker.querySelector('option[value="6"]'));
+        assert.ok(picker.querySelector('option[value="7"]'));
+        assert.match(d.querySelector('.overview-steps').textContent,/errors/);
+        picker.value='0';
+        picker.dispatchEvent(new w.Event('change',{bubbles:true}));
+        assert.match(d.querySelector('.overview-transition').textContent,/⊢ 0 < k.*⊢ 0 < 1 \/ 2/s);
+        assert.ok(d.querySelector('.overview-line.selected [data-start="13"]'));
+        assert.equal(d.querySelectorAll('.overview-line [tabindex="0"]').length,1);
+        click('graph-proof-steps');
+        const other=d.querySelector('[data-act=derivation-claim]');
+        other.value='Demo.floor';
+        other.dispatchEvent(new w.Event('change',{bubbles:true}));
+        click('explore-graph');
+        assert.match(d.querySelector('.overview-proof mark').textContent,/sorry/);
+      }
+      assert.equal(d.querySelector('.overview-steps'),null);
+    } finally {w.close();}
+  }
+});
+
+async function recordedOverview(snap, trace, proofIndex) {
+  snap.preview.recorded = true;
+  const page=await renderSnapshot(snap,{browser:true,onWindow:w=>{
+    w.TextEncoder=TextEncoder;
+    w.requestAnimationFrame = fn=>w.setTimeout(fn,0);
+    w.HTMLElement.prototype.scrollIntoView = ()=>{};
+    const data=w.document.createElement('script');
+    data.type='application/json';
+    data.id='revision';
+    data.textContent=JSON.stringify({snapshot:snap,trace});
+    w.document.body.append(data);
+    if(proofIndex === 'browser') {
+      w.history.replaceState(null,'','/account/odin/projects/00112233-0000-4000-8000-012345678901/notebooks/'+snap.sha256+'/reader#proof-0');
+      w.claimActivity=(_names,_active,open)=>{w.openActivity=open;return {};};
+    }else if(proofIndex !== undefined) {
+      const link=w.document.createElement('meta');
+      link.name='glitnir-desktop-link';
+      Object.assign(link.dataset,{base:encodeURIComponent('https://example.test/notebook'),index:proofIndex,proof:'1'});
+      w.document.head.append(link);
+    }
+    w.eval(readFileSync(path.resolve(__dirname,'../../dist/media/reader.js'),'utf8'));
+  }});
+  await new Promise(resolve=>page.requestAnimationFrame(resolve));
+  return page;
+}
+
+function savedSteps(snap) {
+  const trace=goalTrace(snap.sha256,{status:'partial',freshness:{status:'recorded'}});
+  trace.nodes.pop();
+  for (const node of trace.nodes) {
+    node.start=Buffer.from(snap.cells.map(c=>c.text).join('')).indexOf(node.text);
+    node.end=node.start+node.text.length;
+  }
+  return trace;
+}
+
+test('recorded overview folds only known links, flags admissions and omits local tracking',async()=>{
+  const snap=projectNotebook();
+  snap.cells=[];
+  snap.project_claims=Array.from({length:16},(_,i)=>{
+    const name='step_'+i;
+    snap.cells.push({index:i,kind:'source',start:i+1,end:i+1,claim:name,text:'theorem '+name+' : True := by trivial\n'});
+    return {name,start_line:i+1,end_line:i+1,status:i>=13?'admitted':'checked',current:i!==6&&i!==13,axioms:[],
+      uses_truncated:i===8,not_rechecked:i===9,uses:i?[{name:'step_'+(i-1),module:'Demo',in_notebook:true}]:[]};
+  });
+  const w=await recordedOverview(snap);
+  try {
+    const d=w.document;
+    d.querySelector('[data-mode=graph]').click();
+    d.querySelector('[data-act=graph-overview]').click();
+    assert.doesNotMatch(d.querySelector('.overview-map').textContent,/tracked goal/);
+    assert.match(d.querySelector('.overview-caption').textContent,/3 with sorry/);
+    d.querySelector('[data-act=overview-peek]').click();
+    assert.match(d.querySelector('.overview-node[data-id="step_13"]').textContent,/Contains sorry/);
+    assert.match(d.querySelector('.overview-node[data-id="step_13"]').textContent,/Out of date/);
+    d.querySelector('[data-act=overview-section]').click();
+    assert.ok(d.querySelector('.overview-fold'));
+    for(const n of [6,8,9,13,14,15]) assert.ok(d.querySelector('.overview-node[data-id="step_'+n+'"]'));
+    assert.equal(d.querySelector('.overview-map [data-tone=green],.overview-steps'),null);
+  } finally {w.close();}
+});
+
+test('recorded overview opens shared proof links with historical steps and a path back',async()=>{
+  const snap=projectNotebook();
+  const trace=savedSteps(snap);
+  const w=await recordedOverview(snap,trace,0);
+  try {
+    const d=w.document;
+    assert.equal(d.activeElement.textContent,'Demo.k_pos');
+    assert.match(d.querySelector('.overview-steps').textContent,/Some steps may be missing/);
+    assert.equal(d.querySelector('.overview-picker select').options.length,2);
+    d.querySelector('[data-act=overview-next]').click();
+    assert.match(d.querySelector('.overview-line.selected').textContent,/norm_num/);
+    assert.match(d.querySelector('.overview-transition').textContent,/⊢ 0 < 1 \/ 2/);
+    assert.equal(d.querySelector('[data-act=claim-discussion]'),null);
+    d.querySelector('.overview-detail [data-act=claim-link]').click();
+    assert.equal(d.querySelector('.overview-detail input').value,'https://example.test/notebook#proof-0');
+    d.activeElement.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+    assert.equal(d.activeElement.dataset.id,'Demo.k_pos');
+    d.querySelector('[data-act=overview-back]').click();
+    assert.match(d.querySelector('.overview-map h2').textContent,/Notebook sections/);
+  } finally {w.close();}
+});
+
+test('recorded overview fails closed on missing, stale, malformed or unrelated steps',async()=>{
+  for(const change of [()=>null,t=>({...t,source_sha256:'b'.repeat(64)}),t=>({...t,status:'running'}),
+    t=>({...t,freshness:{status:'matched'}}),t=>{t.nodes[0].before=[{}];return t;},
+    t=>{t.nodes[0].range.end.line=15;return t;},t=>{t.nodes[0].declaration='Other.k_pos';return t;},
+    t=>{t.nodes[0].text='bad';return t;},t=>{t.nodes.push(t.nodes[0]);return t;},
+    t=>{t.nodes.push({...t.nodes[0],id:1});t.nodes[0].start--;return t;}]){
+    const snap=projectNotebook();
+    const trace=savedSteps(snap);
+    trace.nodes.length=1;
+    const w=await recordedOverview(snap,change(trace));
+    try {
+      const d=w.document;
+      d.querySelector('[data-mode=graph]').click();
+      for(const act of ['graph-overview','overview-section','overview-claim']) d.querySelector('[data-act='+act+']').click();
+      assert.equal(d.querySelector('.overview-picker'),null);
+      assert.match(d.querySelector('.overview-body').textContent,/No matching steps saved/);
+      assert.ok(d.querySelector('.overview-line [data-act=source-lines]'));
+      assert.equal(d.querySelector('.overview-detail [data-act=claim-link]'),null);
+      assert.equal(w.glitnirHost.recordedTrace(snap.sha256,'Demo.k_pos'),null);
+      d.querySelector('[data-act=explore-derivation]').click();
+      d.querySelector('#graph-view [data-act=goal]')?.click();
+      await new Promise(resolve=>w.requestAnimationFrame(resolve));
+      assert.equal(d.querySelector('[data-act=derivation-step]'),null);
+    } finally {w.close();}
+  }
+});
+
+test('recorded overview finds unambiguous source declarations without a saved check',async()=>{
+  const snap=projectNotebook();
+  snap.project_claims=[];
+  delete snap.cells[3].claim;
+  const w=await recordedOverview(snap,savedSteps(snap));
+  try {
+    const d=w.document;
+    d.querySelector('[data-mode=graph]').click();
+    for (const act of ['graph-overview','overview-section','overview-claim']) d.querySelector('[data-act='+act+']').click();
+    assert.equal(d.querySelectorAll('.overview-picker option').length,2);
+  }finally{w.close();}
+});
+
+test('recorded overview keeps Back and notebook navigation on the correct theorem',async()=>{
+  const snap=projectNotebook();
+  snap.project_claims[1].uses=[{name:'Demo.k_pos',in_notebook:true,module:'Demo'}];
+  const w=await recordedOverview(snap,savedSteps(snap),0);
+  try {
+    const d=w.document, wb=w.glitnirWorkbench, positions=[];
+    wb.onProofSelected=name=>positions.push(name);
+    d.querySelector('.overview-detail [data-act=graph-select]').click();
+    d.querySelector('[data-act=overview-back]').click();
+    assert.deepEqual(positions,['Demo.floor','Demo.k_pos']);
+    d.querySelector('[data-act=graph-proof-steps]').click();
+    const picker=d.querySelector('[data-act=derivation-claim]');
+    picker.value='Demo.floor';
+    picker.dispatchEvent(new w.Event('change',{bubbles:true}));
+    assert.equal(positions.at(-1),'Demo.floor');
+    d.querySelector('[data-act=explore-graph]').click();
+    d.querySelector('[data-mode=doc]').click();
+    wb.select('Demo.k_pos',true,true,true);
+    d.querySelector('[data-mode=graph]').click();
+    assert.equal(d.querySelector('.overview-proof'),null);
+    assert.doesNotMatch(d.querySelector('#graph-detail h3').textContent,/floor/);
+  }finally{w.close();}
+});
+
+test('recorded overview returns both the discussion badge and the button to the proof',async()=>{
+  const snap=projectNotebook();
+  const w=await recordedOverview(snap,savedSteps(snap),'browser');
+  try {
+    const messages=[];
+    w.postMessage=(data,origin)=>messages.push({...data,origin});
+    w.openActivity(0);
+    w.document.querySelector('.overview-detail [data-act=claim-discussion]').click();
+    assert.deepEqual(messages,Array(2).fill({openDiscussion:0,proof:true,origin:w.location.origin}));
+    assert.equal(w.glitnirPoll,undefined,'the immutable revision must not poll and restore the old notebook selection');
+  }finally{w.close();}
+});
+
+test('recorded overview refuses an ambiguous source even if the first tactic matches',async()=>{
+  const snap=projectNotebook();
+  snap.cells[4].claim=snap.cells[3].claim;
+  const w=await recordedOverview(snap,savedSteps(snap),0);
+  try {
+    assert.equal(w.glitnirHost.recordedTrace(snap.sha256,'Demo.k_pos'),null);
+    assert.equal(w.document.querySelector('.overview-picker'),null);
+    assert.match(w.document.querySelector('.overview-body').textContent,/No matching declaration/);
+  }finally{w.close();}
+});
