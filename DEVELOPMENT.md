@@ -328,8 +328,10 @@ Path("notebook.json").write_text(json.dumps(page))  # read by your renderer driv
 Local checking is the default. In a trusted workspace an extension can call
 `registerIntegration` on the experimental editor API returned by `activate()`.
 API 2 accepts a provider name, an optional list of `GLITNIR_` environment
-variable names and an optional `environment(uri)` callback. Only an explicitly
-selected backend receives that callback. Registering or removing a backend
+variable names and an optional `environment(uri)` callback. The editor removes
+inherited `GLITNIR_*_TOKEN` variables before launching the backend. Supply any
+required token through `environment(uri)`. The editor calls it only for the
+explicitly selected backend. Registering or removing a backend
 closes existing previews so each server uses a single checker. Selecting an
 unavailable backend fails until the user installs it or selects `local`.
 
