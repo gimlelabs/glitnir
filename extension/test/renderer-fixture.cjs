@@ -69,7 +69,7 @@ async function renderSnapshot(snapshot, {katex = false, onPoll, onMessage, onVie
       return;
     }
     if (message.path === '/api/notebook' && onNotebook) {
-      Promise.resolve(onNotebook()).then(reply => window.dispatchEvent(new window.MessageEvent('message', {data: {type: 'response', id: message.id, status: reply.status ?? 200, json: structuredClone(reply.json)}})));
+      Promise.resolve(onNotebook()).then(reply => window.dispatchEvent(new window.MessageEvent('message', {data: {type: 'response', id: message.id, status: reply.status ?? 200, json: structuredClone(reply.json), research: structuredClone(reply.research)}})));
       return;
     }
     const json = message.path === '/api/notebook' ? snapshot : message.path.startsWith('/api/proof/') ? onProof?.(message) || {} : message.path === '/api/export/styles' ? {css: '.static-notebook{color:black}'} : message.path.startsWith('/api/view?') || message.path.startsWith('/api/view/job?') ? onView?.(message.path) || {} : {queued: []};

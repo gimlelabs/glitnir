@@ -1336,6 +1336,7 @@
       case 'graph-expand': void expandGraph(); break;
       case 'graph-collapse': collapseGraph(b.dataset.id); break;
       case 'graph-select': {
+        if (b.dataset.graphDetail === 'fold') workbench.revealGoalStep(b.dataset.graphId);
         if (b.closest('.graph-search')?.contains(document.activeElement)) document.activeElement.blur();
         chooseGraphClaim(b.dataset.graphId);
         const expandedNode = $('graph-view').querySelector('.map-screen .proof-node.chosen');
@@ -1370,11 +1371,21 @@
         $('graph-detail')?.querySelector('h3')?.focus();
         break;
       case 'graph-focus':
+      case 'graph-branches':
       case 'graph-full':
         workbench.leaveImpact(true);
+        workbench.resetGoalSteps();
+        UI.graphGoals = b.dataset.act === 'graph-branches';
+        UI.graphBranches = b.dataset.act === 'graph-branches' && !UI.graphBranches;
+        if (UI.graphGoals) {
+          UI.graphFit = 'auto';
+          UI.mapHighlight = null;
+        }
         UI.graphFocused = b.dataset.act === 'graph-focus';
         render();
+        $('graph-view').querySelector('[data-act="' + b.dataset.act + '"]')?.focus({preventScroll:true});
         break;
+      case 'graph-goals': workbench.showGoalGraph(''); break;
       case 'open-notebook': e.preventDefault(); closeDiagram(); UI.pendingClaim = b.dataset.claim || null; openNotebook(b.dataset.link || null); break;
       case 'notebook-back': showNotebookAt(UI.at - 1); break;
       case 'notebook-forward': showNotebookAt(UI.at + 1); break;
@@ -1415,6 +1426,7 @@
   });
   $('source').addEventListener('click', e => { const tr = e.target.closest('tr[data-claim]'); if (tr && !e.target.closest('[data-act]')) select(tr.dataset.claim, false); });
   $('graph-view').addEventListener('change', e => {
+    if (e.target.dataset.act === 'graph-goal-picker') { workbench.showGoalGraph(e.target.value); return; }
     const picker = e.target.closest('[data-act="graph-detail-picker"], [data-act="derivation-claim"]');
     if (!picker) return;
     if (picker.dataset.act === 'graph-detail-picker') { chooseGraphClaim(picker.value); return; }

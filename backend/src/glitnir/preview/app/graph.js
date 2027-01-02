@@ -15,11 +15,169 @@
   const MAX_GRAPH_NODES = 240;
   const MAX_GRAPH_EDGES = 2400;
 
+  // Keep private goal evidence bound to this exact desktop response. Neither
+  // linked files nor exports inherit a selection by filename or source hash.
+  const research = new WeakMap();
+  const revealed = new Set();
+  workbench.revealGoalStep = id => revealed.add(id);
+  workbench.resetGoalSteps = () => revealed.clear();
+  workbench.setGraphGoals = (data, report) => research.set(data, report);
+  workbench.showGoalGraph = name => {
+    leaveImpact();
+    revealed.clear();
+    Object.assign(UI, {mode:'graph', exploreDerivation:false, exploreContract:false,
+      graphGoals:true, graphBranches:false, graphFocused:false, graphFit:'auto',
+      goalFilter:name, graphSelected:name ? localId(name) : null, mapHighlight:null});
+    render();
+    const picker = $('graph-view').querySelector('[data-act="graph-goal-picker"]');
+    picker?.focus({preventScroll:true});
+    picker?.scrollIntoView?.({block:'nearest'});
+  };
+  function goalScope(data, selected, rows) {
+    const report = research.get(data);
+    if (!report?.goals.length || recorded() || linkedPath()) return null;
+    const tracked = new Map(report.goals.map(goal => [goal.name, goal]));
+    const evidence = new Map(report.claims.map(item => [item.name, item]));
+    const active = Boolean(UI.graphGoals && !UI.graphFocused);
+    const compact = active && !UI.graphBranches;
+    const scope = {report, tracked, evidence, compact, active};
+    if (!active) return scope;
+
+    // Include all reachable notebook claims in search, even if they are folded
+    // or beyond the drawing limit. Module expansion is still explicit.
+    const filter = tracked.has(UI.goalFilter) && rows.has(UI.goalFilter) ? UI.goalFilter : null;
+    scope.filter = filter;
+    const reachable = new Set(filter ? [filter] : [...tracked.keys()].filter(name => rows.has(name)));
+    const visible = new Set(reachable);
+    const routes = new Map(), parents = new Set(), checkedUsers = new Map();
+    const linkedRoots = new Set([...expanded.values()].map(item => item.id));
+    if (expansion) linkedRoots.add(expansion.id);
+    for (const name of reachable) {
+      const item = evidence.get(name);
+      if (tracked.has(name) || item?.kind === 'gap' || item?.kind === 'unknown' ||
+          localId(name) === selected || revealed.has(localId(name))) visible.add(name);
+      const uses = rows.get(name)?.uses;
+      if (!Array.isArray(uses)) continue;
+      const blocking = new Set();
+      for (const use of uses) {
+        if (use?.in_notebook === false) {
+          const id = importId(use.module, use.name);
+          if (id === selected || linkedRoots.has(id)) visible.add(name);
+        }
+        if (use?.in_notebook !== true || !rows.has(use.name)) continue;
+        reachable.add(use.name);
+        if (name === filter && item?.kind === 'checked') visible.add(use.name);
+        const kind = evidence.get(use.name)?.kind;
+        if (item?.kind === 'blocked' && (kind === 'blocked' || kind === 'gap')) blocking.add(use.name);
+        if (compact && item?.kind === 'checked' && kind === 'checked') {
+          if (!checkedUsers.has(use.name)) checkedUsers.set(use.name, []);
+          checkedUsers.get(use.name).push(name);
+        }
+      }
+      if (blocking.size) {
+        routes.set(name, blocking);
+        // Keep forks and joins visible. Every hidden segment is now linear.
+        if (blocking.size > 1) visible.add(name);
+        for (const dependency of blocking) {
+          if (parents.has(dependency)) visible.add(dependency);
+          parents.add(dependency);
+        }
+      }
+    }
+    // Keep a shortest recorded route between nested, already checked goals.
+    // Do not turn a repaired chain into a row of apparently independent claims.
+    const queue = new Set([...tracked.keys()].filter(name => reachable.has(name)));
+    for (const name of queue) {
+      for (const user of checkedUsers.get(name) || []) {
+        if (routes.has(user)) continue;
+        routes.set(user, new Set([name]));
+        queue.add(user);
+      }
+    }
+    const checkedPaths = new Set(visible);
+    for (const name of checkedPaths) {
+      if (evidence.get(name)?.kind !== 'checked') continue;
+      for (const dependency of routes.get(name) || []) {
+        if (checkedPaths.has(dependency)) visible.add(dependency);
+        checkedPaths.add(dependency);
+      }
+    }
+    scope.routes = routes;
+    scope.linkedRoots = linkedRoots;
+    scope.reachable = reachable;
+    scope.visible = visible;
+    return scope;
+  }
+
+  // Follow each recorded segment once even if many goals share a tail.
+  // Synthetic links affect the drawing, never the inspector's direct uses.
+  function foldGoalPaths(model) {
+    const {routes, visible} = model.goals;
+    for (const node of model.nodes) {
+      if (node.kind !== 'local') continue;
+      for (let next of routes.get(node.name) || []) {
+        const chain = [];
+        while (next && !visible.has(next) && chain.length < routes.size) {
+          chain.push(next);
+          next = routes.get(next)?.values().next().value;
+        }
+        if (!chain.length || !next || !model.byId.has(localId(next))) continue;
+        const from = localId(next);
+        const to = node.id;
+        if (model.dependencies.get(to).includes(from)) continue;
+        if (model.edges.length >= MAX_GRAPH_EDGES) { model.omittedEdges++; continue; }
+        model.dependencies.get(to).push(from);
+        model.edges.push({from, to, count:chain.length, middle:chain[Math.floor(chain.length / 2)]});
+      }
+    }
+  }
+
+  function goalSummary(scope) {
+    if (!scope?.active) return '';
+    const {report, compact, reachable} = scope;
+    const gap = report.gaps.find(item => reachable.has(item.name));
+    const missing = report.goals.filter(item => item.state === 'missing').length;
+    const options = report.goals.map(({name,state}) =>
+      `<option value="${esc(name)}"${name === scope.filter ? ' selected' : ''}${state === 'missing' ? ' disabled' : ''}>${esc(name)}</option>`).join('');
+    const all = `<option value="">All ${report.goals.length} tracked ${report.goals.length === 1 ? 'goal' : 'goals'}</option>`;
+    const reportGap = gap ? `<button type="button" class="graph-gap-link" data-act="graph-select" data-graph-detail="priority" data-graph-id="${esc(localId(gap.name))}">${esc(gap.name)} · blocks ${gap.count} ${gap.count === 1 ? 'goal' : 'goals'}</button>` : '';
+    return `<div class="graph-goal-summary">${graphPicker('aria-label="Filter by tracked goal" data-act="graph-goal-picker"', all + options)}
+      ${missing ? `<span class="warn-text">${missing} missing from this check</span>` : ''}
+      ${report.incomplete ? '<span class="warn-text">Incomplete check</span>' :
+        report.limited ? '<span class="warn-text">Too many paths to rank</span>' : reportGap}
+      <span class="muted">${reachable.size} of ${report.claims.length} ${report.claims.length === 1 ? 'claim' : 'claims'} in scope</span>
+      <button type="button" class="secondary" data-act="graph-branches" aria-expanded="${!compact}">${compact ? 'Show prerequisites' : 'Collapse prerequisites'}</button></div>`;
+  }
+
+  function goalTrace(scope, node) {
+    if (!scope?.active || node.kind !== 'local') return '';
+    let item = scope.evidence.get(node.name), steps = 0;
+    while (item?.via && steps < scope.evidence.size) {
+      item = scope.evidence.get(item.via);
+      steps++;
+    }
+    if (item?.kind !== 'gap' || !steps) return '';
+    return `<button type="button" class="graph-goal-trace" data-act="graph-select" data-graph-detail="trace"
+      data-graph-id="${esc(localId(item.name))}">Proof gap · ${esc(item.name)} · ${steps} ${steps === 1 ? 'step' : 'steps'}</button>`;
+  }
+
+  function goalLabel(scope, node) {
+    if (!scope || node.kind !== 'local') return '';
+    const goal = scope.tracked.get(node.name);
+    const kind = scope.evidence.get(node.name)?.kind;
+    const gap = kind === 'gap' ? 'Proof gap' : kind === 'blocked' ? 'Blocked' : '';
+    if (!goal) return scope.active ? gap : '';
+    const labels = {changed:goal.reason === 'environment' ? 'Inputs changed' : 'Statement changed',
+      reselect:'Review statement', stale:'Recheck needed', incomplete:scope.report.saved ? 'Saved proof' : 'Incomplete',
+      checked:'Checked', unverified:'Saved proof', missing:'Missing'};
+    return 'Tracked goal · ' + (labels[goal.state] || gap || 'Needs review');
+  }
+
   // Only an explicit click reads another file. Keep saved snapshots
   // separate from notebook state, editor history and HTML exports.
   const expanded = new Map();
   let expansion = null;
-  function clearExpansion() { leaveImpact(); expanded.clear(); expansion = null; }
+  function clearExpansion() { leaveImpact(); expanded.clear(); revealed.clear(); expansion = null; }
   function invalidateExpansion() {
     if (!impact && !pendingImpact && !impactError && !expansion && !expanded.size) return;
     clearExpansion();
@@ -325,8 +483,9 @@
       : rendered.map(entry => entry.name);
     const savedByName = new Map((data.project_claims || []).filter(saved => typeof saved?.name === 'string').map(saved => [saved.name, saved]));
     const sourceTargets = new Set((data.cells || []).flatMap(cell => [cell.id, cell.claim]));
-    const allNames = [...new Set([...sourceNames, ...rendered.map(entry => entry.name), ...savedByName.keys()])];
-    const directoryNames = allNames.slice();
+    const goals = project && includeSource && data === UI.data ? goalScope(data, focusId || (selectedName && localId(selectedName)), savedByName) : null;
+    const directoryNames = goals?.active ? [...goals.reachable] : [...new Set([...sourceNames, ...rendered.map(entry => entry.name), ...savedByName.keys()])];
+    const allNames = goals?.compact ? [...goals.visible] : directoryNames.slice();
     const recordedUses = name => project ? savedByName.get(name)?.uses : claimsByName.get(name)?.uses;
     const legacyImport = project ? null : legacyImports(data);
     const useId = use => {
@@ -341,24 +500,33 @@
       return importId(found.module, found.name);
     };
     // Keep the selected claim's recorded neighbours independent of the SVG budget.
-    const selectedId = focusId || (selectedName && localId(selectedName));
+    const selectedId = focusId || (selectedName && localId(selectedName)) || (goals?.active && allNames.length ? localId(allNames[0]) : null);
     const relations = {id: selectedId, uses: new Set(), usedBy: new Set()};
     let localLimit = MAX_GRAPH_NODES;
     if (selectedId) {
-      const known = new Set(allNames.map(localId));
+      const known = new Set(directoryNames.map(localId));
       const own = recordedUses(selectedName);
       if (Array.isArray(own)) for (const use of own) {
         const id = useId(use);
         if (known.has(id) || id?.startsWith('import:')) relations.uses.add(id);
       }
-      for (const name of allNames) {
+      for (const name of directoryNames) {
         const uses = recordedUses(name);
         if (Array.isArray(uses) && uses.some(use => useId(use) === selectedId)) relations.usedBy.add(localId(name));
       }
-      const imports = [...relations.uses].filter(id => id.startsWith('import:')).length;
-      localLimit -= selectedId.startsWith('import:') ? 1 : Math.min(imports, MAX_GRAPH_NODES - 1);
+      const imports = goals?.compact ? goals.linkedRoots.size : [...relations.uses].filter(id => id.startsWith('import:')).length;
+      localLimit -= Math.min(MAX_GRAPH_NODES - 1, selectedId.startsWith('import:') ? Math.max(imports, 1) : imports);
       if (focusId || allNames.length > localLimit) {
-        const rank = id => id === selectedId ? 0 : relations.uses.has(id) ? 1 : relations.usedBy.has(id) ? 2 : 3;
+        const rank = id => {
+          if (id === selectedId) return 0;
+          if (goals?.active) {
+            const name = id.slice(6);
+            if (goals.report.gaps[0]?.name === name) return 1;
+            if (goals.tracked.has(name)) return 2;
+            if (goals.visible.has(name)) return 3;
+          }
+          return relations.uses.has(id) ? 4 : relations.usedBy.has(id) ? 5 : 6;
+        };
         allNames.sort((a, b) => rank(localId(a)) - rank(localId(b)));
       }
     }
@@ -398,6 +566,7 @@
     const addLocalUse = (user, name) => {
       const id = localId(name), target = byId.get(id);
       if (target) addDependency(user, target);
+      else if (goals?.compact && goals.reachable.has(name) && !goals.visible.has(name)) return;
       else if (omittedNodeIds.has(id)) omitUse(user);
       else unavailable.set(user.id, (unavailable.get(user.id) || 0) + 1);
     };
@@ -437,6 +606,7 @@
             continue;
           }
           const id = importId(use.module, use.name);
+          if (goals?.compact && id !== selectedId && !goals.linkedRoots.has(id)) continue;
           let target = byId.get(id);
           if (!target && nodes.length < MAX_GRAPH_NODES) target = addImported(use.module, use.name, use.path);
           if (!target) { omittedNodeIds.add(id); omitUse(user); continue; }
@@ -528,7 +698,9 @@
         node.compactLabel = counts.get(name) === 1 ? name : node.fullLabel;
       }
     }
-    return finalizeGraph(nodes, byId, dependencies, unavailable, {linked, active, modules, relations, directoryNames, omittedNodes: omittedNodeIds.size, omittedEdges, walkthrough: false});
+    const model = finalizeGraph(nodes, byId, dependencies, unavailable, {linked, active, modules, relations, directoryNames, goals, omittedNodes: omittedNodeIds.size, omittedEdges, walkthrough: false});
+    if (goals?.compact) foldGoalPaths(model);
+    return model;
   }
 
   const walkthroughId = id => `walkthrough:${id}`;
@@ -945,6 +1117,7 @@
     const expand = model.linked && node.kind === 'imported' && node.path && !loaded
       ? `<button type="button" class="secondary" data-act="graph-expand"${model.active?.loading ? ' aria-disabled="true"' : ''}>${request?.loading ? 'Loading…' : 'Show dependencies'}</button>` : '';
     const local = !staticPage && node.kind === 'local';
+    const goal = goalLabel(model.goals, node);
     const withSteps = local && node.hasProofSteps && !linkedPath();
     const steps = withSteps && HOST?.capabilities?.recording !== false
       ? `<button type="button" class="primary" data-act="graph-proof-steps">${icon('branch')}View proof steps</button>` : '';
@@ -957,7 +1130,7 @@
       else uses = 'No recorded dependencies';
     }
     const usedBy = !staticPage && !node.usedBy.length && !model.relations?.usedBy.size
-      ? model.omittedNodes || model.omittedEdges ? 'None shown' : 'None recorded'
+      ? model.goals?.active ? 'None in this view' : model.omittedNodes || model.omittedEdges ? 'None shown' : 'None recorded'
       : relationList(node, model, 'usedBy', staticPage);
     const truncated = node.truncated ? '<p class="small warn-text">The saved check recorded only the first uses; more dependencies may exist.</p>' : '';
     const malformed = node.malformed ? '<p class="small warn-text">Some dependency records could not be read.</p>' : '';
@@ -965,7 +1138,7 @@
     const origin = loaded ? `<p class="small muted">${esc(node.path)} · Not rechecked</p>` : '';
     const feedback = request?.error ? `<p role="alert" class="small warn-text">${esc(request.error)}</p>` : '';
     return `<h3 tabindex="-1">${esc(staticPage ? node.fullLabel || node.name : node?.compactLabel || node.label)}</h3>
-      ${local && node.keyword ? `<p class="graph-location graph-keyword">${esc(node.keyword)}</p>` : ''}${origin}${verification}
+      ${local && node.keyword ? `<p class="graph-location graph-keyword">${esc(node.keyword)}</p>` : ''}${origin}${goal ? '<div class="graph-goal-label">' + esc(goal) + '</div>' : ''}${goalTrace(model.goals, node)}${verification}
       ${actions ? `<div class="graph-detail-actions">${actions}</div>` : ''}${feedback}
       <dl><dt>Uses</dt><dd data-relation="uses">${uses}</dd><dt>Used by</dt><dd data-relation="usedBy">${usedBy}</dd></dl>${truncated}${malformed}${unavailable}`;
   }
@@ -1136,6 +1309,10 @@
     model = graphModel(data, selected, null, focused && !staticPage, !staticPage)) {
     const search = !staticPage && canSearch(data) ? '<button type="button" class="secondary" data-act="project-search">Search project</button>' : '';
     if (!staticPage && !model.nodes.length) {
+      if (model.goals?.active) {
+        return '<section class="proof-graph-view" aria-label="Goals"><h2 tabindex="-1">Tracked goals are missing from the saved results</h2>' +
+          '<p>Check this notebook or review the saved goals.</p><button class="secondary" data-act="graph-full">Full graph</button></section>';
+      }
       const message = model.walkthrough ? 'No statements to graph in this walkthrough.' : 'No theorems or lemmas identified in the saved source';
       return `<section class="proof-graph-view" aria-label="Graph"><h2 tabindex="-1">${esc(message)}</h2>${search}${search ? projectControls(model) : ''}</section>`;
     }
@@ -1147,6 +1324,7 @@
     const marker = staticPage ? 'proof-arrow-static' : 'proof-arrow';
     const staticLink = (node, label, description = node.fullLabel || node.name) => node.kind !== 'imported' && node.name && (node.hasRecord || node.hasSource)
       ? `<a href="#cell-${esc(node.name)}" aria-label="${esc(description)}. Open in Notebook">${label}</a>` : label;
+    const folds = [];
     const paths = canvas.edges.map(edge => {
       const from = layout.positions.get(edge.from), to = layout.positions.get(edge.to);
       const start = from.y - boxHeight / 2, end = to.y + boxHeight / 2, mid = (start + end) / 2;
@@ -1155,10 +1333,21 @@
       const route = (model.impact || model.modules?.size) && start - end > 112
         ? linkedEdgePath(layout, edge, start, end, boxWidth, boxHeight)
         : `M${from.x},${start}${bend !== mid ? ' V' + bend : ''} C${from.x},${bend} ${to.x},${bend} ${to.x},${end + 6}`;
-      return `<path class="proof-edge${edge.from === selected || edge.to === selected ? ' related' : ''}${edge.appendix ? ' appendix-edge' : ''}" data-from="${esc(edge.from)}" data-to="${esc(edge.to)}" d="${route}" marker-end="url(#${marker})"/>`;
+      const gapPath = model.goals?.active && edge.to.startsWith('local:') && edge.from.startsWith('local:') &&
+        model.goals.evidence.get(edge.to.slice(6))?.kind === 'blocked' &&
+        (edge.middle || model.goals.routes.get(edge.to.slice(6))?.has(edge.from.slice(6)));
+      if (edge.middle) {
+        const {middle, count} = edge;
+        const label = count === 1 ? '1 claim' : count + ' claims';
+        folds.push(`<g class="graph-fold" transform="translate(${(from.x+to.x)/2},${mid})" role="button" tabindex="0"
+          data-act="graph-select" data-graph-detail="fold" data-graph-id="${esc(localId(middle))}" aria-label="${label} folded. Reveal ${esc(middle)}">
+          <title>Reveal ${esc(middle)} in the middle of ${label}</title>
+          <rect x="-53" y="-13" width="106" height="26" rx="13"/><text text-anchor="middle" y="4">+ ${label}</text></g>`);
+      }
+      return `<path class="proof-edge${edge.from === selected || edge.to === selected ? ' related' : ''}${edge.appendix ? ' appendix-edge' : ''}${gapPath ? ' graph-gap-path' : ''}${edge.middle ? ' folded' : ''}" data-from="${esc(edge.from)}" data-to="${esc(edge.to)}" d="${route}" marker-end="url(#${marker})"/>`;
     }).join('');
     const current = model.byId.get(selected);
-    const nearby = !staticPage && current && UI.mapHighlight === selected
+    const nearby = !staticPage && !model.goals?.active && current && UI.mapHighlight === selected
       ? new Set([selected, ...current.uses, ...current.usedBy]) : null;
     const nodes = canvas.nodes.map(node => {
       const point = layout.positions.get(node.id), chosen = node.id === selected ? ' chosen' : '';
@@ -1168,7 +1357,8 @@
       const freshness = node.stale && status !== 'Out of date' ? ' · Out of date' : !staticPage && node.freshness ? ' · ' + node.freshness.label : '';
       const inputs = showInputs(node) ? (node.stale ? 'Out of date' : node.freshness.label) : '';
       const result = inputs && status === 'Kernel checked' ? 'Previously kernel checked' : status;
-      const nodeLabel = `${accessibleKind}${fullLabel}, ${result}${freshness}. Show details`;
+      const goal = goalLabel(model.goals, node);
+      const nodeLabel = `${accessibleKind}${fullLabel}, ${goal ? goal + ', ' : ''}${result}${freshness}. Show details`;
       const attrs = staticPage ? '' : ` data-act="graph-select" data-graph-id="${esc(node.id)}" tabindex="0" role="button" aria-pressed="${node.id === selected}" aria-label="${esc(nodeLabel)}"`;
       const graphName = node.kind === 'walkthrough' || node.kind === 'imported' ? node.label : node.name;
       const staticMeta = node.kind === 'walkthrough' ? `${node.statementKind} · ${status}` : status + freshness;
@@ -1179,7 +1369,12 @@
       const display = node?.compactLabel || node.label;
       const limit = model.modules?.size || model.impact ? 22 : 27;
       const impactClass = !model.impact ? '' : node.distance === 0 ? ' impact-root' : node.distance === 1 ? ' impact-direct' : ' impact-indirect';
-      const kindClass = node.kind === 'walkthrough' ? ` walkthrough-node statement-${node.statementKind}` : '';
+      let kindClass = node.kind === 'walkthrough' ? ` walkthrough-node statement-${node.statementKind}` : '';
+      if (goal) {
+        if (model.goals.tracked.has(node.name)) kindClass += ' graph-tracked';
+        if (model.goals.evidence.get(node.name)?.kind === 'gap') kindClass += ' graph-gap';
+        meta = goal.replace('Tracked goal · ', 'Goal · ');
+      }
       const group = `<g class="proof-node${kindClass}${chosen}${impactClass}${nearby && !nearby.has(node.id) ? ' subdued' : ''}" ${node.group != null ? `data-group="${node.group}" ` : ''}data-graph-name="${esc(graphName)}" data-kind="${node.kind}"${node.statementKind ? ` data-statement-kind="${esc(node.statementKind)}"` : ''} data-tone="${esc(node.tone)}" transform="translate(${point.x},${point.y})"${attrs}>
         <rect x="${-boxWidth / 2}" y="${-boxHeight / 2}" width="${boxWidth}" height="${boxHeight}" rx="8"/><circle class="proof-node-status" cx="${-boxWidth / 2 + 15}" cy="0" r="5"/>
         <title>${esc(fullLabel)} — ${esc(result + freshness)}</title>
@@ -1218,11 +1413,12 @@
     const canImpact = search && model.linked && (node?.kind === 'local' || node?.path);
     const mode = (action, text, pressed, help) => `<button type="button" data-act="${action}" aria-pressed="${pressed}" title="${help}">${text}</button>`;
     const scope = staticPage ? '' : `<div class="proof-graph-scope graph-segments" role="group" aria-label="Graph scope">
-      ${mode('graph-full', 'Full graph', !showFocus && !model.impact, 'Show the notebook graph')}
+      ${mode('graph-full', 'Full graph', !showFocus && !model.impact && !model.goals?.active, 'Show the notebook graph')}
       ${mode('graph-focus', model.walkthrough ? 'Selected statement' : 'Focus', showFocus, 'Show direct connections')}
+      ${model.goals ? mode('graph-goals', 'Goals', model.goals.active, 'Show tracked goals and their proof gaps') : ''}
       ${model.impact || canImpact ? mode('project-impact', 'Impact', !!model.impact, 'Explore affected proofs and prerequisites') : ''}</div>`;
     const directory = !staticPage && !showFocus && model.nodes.length > 5;
-    const listOnly = directory && !model.edges.length;
+    const listOnly = directory && !model.edges.length && !model.goals?.active;
     const finder = staticPage || model.walkthrough ? '' : directoryHTML(data, model, selected, search);
     const skip = finder ? '<button type="button" class="graph-skip" data-act="graph-skip">Skip to selected details</button>' : '';
     const browse = listOnly ? (finder || directoryHTML(data, model, selected)) : directory && model.walkthrough
@@ -1243,13 +1439,14 @@
       : `Showing ${model.nodes.length} nodes · ${model.omittedNodes} more outside this view`;
     const notes = !staticPage && diagnostics ? `<details class="proof-graph-notes" data-fold-key="graph-notes"><summary>${model.omittedNodes && !model.walkthrough ? limitLabel : incomplete ? 'Some links are unavailable' : 'About this graph'}</summary>${diagnostics}</details>` : '';
     return `<section class="proof-graph-view${staticPage ? ' proof-graph-export' : ''}${model.walkthrough ? ' walkthrough-map' : ''}" aria-label="${esc(label)}"><header>${(!listOnly && finder) || `<div><h2>${esc(heading)}</h2>${overview}<p>${description}</p>${legend}</div>`}${scope}</header>
-      ${finder && !listOnly ? `<div class="graph-guide"><h2>${esc(heading)}</h2><p>${description}</p></div>` : ''}${search ? projectControls(model) : ''}${compatibility}${linkedNote}${notes}${skip}<div class="proof-graph-layout">${finder ? '' : detail}${staticPage ? '' : '<div class="proof-graph-stage">'}${browse}${listOnly ? '' : toolbar}<div class="proof-graph-canvas"${listOnly ? ' hidden' : ''}${staticPage ? '' : ` tabindex="0" role="region" aria-label="Claim graph canvas" data-scope="${showFocus ? 'focused' : 'full'}" data-fit="${fit}"`}><svg class="proof-map" width="${svgWidth}" viewBox="0 0 ${layout.width} ${layout.height}" role="group" aria-label="Statement dependencies"><defs><marker id="${marker}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z"/></marker></defs>${paths}${nodes}</svg></div>${staticPage ? '' : '</div>'}${finder ? detail : ''}</div>${staticPage ? diagnostics : ''}${dependencies}${staticDetails}${staticPage ? '<p class="small muted">Static copy of the saved graph; it does not check or update results.</p>' : ''}${staticPage ? workbench.atlasStaticHTML?.(data) || '' : ''}</section>`;
+      ${finder && !listOnly ? `<div class="graph-guide"><h2>${esc(heading)}</h2><p>${description}</p></div>` : ''}${search ? projectControls(model) : ''}${goalSummary(model.goals)}${compatibility}${linkedNote}${notes}${skip}<div class="proof-graph-layout">${finder ? '' : detail}${staticPage ? '' : '<div class="proof-graph-stage">'}${browse}${listOnly ? '' : toolbar}<div class="proof-graph-canvas"${listOnly ? ' hidden' : ''}${staticPage ? '' : ` tabindex="0" role="region" aria-label="Claim graph canvas" data-scope="${showFocus || model.goals?.compact ? 'focused' : 'full'}" data-fit="${fit}"`}><svg class="proof-map" width="${svgWidth}" viewBox="0 0 ${layout.width} ${layout.height}" role="group" aria-label="Statement dependencies"><defs><marker id="${marker}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z"/></marker></defs>${paths}${nodes}${folds.join('')}</svg></div>${staticPage ? '' : '</div>'}${finder ? detail : ''}</div>${staticPage ? diagnostics : ''}${dependencies}${staticDetails}${staticPage ? '<p class="small muted">Static copy of the saved graph; it does not check or update results.</p>' : ''}${staticPage ? workbench.atlasStaticHTML?.(data) || '' : ''}</section>`;
   }
 
   function renderProofGraph({openClaimGraph = false, openExplore = false} = {}) {
     const root = document.getElementById('graph-view');
     if (!root || !UI.data) return;
     if (openClaimGraph || openExplore || UI.exploreDerivation || UI.exploreContract) leaveImpact();
+    if (openClaimGraph || !research.has(UI.data)) UI.graphGoals = false;
     if (workbench.renderAtlas?.(UI.data, {openClaimGraph, openExplore})) return;
     const derivationAvailable = workbench.hasExploreDerivation();
     if (UI.exploreContract && workbench.selectedContractClaim()) {
@@ -1261,7 +1458,9 @@
       workbench.renderDerivation(root);
       return;
     }
-    const requested = openClaimGraph ? localId(UI.selected) : UI.graphSelected || localId(UI.selected);
+    // All goals starts at a tracked claim, even when the previous notebook
+    // selection happens to be one of its folded prerequisites.
+    const requested = openClaimGraph ? localId(UI.selected) : UI.graphSelected || (UI.graphGoals ? null : localId(UI.selected));
     let model = graphModel(UI.data, requested, openClaimGraph ? UI.selected : null, UI.graphFocused);
     if (openClaimGraph || !model.byId.has(UI.graphSelected)) {
       const selected = model.walkthrough ? model.nodes.find(node => node.name === UI.selected)?.id : localId(UI.selected);
