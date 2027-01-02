@@ -1,0 +1,102 @@
+/* Notebook-local research view. Keep the existing Review controls and drafts mounted. */
+.rg-board { max-width:1240px; margin:auto; line-height:1.5 }
+#review-tab.unsaved .rg-board { display:none }
+.rg-row,.rg-inline,.rg-counts,.rg-trace,.rg-issue,.rg-key,.rg-results button { display:flex; align-items:center; flex-wrap:wrap; gap:9px }
+.rg-row { justify-content:space-between }
+.rg-title { margin:8px 0 17px }
+.rg-title > span { margin-left:auto; color:var(--muted); font-size:13px }
+#review-tab .rg-board h2 { font:650 20px/1.35 var(--sans); letter-spacing:-.4px }
+#review-tab .rg-title h2 { font-size:23px }
+#review-tab .rg-board h3 { margin:17px 0 8px; font:600 14px var(--sans) }
+.rg-board h3 small,.rg-board small { color:var(--muted); font:12px var(--sans); margin-left:5px }
+.rg-board p { margin:10px 0; line-height:1.55 }
+.rg-board button { font-size:13px; text-align:left }
+.rg-board code { white-space:pre-wrap; overflow-wrap:anywhere; min-width:0 }
+.rg-link { color:var(--blue); padding:3px; gap:4px }
+.rg-link:hover { text-decoration:underline }
+.rg-summary,.rg-tracked,.rg-detail,.rg-diff { border:1px solid var(--border); border-radius:10px; min-width:0 }
+.rg-summary { display:grid; grid-template-columns:1fr 1fr; align-items:center; margin-bottom:18px; padding:16px 0 }
+.rg-coverage { padding:0 5%; min-width:0 }
+.rg-coverage strong,.rg-tracked strong { font-size:16px }
+.rg-meter { display:flex; gap:2px; height:8px; overflow:hidden; border-radius:4px; margin:11px 0 8px }
+.rg-meter i { min-width:4px }
+.rg-counts { gap:5px 16px }
+.rg-counts button { color:var(--ink); font-weight:400 }
+.rg-counts i { width:9px; height:9px; border-radius:3px; margin-right:3px }
+i.rg-checked { background:#279474 }
+i.rg-blocked { background:#e2a56b }
+i.rg-gap { background:#c34142 }
+i.rg-unknown { background:var(--faint) }
+.rg-changes { border-left:1px solid var(--border); padding:0 4%; min-width:0 }
+.rg-issue { width:100%; justify-content:flex-start; padding:7px; color:var(--ink) }
+.rg-issue::before { content:""; width:7px; height:7px; border-radius:50%; background:var(--red) }
+.rg-issue span:first-child { font-weight:600 }
+.rg-issue code { color:var(--muted) }
+.rg-issue span:last-child { margin-left:auto; font-size:17px }
+.rg-message { display:grid; gap:5px }
+.rg-message span,.rg-progress,.rg-meta,.rg-key { font-size:13px; color:var(--muted) }
+.rg-split { display:grid; grid-template-columns:minmax(335px,34%) minmax(0,1fr); gap:20px; align-items:start }
+.rg-tracked > .rg-row { margin:16px 18px 10px }
+.rg-tracked .rg-progress { margin:0 18px 12px }
+.rg-progress b { color:var(--ink) }
+.rg-items { padding:2px 9px; max-height:52vh; overflow:auto }
+.rg-items button { display:block; width:100%; padding:13px; border-radius:8px; margin-bottom:4px }
+.rg-items button[aria-pressed=true] { background:var(--blue-soft); border-color:#aacbf1; box-shadow:inset 3px 0 var(--blue); color:var(--blue) }
+.rg-items button > span:first-child { font-size:15px; font-weight:600; line-height:1.4 }
+.rg-items .ic,.rg-meta .ic { vertical-align:middle; color:var(--blue) }
+.rg-items .rg-row { margin-top:7px; color:var(--muted); font-weight:400 }
+.rg-tag { display:inline-flex; align-items:center; gap:5px; font:550 12px/1.45 var(--sans); color:var(--muted); background:var(--sunk); border-radius:6px; padding:3px 7px }
+.rg-tag.rg-checked { color:var(--green); background:var(--green-soft) }
+.rg-tag.rg-unverified { color:var(--blue); background:var(--blue-soft) }
+.rg-tag.rg-checked::before { content:"✓" }
+.rg-blocked,.rg-stale,.rg-incomplete,.rg-reselect { color:var(--amber); background:var(--amber-soft) }
+.rg-tag.rg-blocked::before { content:"⊘" }
+.rg-gap,.rg-missing { color:var(--red); background:var(--red-soft) }
+.rg-changed,.rg-environment { color:var(--violet); background:var(--violet-soft) }
+.rg-key { border-top:1px solid var(--border); margin-top:8px; padding:13px 17px; align-items:flex-start; flex-wrap:nowrap; font-size:12px }
+.rg-heading,.rg-picker,.rg-empty { padding:17px 22px }
+.rg-heading { border-bottom:1px solid var(--border) }
+.rg-meta { margin-top:7px; justify-content:flex-start }
+.rg-meta button,.rg-actions .rg-link { margin-left:auto }
+.rg-meta code { margin-right:6px }
+.rg-board .rg-statement code { display:block; margin-top:8px; color:var(--ink); font-size:14px }
+.rg-body { padding:4px 22px 0 }
+.rg-trace { color:var(--muted); gap:12px }
+.rg-node { align-items:flex-start; flex-direction:column; gap:3px; background:var(--blue-soft); color:var(--blue); border:1px solid #b9d1ee; border-radius:8px; padding:10px 15px }
+.rg-node:last-child { background:var(--red-soft); color:var(--red); border-color:#e8b6b5 }
+.rg-node code { font-weight:600 }
+.rg-node small { margin:0; color:inherit }
+.rg-node:hover { border-color:currentColor }
+.rg-trace .rg-link { border-bottom:1px dashed var(--blue); border-radius:0 }
+.rg-diff { margin-top:16px; overflow:hidden }
+.rg-diff .rg-row { padding:7px 12px; color:var(--muted); background:var(--chrome); border-bottom:1px solid var(--border) }
+.rg-line { display:grid; grid-template-columns:106px 1fr; gap:6px; align-items:baseline; padding:7px }
+.rg-line code { font-size:13px }
+.rg-edits { background:var(--red-soft) }
+.rg-edits small { color:var(--red) }
+.rg-line mark { color:var(--ink); background:var(--blue-soft); font-weight:650 }
+.rg-edits mark { color:var(--red); background:#ffd0c7 }
+.rg-impact { margin-top:14px }
+.rg-actions { margin:16px 22px 0; border-top:1px solid var(--border); padding:12px 0; justify-content:flex-end }
+.rg-actions .rg-link { margin:0 auto 0 0 }
+.rg-warning { color:var(--red); font-weight:550 }
+.rg-results { margin-top:6px; max-height:46vh; overflow:auto; padding:4px }
+.rg-results button { width:100%; padding:11px 6px; border-top:1px solid var(--border); gap:10px }
+.rg-results button code { margin-right:auto }
+.rg-picker input { margin-bottom:8px }
+@media (max-width:1000px) {
+  .rg-summary { grid-template-columns:1fr; gap:10px }
+  .rg-changes { padding:10px 3% 0; border:0; border-top:1px solid var(--rule) }
+  .rg-coverage { padding:0 3% }
+  .rg-split { gap:12px; grid-template-columns:295px minmax(0,1fr) }
+  .rg-heading,.rg-picker { padding:14px }
+  .rg-body { padding:4px 14px }
+}
+@media (max-width:780px) {
+  .rg-split { display:block }
+  .rg-items { max-height:30vh }
+  .rg-detail { margin-top:12px }
+  .rg-trace { flex-direction:column; align-items:start }
+  .rg-line { display:block }
+  .rg-line small { display:block; margin:0 0 4px }
+}

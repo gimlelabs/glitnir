@@ -389,6 +389,7 @@
       return !historical(claim) && claim?.assumptions?.includes(name);
     });
     const pin = guards.has(name);
+    const tracked = trackedGoals.get(name);
     const protect = pin || (hasIdentity(next) && !historical(next));
     const same = old && old.text === next?.text;
     // A top-level let in the proposition can contain its own := delimiter.
@@ -402,8 +403,8 @@
     const evidence = workbench().comparison(comparison, true, 0, true, !model.hasBaseline);
     find('article').innerHTML = '<div class="review-tools"><h2 tabindex="-1">' + esc(name) + '</h2>' +
       (next?.start ? '<button class="secondary" data-jump>Go to line ' + next.start + '</button>' : '') +
-      (hasIdentity(next) && !historical(next) && !next.axiom && (research?.name !== name || ['changed','reselect'].includes(research.state)) ?
-        '<button class="secondary" data-set-goal>' + (research?.name === name ? 'Update goal' : research ? 'Switch goal' : 'Set as goal') + '</button>' : '') +
+      (hasIdentity(next) && !historical(next) && !next.axiom && (!tracked || ['changed','reselect'].includes(tracked.state)) ?
+        '<button class="secondary" data-set-goal>' + (tracked ? 'Update goal' : research ? 'Add goal' : 'Set as goal') + '</button>' : '') +
       (protect ? '<button class="secondary" data-pin>' + (pin ? 'Unprotect' : 'Protect theorem') + '</button>' : '') +
       (next?.start || old?.start ? '<button class="secondary" data-feedback aria-expanded="false">Leave feedback</button>' : '') +
       (login && next?.start && !next.axiom ? '<button class="secondary" data-ask aria-expanded="false">Ask Odin…</button>' : '') +
@@ -447,9 +448,9 @@
     if (find('[data-jump]')) find('[data-jump]').onclick = () => workbench().showSourceLines(next.start, next.end);
     const target = find('[data-set-goal]');
     if (target) target.onclick = ()=>{
-      if (research?.name === name && ['changed','reselect'].includes(research.state)) {
+      if (tracked && ['changed','reselect'].includes(tracked.state)) {
         target.textContent = 'Confirm new statement';
-        target.onclick = ()=>load('goal',name);
+        target.onclick = ()=>load('updateGoal',name);
       } else void load('goal',name);
     };
     if (protect) find('[data-pin]').onclick = () => load(pin ? 'unprotect' : 'protect', name);
@@ -599,7 +600,7 @@
       const consent = find('[data-share-lake]');
       send.disabled = refreshing || readingOdin || Boolean(consent && !find('[data-lake]').hidden && !consent.checked);
     }
-    for (const button of tab.querySelectorAll('[data-save],[data-pin],[data-mark],[data-set-goal],[data-clear-goal],[data-export-review],[data-next-proof]')) {
+    for (const button of tab.querySelectorAll('[data-save],[data-pin],[data-mark],[data-set-goal],[data-clear-goal],[data-export-review],[data-next-proof],[data-rg-action],[data-rg-write]')) {
       if (locked && !button.disabled) {
         button.disabled = true;
         button.dataset.proofLocked = '';
@@ -1100,10 +1101,13 @@
     }
   }
 
+  const goalActions = new Set(['goal','clearGoal','updateGoal','prioritizeGoal']);
+  const goalsView = window.glitnirGoals(tab, load, select, announcement);
+  let trackedGoals = new Map();
   let research, goalToken, writingGoal = false, refreshAfterGoal = false;
   function showResearch(goal) {
     research = goal;
-    if (!goal) { announcement.textContent = ''; return; }
+    if (!goal) { if (!goalsView.active()) announcement.textContent = ''; return; }
     const {name,state,next,other} = goal;
     const panel = document.createElement('section');
     const replayed = state === 'checked' || state === 'unverified';
@@ -1132,11 +1136,11 @@
       (available ? link(name) : '<code>'+esc(name)+'</code>') +
       '<p>' + (state === 'unverified' ? '<span class="goal-freshness">' + copy[state] + '</span>' : copy[state]) +
       esc(remaining) + '</p></div><div class="goal-actions">' + action +
-      '<button class="secondary" data-clear-goal>Clear goal</button></div>';
+      '<button class="secondary" data-clear-goal>Stop tracking</button></div>';
     find('.risk').after(panel);
     const message = heading + ' ' + name + '. ' + copy[state] + remaining;
-    if (announcement.textContent !== message) announcement.textContent = message;
-    panel.querySelector('[data-clear-goal]').onclick = ()=>load('clearGoal');
+    if (!goalsView.active() && announcement.textContent !== message) announcement.textContent = message;
+    panel.querySelector('[data-clear-goal]').onclick = ()=>load('clearGoal',name);
     const proceed = panel.querySelector('[data-next-proof]');
     if (proceed) proceed.onclick = ()=>{
       find('input').value = '';
@@ -1166,16 +1170,20 @@
     }
     const incomplete = coverage(data.current);
     const unchecked = [...after.claims.values()].filter(c => !c.axiom && (!c.status || historical(c))).length;
-    const goalCoversFreshness = data.goal?.state === 'unverified' &&
-      guards.size === 1 && guards.has(data.goal.name) && uncertain;
+    const goals = data.research?.goals ?? (data.goal ? [data.goal] : []);
+    trackedGoals = new Map(goals.map(item => [item.name,item]));
+    const goalCoversFreshness = goals[0]?.state === 'unverified' &&
+      guards.size === 1 && guards.has(goals[0].name) && uncertain;
     const unverified = !uncertain && [...after.claims.values()].some(c => c.current === null);
     const notes = [incomplete, unchecked && (unchecked === 1 ? '1 claim needs a recheck' : unchecked + ' claims need a recheck'),
       unverified && 'Some inputs unverified'].filter(Boolean);
     const showWarnings = warnings.length && !goalCoversFreshness;
     const showRisk = showWarnings || notes.length;
-    tab.innerHTML = '<div class="review-tools"><span class="muted">' + guards.size + ' protected' +
+    const restoreGoals = goalsView.capture();
+    tab.innerHTML = '<div class="review-body"><div class="review-tools"><span class="muted">' + guards.size + ' protected' +
       (data.previous ? ' · Baseline ' + esc(data.previous.source.sha256.slice(0,8)) : '') +
-      '</span><button class="secondary" data-odin-open>Open Odin</button>' +
+      '</span><button class="secondary" data-goals-open>Research goals</button>' +
+      '<button class="secondary" data-odin-open>Open Odin</button>' +
       '<details class="review-options"><summary>Review options</summary><div><button class="secondary" data-save>' +
       (data.previous ? 'Replace baseline' : 'Set baseline') + '</button></div></details></div>' +
       '<div class="risk' + (regression ? ' regression' : '') + '" role="status"' + (showRisk ? '' : ' hidden') + '>' +
@@ -1183,7 +1191,7 @@
         '</strong>' + warnings.map(w => '<div>' + w + '</div>').join('') : '') + (showWarnings && notes.length ? ' · ' : '') + esc(notes.join(' · ')) +
       '</div><details class="proof-queue"></details><div class="odin-run" role="region" aria-label="Odin run" aria-live="polite" hidden></div><div class="review-layout"><aside><input type="search" aria-label="Search all theorems" placeholder="Find a theorem">' +
       '<p class="progress-count muted"></p><div class="review-list"></div></aside><article>' +
-      '<p>Search for a theorem to protect its statement and monitor its assumptions.</p></article></div>';
+      '<p>Search for a theorem to protect its statement and monitor its assumptions.</p></article></div></div>';
     find('.proof-queue').open = Boolean(queueOpen);
     find('.review-options').open = Boolean(optionsOpen);
     hasRuns = Boolean(data.hasRuns);
@@ -1206,7 +1214,7 @@
       find('.review-options div').append(share);
     }
     goalToken = data.goalToken;
-    showResearch(data.goal);
+    showResearch(goals[0]);
     showSession(data);
     find('[data-save]').disabled = running;
     showOdin();
@@ -1226,6 +1234,7 @@
     }
     if (selected) showDetail(selected, selected === feedbackClaim);
     else showQueue();
+    goalsView.mount(data,model,restoreGoals,{coverage:incomplete,running,verdict,hasIdentity,extra,pinWarning});
   }
 
   async function load(action = 'read', name) {
@@ -1234,7 +1243,7 @@
       return;
     }
     if (proposal?.busy && action !== 'read') return;
-    writingGoal = action === 'goal' || action === 'clearGoal';
+    writingGoal = goalActions.has(action);
     const id = ++request;
     const focusedOption = () => ['.review-options summary','[data-save]','[data-export-review]']
       .find(selector=>document.activeElement === find(selector));
@@ -1348,19 +1357,20 @@
     } finally {
       clearTimeout(pending);
       if (id === request) progress.textContent = '';
-      if (action === 'goal' || action === 'clearGoal') {
+      if (goalActions.has(action)) {
         writingGoal = false;
         if (refreshAfterGoal && !dirty && !tab.hidden) {
           refreshAfterGoal = false;
           await load();
         }
-        find(action === 'goal' ? '[data-next-proof], [data-clear-goal]' : '[data-set-goal]')?.focus();
+        if (!goalsView.active()) find(action === 'goal' ? '[data-next-proof], [data-clear-goal]' : '[data-set-goal]')?.focus();
       }
       if (id === request) {
         refreshing = false;
         tab.removeAttribute('aria-busy');
         tab.inert = dirty;
         syncReviewControls();
+        if (!dirty && !tab.hidden) goalsView.restoreFocus();
       }
     }
   }

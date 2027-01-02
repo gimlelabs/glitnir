@@ -10476,3 +10476,106 @@ test('baseline comparison separates legacy, environment and display drift',async
     }
   } finally {w.close();}
 });
+
+test('Review tracks independent goals, investigates the recorded gap and follows live checks',async()=>{
+  const {researchOverview,updateGoals, researchGoal}=require('../../dist/research');
+  const current=projectNotebook();
+  const [user, gap]=current.project_claims;
+  for(const record of [user, gap])Object.assign(record,statementIdentity,{uses:[]});
+  current.preview.check={status:'checked_snapshot',source_sha256:current.sha256};
+  const baseline=structuredClone(current);
+  const w=await renderSnapshot(current),d=w.document;
+  try {
+    let goals=[researchGoal(current,user.name)];
+    const actions=[];
+    w.glitnirHost.reviewPoint=async(action,token,name)=>{
+      if(action!=='read'){
+        assert.equal(token,'selection');
+        actions.push(action);
+        goals=updateGoals(current,goals,action,name);
+      }
+      return {current,previous:{source:baseline},pins:[],goalToken:'selection',research:researchOverview(current,goals)};
+    };
+    const get=selector=>d.querySelector(selector);
+    const tick=()=>new Promise(r=>setTimeout(r,60));
+    const click=async selector=>{assert.ok(get(selector),selector);get(selector).click();await tick();};
+    await click('[data-mode=review]');
+    await click('[data-goals-open]');
+    await click('[data-rg-list=add]');
+    await click('[data-rg-pick="Demo.floor"]');
+    assert.deepEqual(goals.map(g=>g.name),[user.name,gap.name]);
+    await click('[data-rg-action=prioritizeGoal]');
+    assert.equal(goals[0].name,gap.name);
+    await click('[data-rg-goal="Demo.k_pos"]');
+    Object.assign(user,{uses:[{in_notebook:true,name:gap.name}],status:'admitted',axioms:[{name:'sorryAx'}]});
+    w.glitnirWorkbench.UI.data.project_claims[0].status='admitted';
+    w.glitnirWorkbench.renderReview(true);
+    await tick();
+    assert.match(get('.rg-trace').textContent,/Demo.k_pos.*Demo.floor/s);
+    assert.match(get('.rg-progress').textContent,/0 of 2/);
+    await click('[data-rg-list=affected]');
+    assert.match(get('.rg-picker').textContent,/Demo.k_pos/);
+    await click('[data-rg-pick="Demo.k_pos"]');
+    Object.assign(user,{uses:[],status:'checked',axioms:[],canonical_type_sha256:'e'.repeat(64)});
+    w.glitnirWorkbench.UI.data.project_claims[0].status='checked';
+    w.glitnirWorkbench.renderReview(true);
+    await tick();
+    assert.match(get('.rg-detail').textContent,/Statement changed/);
+    assert.match(get('.rg-progress').textContent,/0 of 2/);
+    await click('[data-rg-action=clearGoal]');
+    assert.deepEqual(actions,['goal','prioritizeGoal','clearGoal']);
+    assert.deepEqual(goals.map(g=>g.name),[gap.name]);
+    await click('[data-rg-back]');
+    assert.equal(get('.review-layout').closest('[hidden]'),null);
+  } finally {w.close();}
+});
+
+test('live goal updates preserve action identity, announce the selection and guard running checks',async()=>{
+  const {researchOverview,researchGoal}=require('../../dist/research');
+  const current=projectNotebook();
+  const [user,gap]=current.project_claims;
+  for (const c of [user,gap]) Object.assign(c,statementIdentity,{uses:[],current:null});
+  const goals=[researchGoal(current,gap.name),researchGoal(current,user.name)];
+  const w=await renderSnapshot(current),d=w.document;
+  try {
+    const get=selector=>d.querySelector(selector);
+    const tick=()=>new Promise(r=>setTimeout(r,60));
+    const refresh=async()=>{
+      w.glitnirWorkbench.UI.data.project_claims=structuredClone(current.project_claims);
+      w.glitnirWorkbench.UI.data.preview.check=current.preview.check;
+      w.glitnirWorkbench.renderReview(true);
+      await tick();
+    };
+    w.glitnirHost.reviewPoint=async()=>({current,pins:[goals[1]],research:researchOverview(current,goals)});
+    current.preview.check={status:'running',source_sha256:current.sha256};
+    get('[data-mode=review]').click();
+    await tick();
+    get('[data-goals-open]').click();
+    get('[data-rg-goal="Demo.k_pos"]').click();
+    assert.equal(get('[data-rg-action=save]').disabled,true);
+    assert.doesNotMatch(get('.rg-progress').textContent,/0 of 2/);
+    current.preview.check={status:'checked_snapshot',source_sha256:current.sha256};
+    await refresh();
+    assert.equal(get('[data-rg-action=save]').disabled,false);
+    assert.match(get('.rg-progress').textContent,/Saved.*1 of 2/);
+    assert.equal(get('.rg-detail .rg-tag').textContent,'Saved proof');
+    get('.rg-actions [data-rg-review]').focus();
+    Object.assign(gap,{status:'checked',axioms:[]});
+    await refresh();
+    assert.equal(d.activeElement.dataset.rgReview,user.name);
+    assert.match(get('.goal-announcement').textContent,/Demo.k_pos.*Saved proof.*unverified.*2 of 2/i);
+    Object.assign(gap,{status:'admitted',axioms:[{name:'sorryAx'}]});
+    Object.assign(user,{status:'admitted',axioms:[{name:'sorryAx'},{name:'unsafeAssumption'}],
+      uses:[{name:gap.name,in_notebook:true}],canonical_type_sha256:'e'.repeat(64)});
+    await refresh();
+    assert.match(get('.rg-detail').textContent,/Recorded statement changed/);
+    assert.match(get('.rg-detail').textContent,/unsafeAssumption/);
+    assert.match(get('.rg-trace').textContent,/Demo.floor/);
+    assert.match(get('.goal-announcement').textContent,/Demo.k_pos.*Statement changed/);
+    get('[data-rg-list=all]').click();
+    get('[data-rg-pick="Demo.k_pos"]').focus();
+    current.project_claims.shift();
+    await refresh();
+    assert.equal(d.activeElement,get('.rg-picker input'));
+  } finally {w.close();}
+});
