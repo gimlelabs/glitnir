@@ -14,7 +14,7 @@ import {setupAgent} from './agent-setup';
 import {sourceCell, sourceTactic, cellAtLine} from './navigation';
 import {validationCommand} from './validation-command';
 import {planSnapshot, planToken, proofPlan} from './proof-plan';
-import {loadGoals, ResearchGoal, researchOverview, updateGoals} from './research';
+import {goalGraph, loadGoals, ResearchGoal, researchOverview, updateGoals} from './research';
 import {markReviewed, ProtectedTheorem, ReviewMarks, ReviewPoint, reviewProgress, reviewSource, reviewTokens, updateProtection} from './review';
 import {forgetOdinKey, restoreGimle} from './odin-key';
 import {OdinKeyRejected, verificationPool} from './odin';
@@ -421,6 +421,9 @@ export function activate(context: vscode.ExtensionContext) {
       }).finally(() => { rechecking = false; });
     };
     const projectImpact = projectImpactSession(uri,currentPreview,requestRecheck);
+    const goalKey = 'research.v2.' + uri.toString();
+    const trackedGoals = () => loadGoals(context.workspaceState?.get<ResearchGoal[]>(goalKey),
+      context.workspaceState?.get<ResearchGoal>('research.v1.' + uri.toString()));
     const projectHealth = projectHealthSession(uri,currentPreview,requestRecheck,context.workspaceState);
     let reviewWritePending = false;
     panel.webview.onDidReceiveMessage(async message => {
@@ -542,9 +545,7 @@ export function activate(context: vscode.ExtensionContext) {
           const previous = stored?.source && stored.history ? {source: stored.source, history: stored.history} : undefined;
           const pinKey = 'protected.v1.' + uri.toString();
           const pins = context.workspaceState.get<ProtectedTheorem[]>(pinKey, []);
-          const goalKey = 'research.v2.' + uri.toString();
-          const goals = loadGoals(context.workspaceState.get<ResearchGoal[]>(goalKey),
-            context.workspaceState.get<ResearchGoal>('research.v1.' + uri.toString()));
+          const goals = trackedGoals();
           const {goalToken, comparisonId, token} = reviewTokens(current, previous, pins, goals);
           const progress = reviewProgress(current, stored?.marks ?? []);
           let json: object = {};
@@ -802,7 +803,11 @@ export function activate(context: vscode.ExtensionContext) {
             holder.can_stop = Boolean(preview.leanJob);
           }
         }
-        void panel.webview.postMessage({type: 'response', id: message.id, ...reply});
+        // Only the active local notebook receives workspace goals. Keep this
+        // metadata separate from the notebook that can be shared or exported.
+        const research = reply.status === 200 && message.path === '/api/notebook' &&
+          Array.isArray(reply.json?.project_claims) ? goalGraph(reply.json, trackedGoals()) : undefined;
+        void panel.webview.postMessage({type: 'response', id: message.id, ...reply, research});
       } catch (error) {
         void panel.webview.postMessage({type: 'response', id: message.id, status: 409, json: {error: String(error)}});
       }

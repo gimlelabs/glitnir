@@ -1067,6 +1067,23 @@ body:has(.map-screen){overflow:hidden}
 .graph-segments button{font-size:12px;padding:4px 12px;color:var(--muted);font-weight:550}
 .graph-segments button[aria-pressed=true]{color:var(--blue);border-color:var(--border);background:var(--paper);box-shadow:0 1px 3px var(--shadow);opacity:1}
 .graph-guide{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+.graph-goal-summary{display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap;font-size:12px;margin:0 0 12px}
+.graph-goal-summary select,.graph-goal-label{color:var(--violet);font-weight:600}
+.graph-goal-summary select{max-width:min(100%,320px);font-size:12px}
+.graph-goal-summary .secondary{margin-inline-start:auto}
+.graph-goal-summary .graph-gap-link,.proof-graph-detail .graph-goal-trace{color:var(--red);background:var(--red-soft);font-weight:600;white-space:normal;overflow-wrap:anywhere}
+.proof-graph-detail .graph-goal-trace{margin-block:4px 8px;font-size:12px}
+.graph-goal-label{font-size:12px;margin-block:6px}
+.proof-node.graph-tracked rect{stroke:var(--violet);stroke-dasharray:none;fill:var(--violet-soft)}
+.proof-node.graph-tracked .proof-node-meta{fill:var(--violet);font-weight:600}
+.proof-graph-view .proof-map .proof-node.graph-gap[data-kind=local] rect{stroke:var(--red);stroke-dasharray:none;fill:var(--red-soft)}
+.proof-node.graph-gap .proof-node-meta,.graph-gap .proof-node-status{fill:var(--red)}
+.proof-map .proof-edge.graph-gap-path{stroke:var(--red);stroke-width:2}
+.proof-map .proof-edge.folded{stroke-dasharray:4 3}
+.graph-fold{cursor:pointer}
+.graph-fold rect{stroke:var(--border);fill:var(--paper)}
+.graph-fold text{fill:var(--blue);font:600 11px var(--sans)}
+.graph-fold:is(:hover,:focus-visible) rect{fill:var(--blue-soft);stroke:var(--blue);stroke-width:2}
 .impact-summary .mono{color:var(--violet);font-weight:600}
 .impact-summary .graph-segments{background:none;border:none;padding:0}
 .impact-summary .graph-segments button{padding:4px 9px}

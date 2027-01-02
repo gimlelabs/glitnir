@@ -128,7 +128,9 @@
         return new Response(JSON.stringify({error: 'Save or revert unsaved Lean files first.'}), {status: 409});
       }
       const reply = await request(path, options);
-      return new Response(JSON.stringify(reply.json), {status: reply.status, headers: {'Content-Type': 'application/json'}});
+      const response = new Response(JSON.stringify(reply.json), {status: reply.status, headers: {'Content-Type': 'application/json'}});
+      response.research = reply.research;
+      return response;
     },
     async copyText(text) {
       const reply = await request('', {body: text}, 'clipboard');

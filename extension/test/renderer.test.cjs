@@ -10579,3 +10579,160 @@ test('live goal updates preserve action identity, announce the selection and gua
     assert.equal(d.activeElement,get('.rg-picker input'));
   } finally {w.close();}
 });
+
+test('Goals traces the hidden admission beyond the graph limit and unfolds a path in place', async () => {
+  const snapshot = projectNotebook();
+  const base = snapshot.project_claims[0], admitted = snapshot.project_claims[1];
+  snapshot.project_claims = Array.from({length:263}, (_,i) => ({
+    ...(i<23 ? base : admitted), name:'example_'+i, current:null,
+    uses:i===23 || !i ? [] : [{module:'Demo',name:'example_'+(i-1),in_notebook:true}],
+  }));
+  let research = {
+    goals:[{name:'example_24',state:'blocked'},{name:'example_256',state:'blocked'},{name:'example_2',state:'unverified'}],
+    gaps:[{name:'example_23', count:2}],
+    claims:snapshot.project_claims.map(({name},i)=>({name,kind:i<23?'checked':i===23?'gap':'blocked',
+      via:i>23?'example_'+(i-1):undefined})),
+  };
+  const w = await renderSnapshot(snapshot,{onNotebook:()=>({json:snapshot,research})});
+  const d = w.document;
+  const act = name=>d.querySelector('[data-act="'+name+'"]');
+  const node = i=>d.querySelector('.proof-node[data-graph-name="example_'+i+'"]');
+  try {
+    d.querySelector('[data-mode=graph]').click();
+    assert.ok(act('graph-goals'));
+    act('graph-goals').click();
+    assert.equal(act('graph-full').getAttribute('aria-pressed'),'false');
+    assert.match(d.querySelector('.graph-goal-summary').textContent,/example_23.*2 goals/);
+    assert.match(node(23).getAttribute('aria-label'), /Proof gap/);
+    assert.match(node(256).getAttribute('aria-label'), /Tracked goal/);
+    assert.equal(node(261),null);
+    assert.ok(d.querySelectorAll('.proof-node').length < 10);
+    assert.match(d.querySelector('.graph-fold').textContent, /231/);
+    d.querySelector('.graph-fold').dispatchEvent(new w.MouseEvent('click',{bubbles:true}));
+    assert.ok(node(23) && node(256) && node(140));
+    assert.equal(d.querySelector('#graph-detail h3').textContent,'example_140');
+    assert.match(d.querySelector('[data-relation=uses]').textContent,/example_139/);
+    assert.doesNotMatch(d.querySelector('[data-relation=uses]').textContent,/example_24/);
+    await w.glitnirPoll();
+    assert.ok(node(140));
+    d.querySelector('.graph-fold').dispatchEvent(new w.MouseEvent('click',{bubbles:true}));
+    assert.ok(node(140), 'each reveal preserves earlier milestones');
+    assert.equal(d.querySelectorAll('.graph-fold').length,3);
+    const picker = act('graph-goal-picker');
+    picker.value='example_256';
+    picker.dispatchEvent(new w.Event('change',{bubbles:true}));
+    assert.equal(node(2),null);
+    assert.match(d.querySelector('#graph-detail .graph-goal-trace').textContent,/example_23.*233 steps/);
+    assert.ok(node(23));
+    assert.equal(node(140),null);
+    act('graph-branches').click();
+    assert.ok(node(25) && node(23) && node(256));
+    assert.equal(node(1),null, 'only the other goal depends on this branch');
+    assert.equal(node(261),null);
+    assert.equal(d.querySelectorAll('.graph-fold').length,0);
+    assert.ok(d.querySelectorAll('.proof-node').length<=240);
+    const html = w.glitnirWorkbench.proofGraphHTML(w.glitnirWorkbench.UI.data,{staticPage:true});
+    assert.doesNotMatch(html,/graph-goal|Tracked goal|graph-fold/);
+    act('graph-focus').click();
+    assert.equal(act('graph-goals').getAttribute('aria-pressed'),'false');
+    act('graph-full').click();
+    act('graph-goals').click();
+    research = undefined;
+    await w.glitnirPoll();
+    assert.equal(act('graph-goals'),null);
+    assert.equal(act('graph-full').getAttribute('aria-pressed'),'true');
+  } finally {w.close();}
+});
+
+test('goal scope keeps alternate paths, reveals milestones and distinguishes unknown prerequisites', async () => {
+  const snapshot = projectNotebook();
+  const use = name=>({name,module:'Demo',in_notebook:true});
+  const rows = {A:[],B:[],C:[],M:['B'],G:['A','M'],H:['C','M'],D:['E'],E:[],unrelated:['D']};
+  const claims = Object.entries(rows).map(([name,deps])=>({...snapshot.project_claims[deps.length || name!=='D' ? 1 : 0],name,uses:deps.map(use)}));
+  snapshot.project_claims=claims;
+  let research={
+    goals:['G','H','D'].map(name=>({name,state:'blocked'})),
+    gaps:[{name:'B',count:2},{name:'A',count:1},{name:'C',count:1}],
+    claims:claims.map(({name})=>({name,kind:'ABC'.includes(name)?'gap':'GHM'.includes(name)?'blocked':'unknown',via:({M:'B',G:'A',H:'C'})[name]})),
+  };
+  const w = await renderSnapshot(snapshot,{onNotebook:()=>({json:snapshot,research})});
+  const d=w.document;
+  try {
+    d.querySelector('[data-mode=graph]').click();
+    d.querySelector('[data-act=graph-goals]').click();
+    assert.ok(d.querySelector('.proof-edge[data-from="local:B"][data-to="local:M"]'));
+    assert.equal(d.querySelectorAll('.proof-edge[data-from="local:M"]').length,2);
+    const gap=d.querySelector('.proof-node[data-graph-name=B]');
+    gap.focus();
+    await w.glitnirPoll();
+    assert.equal(d.activeElement.dataset.graphName,'B');
+    assert.match(d.querySelector('.proof-node[data-graph-name=D] .proof-node-meta').textContent,/Needs review/);
+    chooseClaim(d,'local:D');
+    assert.doesNotMatch(d.querySelector('[data-relation=usedBy]').textContent,/None recorded/);
+    research={goals:[{name:'gone',state:'missing'}],gaps:[],claims:[]};
+    await w.glitnirPoll();
+    assert.match(d.querySelector('#graph-view').textContent,/missing/i);
+    d.querySelector('[data-act=graph-full]').click();
+    assert.ok(d.querySelector('.proof-node[data-graph-name=D]'));
+  } finally {w.close();}
+});
+
+test('goal scope follows an explicitly expanded imported dependency without losing its module',async()=>{
+  const {main,linked}=notebooksWithUses();
+  linked.preview.linked.compared=true;
+  const research={goals:[{name:'Demo.floor',state:'blocked'}],gaps:[],
+    claims:main.project_claims.map(row=>({name:row.name,kind:'unknown'}))};
+  const w=await renderSnapshot(main,{onNotebook:()=>({json:main,research}),onLinked:()=>({json:linked})});
+  const d=w.document;
+  try {
+    d.querySelector('[data-mode=graph]').click();
+    d.querySelector('[data-act=graph-goals]').click();
+    chooseClaim(d,'local:Demo.floor');
+    d.querySelector('[data-relation=uses] [data-graph-id="import:ThreeState:settled"]').click();
+    d.querySelector('[data-act=graph-expand]').click();
+    await new Promise(resolve=>setTimeout(resolve,50));
+    chooseClaim(d,'import:ThreeState:first');
+    assert.equal(d.querySelector('.proof-node.chosen').dataset.graphId,'import:ThreeState:first');
+    assert.ok(d.querySelector('[data-act=graph-collapse]'));
+  } finally {w.close();}
+});
+
+test('goal scope reserves room for a shared gap even when goals outnumber drawing slots', async()=>{
+  const snapshot = projectNotebook();
+  const names = Array.from({length:242},(_,i)=>'t'+i);
+  const claims = ['gap', ...names].map(name=>({...snapshot.project_claims[1],name,
+    uses:name==='gap'?[]:[{module:'D',name:'gap',in_notebook:true}]}));
+  snapshot.project_claims=claims;
+  const research={goals:names.map(name=>({name,state:'blocked'})),
+    gaps:[{name:'gap',count:names.length}],claims:claims.map(({name})=>({name,kind:name==='gap'?'gap':'blocked'}))};
+  const w=await renderSnapshot(snapshot,{onNotebook:()=>({json:snapshot,research})});
+  const d=w.document;
+  try {
+    d.querySelector('[data-mode=graph]').click();
+    d.querySelector('[data-act=graph-goals]').click();
+    assert.ok(d.querySelector('.proof-node.graph-gap'));
+    assert.equal(d.querySelectorAll('.proof-node').length,240);
+    assert.ok(d.querySelector('.proof-edge.graph-gap-path'));
+    assert.match(d.querySelector('.graph-gap-link').textContent,/242 goals/);
+  } finally {w.close();}
+});
+
+test('goal scope keeps the dependency between two saved goals after a gap is fixed', async()=>{
+  const snapshot = projectNotebook();
+  const names = ['base','first','two','three','last'];
+  snapshot.project_claims=names.map((name,i)=>({...snapshot.project_claims[0],name,
+    uses:i?[{module:'Demo',name:names[i-1],in_notebook:true}]:[]}));
+  const research={goals:['first','last'].map(name=>({name,state:'unverified'})),
+    gaps:[],claims:names.map(name=>({name,kind:'checked'}))};
+  const w=await renderSnapshot(snapshot,{onNotebook:()=>({json:snapshot,research})});
+  const d=w.document;
+  try {
+    d.querySelector('[data-mode=graph]').click();
+    assert.equal(d.querySelector('[data-act=graph-goals]').getAttribute('aria-pressed'),'false');
+    d.querySelector('[data-act=graph-goals]').click();
+    assert.deepEqual([...d.querySelectorAll('.proof-node')].map(node=>node.dataset.graphName).sort(),['first','last']);
+    assert.ok(d.querySelector('.proof-edge.folded[data-from="local:first"][data-to="local:last"]'));
+    assert.equal(d.querySelector('.graph-gap-path,.graph-gap-link'),null);
+    assert.match(d.querySelector('.graph-fold').textContent,/2 claims/);
+  } finally {w.close();}
+});

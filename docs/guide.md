@@ -172,6 +172,17 @@ gap. Expand a long path to inspect individual claims. **View source** opens
 the corresponding lines. **Open in Review** lets you inspect the full change
 or protect the theorem.
 
+Choose **View in graph** to follow one goal, or **Explore → Claim graph →
+Goals** to see all tracked goals. The red link selects the recorded proof gap
+that blocks the most original goals in this notebook. Fixing it may still leave
+other gaps. Select a count on a dashed arrow to reveal the middle claim. Repeat
+to narrow a long path, or search for a particular lemma.
+
+**Show prerequisites** brings back checked branches. Select an imported
+claim and choose **Show dependencies** to inspect a linked notebook when its
+saved results are available. The graph uses saved checks. Opening a branch
+doesn't run Lean or change the notebook.
+
 **Saved proof** means Lean checked the proof but project inputs remain
 unverified. A proof of a changed statement can pass the kernel check and
 still fall outside the count of proofs matching your original goals.
