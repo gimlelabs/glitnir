@@ -33,10 +33,9 @@ claims after it, and 2 when checking is unavailable.
 The editor's **Check** additionally saves results to
 `<Notebook>.glitnir.json`.
 
-Remote compute and checked-source handoffs belong to optional execution
-providers. The private
-[Taskvalet integration](https://github.com/arnovich/glitnir-taskvalet)
-owns its operator commands and handoff documentation.
+Use [Ask Odin](https://github.com/gimlelabs/glitnir/blob/main/docs/guide.md#ask-odin-for-a-proof)
+in the editor to request a proof. Review the proposal and run a local check to
+establish its status in your saved notebook.
 
 See the [Glitnir README](https://github.com/gimlelabs/glitnir#readme) for
 installation and the notebook format, and

@@ -15,7 +15,7 @@ const LIMIT = 30;
 
 /** Bound subprocesses, discard inherited Git routing, and disable executable helpers. */
 export function gitRead(cwd: string, args: string[], executable = 'git'): Promise<string> {
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_') && !key.startsWith('GLITNIR_')));
   return new Promise((resolve, reject) => {
     execFile(executable, ['--no-pager', '--literal-pathspecs', '-c', 'core.fsmonitor=false', '-c', 'log.showSignature=false', ...args], {
       cwd, env: {...env, LC_ALL: 'C', GIT_NO_REPLACE_OBJECTS: '1', GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: ''},

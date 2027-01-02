@@ -56,7 +56,6 @@
     }
   });
   window.glitnirHost = {
-    integration(name, action) { vscode.postMessage({type: 'integration', name, action}); },
     readNotebookLayout(key) { return vscode.getState?.()?.notebookLayouts?.[key]; },
     saveNotebookLayout(key, value) {
       const state = vscode.getState?.() || {};
@@ -70,7 +69,6 @@
       return decodeURIComponent(document.querySelector('meta[name="atlas-position"]')?.content || '');
     },
     saveAtlasPosition(body) { vscode.postMessage({type: 'atlasPosition', body}); },
-    openNotebookRequest(id) { vscode.postMessage({type: 'openNotebookRequest', id}); },
     giveFeedback() { vscode.postMessage({type: 'giveFeedback'}); },
     async discussion(body) {
       const reply = await request('', {body}, 'claimDiscussion');

@@ -182,31 +182,12 @@ def test_lean_jobs_route_lists_and_stops_one_job(
     assert json.loads(_post(server, url, {"id": job["id"]})[1]) == {"cancelled": False}
 
 
-def test_research_endpoint_reads_one_claim_and_never_accepts_a_write(
-    server, service, monkeypatch
-) -> None:
-    monkeypatch.setattr(
-        service,
-        "investigation",
-        lambda claim: {"state": "ready", "claim": claim, "proof_authority": False},
-    )
-    response, body = _request(server, "GET", "/api/research?claim=energy_falls")
-    assert response.status == 200
-    assert json.loads(body) == {
-        "state": "ready",
-        "claim": "energy_falls",
-        "proof_authority": False,
-    }
-    for path in ("/api/research", "/api/research?claim=a&claim=b"):
+def test_retired_research_endpoint_is_unavailable(server) -> None:
+    """The preview cannot read or submit notebook research requests."""
+    for path in ("/api/research", "/api/research?claim=energy_falls"):
         response, _ = _request(server, "GET", path)
-        assert response.status == 400
-    response, _ = _request(
-        server,
-        "POST",
-        "/api/research",
-        "{}",
-        {"Content-Type": "application/json"},
-    )
+        assert response.status == 404
+    response, _ = _post(server, "/api/research", {})
     assert response.status == 404
 
 

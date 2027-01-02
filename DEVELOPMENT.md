@@ -22,7 +22,7 @@ The repository has three parts:
 
 - `backend/src/glitnir/lean/` elaborates and replays saved Lean code in a sandbox.
   `notebook/` reads the file and its saved records. `service/` runs checks and
-  serves previews. `providers/` defines optional checks, views and handoffs.
+  serves previews. `providers/` defines optional views, evidence and decision providers.
 - `backend/src/glitnir/preview/app/` is the renderer for the editor and HTML
   export. During compilation, `glitnir.preview.editor --export` copies it from
   the installed wheel to `dist/media` and records its identity. The extension
@@ -323,31 +323,36 @@ page = {
 Path("notebook.json").write_text(json.dumps(page))  # read by your renderer driver
 ```
 
-### Optional notebook handoffs
+### Optional execution backends
 
-`HandoffProvider` in `glitnir.providers.handoff` adds reviewed, non-proof notebook
-requests through the same `glitnir.providers` entry point. `prepare` may read
-capabilities, but must not mutate remote state. `submit` accepts the exact saved
-envelope and a transient credential; it must support idempotent recovery and
-must not launch agents. Neither method changes source or proof records. The
-companion editor extension owns the review/status panel, destination confirmation,
-private request journals and scoped secrets. An optional read-only `status` callback refreshes the
-returned request task; provider discovery advertises this capability. The webview
-receives only review fields and status, never credentials or API envelopes.
+Local checking is the default. In a trusted workspace an extension can call
+`registerIntegration` on the experimental editor API returned by `activate()`.
+API 2 accepts a provider name, an optional list of `GLITNIR_` environment
+variable names and an optional `environment(uri)` callback. Only an explicitly
+selected backend receives that callback. Registering or removing a backend
+closes existing previews so each server uses a single checker. Selecting an
+unavailable backend fails until the user installs it or selects `local`.
 
-Optional companions register through editor API 1, returned by `activate()`.
-`registerIntegration` adds local webview assets, backend environment selection,
-readiness notifications and request handlers. Registration or removal closes
-previews so a running backend never silently changes authority. Assets use the
-core webview nonce and explicit resource roots. Core-only builds never load
-companion assets. The generic Python handoff protocol remains in core; its
-provider-specific review and recovery UI lives in the companion.
+#### Migration from editor API 1
 
-An optional `launch_review` handoff callback advertises `supportsLaunchReview`.
-It receives a separately scoped credential and performs read-only preflight only;
-it must never admit work. The panel exposes fixed policy and readiness blockers,
-not API JSON. Executable launch and recovery require a separate reviewed
-capability rather than changing submission semantics.
+Use the built-in [Odin proof workflow](docs/guide.md#ask-odin-for-a-proof)
+for proof requests. The editor no longer shares extension storage, credentials,
+webview resources, job rows or message handlers with a companion. The Python
+handoff callbacks, external history reader and its HTTP route have also been
+removed. Disable API 1 companions and reset `glitnir.executionBackend` to
+`local` if the old backend is unavailable. Recover earlier requests with
+their original editor profile and matching extension and backend versions.
+Resolve pending requests there before starting another run. No requests
+or credentials migrate automatically.
+
+The editor integration version and the VSIX-to-backend protocol version are
+independent. Ordinary view, evidence and decision providers still register
+through `glitnir.providers`. Remove legacy handoff callbacks from mixed entry
+points. One invalid callback rejects that entire entry, while providers in
+other entries still load. Remote checkers register through `glitnir.execution`.
+Install execution-only packages separately in the selected Python environment.
+The editor's package installer and upgrade report cover `glitnir.providers`.
+Reviewing an Odin proposal requires local checking.
 
 ### Marketplace changelog
 

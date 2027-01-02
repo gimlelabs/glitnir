@@ -71,7 +71,6 @@ from glitnir.service.remote_results import (
     valid_editor_result,
     validated_result,
 )
-from glitnir.service.research import ResearchProvider, load_research
 from glitnir.service.runs import Candidate, DirectiveRuns
 from glitnir.service.views import ViewDrawing
 
@@ -181,12 +180,6 @@ class SourcePreviewService:
         self.path = path
         self._shared_providers = providers
         self.proof_steps = ProofSteps(path)
-        self._research_provider: ResearchProvider | None = None
-        self._research_error = ""
-        try:
-            self._research_provider = load_research()
-        except ValueError as error:
-            self._research_error = str(error)
         self._cancel = threading.Event()
         self._freshness = BackgroundFreshness()
         self._inspection_lock = threading.Lock()
@@ -627,42 +620,7 @@ class SourcePreviewService:
     def snapshot(self, *, background: bool = False) -> Snapshot:
         """Preserve all source, using prose cells only when parsing is lossless."""
         text = self._text()
-        snapshot = self._snapshot(text, self._fingerprint(text), background=background)
-        if self._research_error:
-            snapshot["research_error"] = self._research_error
-        elif self._research_provider is not None:
-            try:
-                snapshot["research"] = self._research_provider.links(
-                    self.path, text, snapshot["project_claims"]
-                )
-            except NotebookError as error:
-                snapshot["research_error"] = str(error)
-            except Exception:
-                # Optional reader failures must not hide the Lean notebook.
-                snapshot["research_error"] = "Research provider could not read links"
-        return snapshot
-
-    def investigation(self, claim: str) -> dict[str, Any]:
-        """Read one installed provider's linked history without changing it."""
-        provider = self._research_provider
-        if provider is None:
-            raise KeyError("No research provider is installed")
-        text = self._text()
-        snapshot = self._snapshot(text, self._fingerprint(text))
-        try:
-            links = provider.links(self.path, text, snapshot["project_claims"])
-        except (NotebookError, KeyError):
-            raise
-        except Exception:
-            raise ValueError("Research provider could not read links") from None
-        if claim not in links:
-            raise KeyError(f"claim {claim!r} has no research link")
-        try:
-            return provider.investigation(links[claim])
-        except (NotebookError, KeyError):
-            raise
-        except Exception:
-            raise ValueError("Research provider could not read investigation") from None
+        return self._snapshot(text, self._fingerprint(text), background=background)
 
     def _snapshot(
         self,

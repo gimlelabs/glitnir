@@ -48,7 +48,7 @@ test('a shared claim keeps notebook text inert and omits the editor bridge',()=>
   const {previewPage} = require('./webview-page.cjs');
   const {JSDOM} = require('jsdom');
   const body = {snapshot:{file:'</script><script>unexpected()</script>$&'}};
-  const page = previewPage(undefined,[],{body,index:0,revision:'f'.repeat(64),base:'https://app.gimlelabs.com'});
+  const page = previewPage(undefined,{body,index:0,revision:'f'.repeat(64),base:'https://app.gimlelabs.com'});
   const {window} = new JSDOM(page);
   try {
     const doc = window.document;
