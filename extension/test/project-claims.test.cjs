@@ -192,7 +192,7 @@ test('project health separates stale claims, stopped checks and files without re
 });
 
 test('project health opens unrecorded sources by current preview ID only', async t => {
-  const {root} = await project(t);
+  const {root,save} = await project(t);
   const file = path.join(root,'Main.lean');
   await fs.writeFile(file,'');
   const uri = {scheme:'file',fsPath:file};
@@ -203,6 +203,8 @@ test('project health opens unrecorded sources by current preview ID only', async
     workspace:{isTrusted:true, getWorkspaceFolder:()=>attached ? {uri:{scheme:'file',fsPath:root}} : undefined},
     window:{withProgress:(_,fn)=>fn({},{}),showTextDocument:async target=>calls.push(target.fsPath)},
   };
+  const opened=[];
+  fake.commands={executeCommand:async(command,uri)=>opened.push([command,uri.fsPath])};
   const Module = require('node:module');
   const original = Module._load;
   const key = require.resolve('../../dist/project-search');
@@ -214,6 +216,12 @@ test('project health opens unrecorded sources by current preview ID only', async
   try { session = require(key).projectHealthSession(uri,()=>true,(_,plan)=>plans.push(plan)); }
   finally { Module._load=original; if (cached) require.cache[key]=cached; else delete require.cache[key]; }
   const first = await session({action:'scan'});
+  const map=await session({action:'overview'});
+  assert.equal(map.active,'Main.lean');
+  await assert.rejects(session({action:'preview',token:first.token,id:0}));
+  await session({action:'preview',token:map.token,id:0});
+  assert.deepEqual(opened,[['glitnir.openPreview',path.join(await fs.realpath(root),'Main.lean')]]);
+  await assert.rejects(session({action:'preview',token:map.token,id:1}));
   assert.equal(first.rows[0].state,'missing');
   const action = {action:'open',token:first.token,id:0};
   await session(action);
@@ -224,12 +232,21 @@ test('project health opens unrecorded sources by current preview ID only', async
   const second = await session({action:'scan'});
   await assert.rejects(session(action));
   action.token = second.token;
+  const ref = {module:'Base',name:'helper',in_notebook:false};
+  await save('Base',[{name:'helper'}]);
+  await save('Result',[{name:'first',uses:[ref]},{name:'second',uses:[ref]}]);
+  const next = await session({action:'overview'});
+  assert.deepEqual(next.links.map(pair=>pair.map(id=>next.rows[id].file)),[['Base.lean','Result.lean']]);
+  await assert.rejects(session({action:'preview',token:map.token,id:0}));
+  const preview = {action:'preview',token:next.token,id:next.rows.findIndex(row=>row.file==='Main.lean')};
   attached = false;
   await assert.rejects(session(action));
+  await assert.rejects(session(preview));
   attached = true;
   await fs.rename(file,file+'.bak');
   await fs.symlink(file+'.bak',file);
   await assert.rejects(session(action));
+  await assert.rejects(session(preview));
   assert.deepEqual(calls,[path.join(await fs.realpath(root),'Main.lean')]);
 });
 

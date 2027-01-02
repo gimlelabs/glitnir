@@ -377,5 +377,19 @@
     }
   }
 
-  Object.assign(workbench, {renderSource, sourceViewHTML});
+  // Use the source reader's comment and string masks even in a short proof excerpt.
+  function proofLineHTML(entries) {
+    const text = entries.map(([,line]) => line).join('\n');
+    const mask = new Uint8Array(text.length);
+    presentationCode(text,mask);
+    let offset = 0;
+    const model = {names:new Map()};
+    return entries.map(([,line]) => {
+      const html = codeHTML({line,mask:mask.subarray(offset,offset+line.length)},model,false,false);
+      offset += line.length + 1;
+      return html;
+    });
+  }
+
+  Object.assign(workbench, {proofLineHTML, renderSource, sourceViewHTML});
 })();

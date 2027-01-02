@@ -154,6 +154,7 @@ export function projectImpactSession(uri: vscode.Uri, current: () => boolean,
 export function projectHealthSession(uri: vscode.Uri, current: () => boolean,
   recheck:(root:string,plan:RecheckPlan)=>void, state:vscode.Memento) {
   let report: {token:string; root:string; files:string[]} | undefined;
+  let overview: typeof report;
   let busy = false;
   async function run(work:()=>Promise<void>) {
     if (busy) {
@@ -179,9 +180,10 @@ export function projectHealthSession(uri: vscode.Uri, current: () => boolean,
       });
       return null;
     }
-    if (body?.action === 'open' || body?.action === 'recheck') {
+    if (body?.action === 'open' || body?.action === 'recheck' || body?.action === 'preview') {
       if (busy) throw new Error('Another project action is in progress.');
-      const shown = report;
+      const preview = body.action === 'preview';
+      const shown = preview ? overview : report;
       const id = body.id;
       if (!shown || body.token !== shown.token || typeof id !== 'number' || !Number.isSafeInteger(id) ||
           !shown.files[id]) throw new Error('Refresh project health to open this file.');
@@ -189,7 +191,13 @@ export function projectHealthSession(uri: vscode.Uri, current: () => boolean,
       const valid = await realpath(file).then(resolved => resolved === file, () => false);
       if (!valid || !await lstat(file).then(info => info.isFile(), () => false) ||
           await workspaceRoot(vscode.Uri.file(file)) !== shown.root || await workspaceRoot(uri) !== shown.root ||
-          !current() || shown !== report) throw new Error('Project changed. Refresh project health.');
+          !current() || !vscode.workspace.isTrusted || shown !== (preview ? overview : report)) {
+        throw new Error('Project changed. Refresh the project view.');
+      }
+      if (preview) {
+        await vscode.commands.executeCommand('glitnir.openPreview',vscode.Uri.file(file));
+        return null;
+      }
       if (body.action === 'recheck') {
         const source = (await readSaved(file)).toString('utf8').replace(/\r\n/g,'\n');
         const digest = createHash('sha256').update(source).digest('hex');
@@ -198,13 +206,33 @@ export function projectHealthSession(uri: vscode.Uri, current: () => boolean,
       } else await vscode.window.showTextDocument(vscode.Uri.file(file), {preview:true});
       return null;
     }
-    if (body?.action !== 'scan' || busy) throw new Error('Project scan unavailable.');
+    if (!['scan','overview'].includes(body?.action ?? '') || busy) throw new Error('Project scan unavailable.');
     busy = true;
     try {
       const project = await loadProject(uri, 'health');
-      if (!project || !current() || await workspaceRoot(uri) !== project.root) return null;
+      if (!project || await workspaceRoot(uri) !== project.root || !current() || !vscode.workspace.isTrusted) return null;
       const rows = healthRows(project.index);
-      report = {token:randomUUID(),root:project.root,files:rows.map(row=>row.file)};
+      const snapshot = {token:randomUUID(),root:project.root,files:rows.map(row=>row.file)};
+      if (body.action === 'overview') {
+        // Keep Health actions valid when the user explores a project in another tab.
+        const active = path.relative(project.root,await realpath(uri.fsPath)).split(path.sep).join('/');
+        overview = snapshot;
+        const ids = new Map(snapshot.files.map((file,id)=>[file,id]));
+        const links = new Map<string,[number,number]>();
+        let partial = project.index.partial || project.index.limited;
+        outer: for (const [dependency,users] of project.index.users) {
+          const from = ids.get(dependency.file);
+          for (const user of users) {
+            const to = ids.get(user.file);
+            if (from === undefined || to === undefined || from === to) continue;
+            if (links.size >= 500) { partial = true; break outer; }
+            links.set(from + '-' + to, [from,to]);
+          }
+        }
+        return {token:snapshot.token, rows, partial, links:[...links.values()],
+          active:ids.has(active) ? active : null, name:path.basename(project.root)};
+      }
+      report = snapshot;
       return {token:report.token, rows, limited:project.index.limited};
     } finally { busy = false; }
   };

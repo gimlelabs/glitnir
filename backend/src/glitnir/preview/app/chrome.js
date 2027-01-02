@@ -882,7 +882,7 @@
       control?.focus({preventScroll: true});
       if (atlasFocus.search && control) control.setSelectionRange(...atlasFocus.selection);
     }
-    if (graphFocus && UI.mode === 'graph') {
+    if (graphFocus && UI.mode === 'graph' && !activeGraphControl.closest('.overview-map')) {
       const control = [...$('graph-view').querySelectorAll('[data-act]')].find(el => !!el.closest('.claim-directory') === graphFocus.directory && el.dataset.act === graphFocus.act && el.dataset.graphId === graphFocus.graphId && el.dataset.graphDetail === graphFocus.graphDetail && el.dataset.id === graphFocus.id &&
         el.closest('[data-relation]')?.dataset.relation === graphRelation && (graphFocus.act !== 'derivation-step' || el.value === graphFocus.value));
       const cancel = UI.exploreDerivation && graphFocus.act === 'goal' ? $('proof-run-activity').querySelector('[data-act="goal-cancel"]') : null;
@@ -1245,6 +1245,10 @@
     if (b.closest('.proof-section > summary')) e.preventDefault();
     const id = b.dataset.id;
     if ((workbench.inspectorExtensions || []).some(extension => extension.action?.(b))) return;
+    if (b.dataset.act === 'graph-overview' || b.dataset.act?.startsWith('overview-')) {
+      void workbench.overviewAction(b);
+      return;
+    }
     switch (b.dataset.act) {
       case 'notebook-request': if (HOST?.openNotebookRequest) HOST.openNotebookRequest(b.dataset.id); break;
       case 'lean-jobs': if (HOST?.listLeanJobs) toggleLeanJobs($('lean-jobs-drawer').hidden); break;
@@ -1341,6 +1345,11 @@
       case 'graph-expand': void expandGraph(); break;
       case 'graph-collapse': collapseGraph(b.dataset.id); break;
       case 'graph-select': {
+        if (UI.overview && b.dataset.graphId.startsWith('local:')) {
+          void workbench.overviewAction(b);
+          break;
+        }
+        UI.overview = null;
         if (b.dataset.graphDetail === 'fold') workbench.revealGoalStep(b.dataset.graphId);
         if (b.closest('.graph-search')?.contains(document.activeElement)) document.activeElement.blur();
         chooseGraphClaim(b.dataset.graphId);
@@ -1378,6 +1387,7 @@
       case 'graph-focus':
       case 'graph-branches':
       case 'graph-full':
+        UI.overview = null;
         workbench.leaveImpact(true);
         workbench.resetGoalSteps();
         UI.graphGoals = b.dataset.act === 'graph-branches';
@@ -1435,6 +1445,9 @@
     const picker = e.target.closest('[data-act="graph-detail-picker"], [data-act="derivation-claim"]');
     if (!picker) return;
     if (picker.dataset.act === 'graph-detail-picker') { chooseGraphClaim(picker.value); return; }
+    if (UI.overview && picker.value) {
+      Object.assign(UI.overview,{name:picker.value,project:false,step:null});
+    }
     UI.graphSelected = `local:${picker.value}`;
     render();
   });
