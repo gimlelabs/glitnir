@@ -11,6 +11,7 @@ from pathlib import Path
 
 GOAL_DEADLINE: ContextVar[float | None] = ContextVar("goal_deadline", default=None)
 MEMORY_BYTES = 8 * 1024**3
+SNAPSHOT_BYTES = 4 * 1024**3
 
 
 class ResourceLimit(ValueError):
