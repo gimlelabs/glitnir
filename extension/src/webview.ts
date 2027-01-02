@@ -29,7 +29,7 @@ export function previewHtml(webview: vscode.Webview, media: vscode.Uri, atlasPos
     return html.replace('</head>',()=>meta+`<link rel="stylesheet" href="${resource('reader.css')}"></head>`)
       .replace('<!-- host scripts -->',()=>`<script type="application/json" id="revision" nonce="${nonce}">${data}</script>`+script('reader.js'));
   }
-  html = html.replace('<!-- host scripts -->', script('bridge.js') + script('review.js') + script('review-tab.js'));
+  html = html.replace('<!-- host scripts -->', script('bridge.js') + script('review.js') + script('research-goals.js') + script('review-tab.js'));
   html = html.replace('</body>', script('activity.js') + script('discussion.js') + '</body>');
   if (starter) {
     const hash = createHash('sha256').update(readFileSync(vscode.Uri.joinPath(media, 'OddSum.lean').fsPath)).digest('hex');
@@ -39,7 +39,7 @@ export function previewHtml(webview: vscode.Webview, media: vscode.Uri, atlasPos
   if (atlasPosition) {
     html = html.replace('</head>', () => `<meta name="atlas-position" content="${encodeURIComponent(atlasPosition)}"></head>`);
   }
-  html = html.replace('</head>', `<link rel="stylesheet" href="${resource('preview.css')}"></head>`);
+  html = html.replace('</head>', `<link rel="stylesheet" href="${resource('preview.css')}"><link rel="stylesheet" href="${resource('research-goals.css')}"></head>`);
   html = html.replace('<body>', '<body class="glitnir-preview"><div id="editor-state" role="status" hidden></div>');
   html = html.replace('<details id="notebook-view-options"', `<button id="open-source" class="secondary" type="button" title="Edit the selected section in the VS Code source editor">Edit in VS Code <svg class="ic" aria-hidden="true" viewBox="0 0 24 24"><path d="M14 3h7v7M21 3l-10 10M10 3H3v18h18v-7"/></svg></button>
       <button id="next-unresolved" class="secondary" type="button" hidden>Next unresolved <span aria-hidden="true">↓</span></button>

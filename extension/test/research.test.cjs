@@ -122,3 +122,68 @@ test('legacy and incomplete identities cannot silently become the current select
   assert.throws(()=>updateProtection(current,[],'protect',name));
   assert.throws(()=>researchGoal(current,name));
 });
+
+const {loadGoals, updateGoals, researchOverview} = require('../../dist/research');
+
+test('goal collections migrate once, persist order and cannot silently switch statements', () => {
+  const legacy = {name:'middle'};
+  const saved = loadGoals(undefined,legacy);
+  assert.deepEqual(saved,[legacy]);
+  const both = updateGoals(source,saved,'goal','goal');
+  assert.deepEqual(both,[legacy,goal]);
+  assert.throws(()=>updateGoals(source,both,'goal','middle'));
+  assert.throws(()=>updateGoals(source,both,'clearGoal','absent'));
+  const ordered = updateGoals(source,both,'prioritizeGoal','goal');
+  assert.deepEqual(ordered,[goal,legacy]);
+  assert.notEqual(reviewTokens(source,undefined,[],both).goalToken,reviewTokens(source,undefined,[],ordered).goalToken);
+  assert.notEqual(reviewTokens(source,undefined,[],both).goalToken,reviewTokens(source,undefined,[goal],both).goalToken);
+  const updated = updateGoals(source,ordered,'updateGoal','middle');
+  assert.deepEqual(updated,[goal,{...identity,name:'middle'}]);
+  const cleared = updateGoals(source,updateGoals(source,updated,'clearGoal','middle'),'clearGoal','goal');
+  assert.deepEqual(loadGoals(cleared,legacy),[]);
+  assert.deepEqual(saved,[legacy]);
+});
+
+test('one hidden admission has one root and 233 blocked claims even without verified Lake inputs', () => {
+  const s = structuredClone(source);
+  const claims = Array.from({length:263}, (_,i)=>row(String(i),i ? [String(i-1)] : []));
+  s.project_claims=claims;
+  for (const [i,c] of claims.entries()) {
+    c.current=null;
+    if (i<29) Object.assign(c,{status:'checked',axioms:[]});
+  }
+  const goals = [0,1,30,262].map(i=>researchGoal(s,String(i)));
+  claims[1].canonical_type_sha256='5'.repeat(64);
+  const report=researchOverview(s,goals);
+  assert.deepEqual(report.goals.map(g=>g.state), ['unverified','changed','blocked','blocked']);
+  assert.equal(report.claims.filter(c=>c.kind==='checked').length,29);
+  assert.deepEqual(report.claims.filter(c=>c.kind==='gap').map(c=>c.name),['29']);
+  assert.equal(report.claims.filter(c=>c.kind==='blocked').length,233);
+  for (let i=262;i>29;i--) assert.equal(report.claims[i].via,String(i-1));
+  assert.equal(report.goals[3].next,undefined,'an investigative path must not confer readiness');
+  claims[1].canonical_type_sha256=identity.canonical_type_sha256;
+  for(const c of claims) Object.assign(c,{status:'checked',axioms:[]});
+  assert.ok(researchOverview(s,goals).goals.every(g=>g.state==='unverified'));
+  claims[15].not_rechecked=true;
+  assert.equal(researchOverview(s,goals).goals[3].state,'blocked');
+});
+
+test('local traces distinguish competing roots, imported admissions and incomplete evidence',()=>{
+  const s=structuredClone(source);
+  s.project_claims.push(row('both',['middle','independent']));
+  const report=researchOverview(s,[goal]);
+  assert.equal(report.claims.at(-1).via,'independent');
+  for(const edit of [
+    {uses:[{name:'goal',in_notebook:true}]}, {uses_truncated:true}, {uses:undefined},
+    {uses:[{name:'missing',in_notebook:true}]}, {uses:[{name:'X',in_notebook:false}]},
+    {current:false}, {not_rechecked:true}, {axioms:[]},
+  ]){
+    const changed=structuredClone(s);
+    Object.assign(changed.project_claims[1],edit);
+    const result=researchOverview(changed,[goal]);
+    assert.equal(result.claims[3].via,undefined);
+    assert.notEqual(result.claims[3].kind,'gap');
+  }
+  s.project_claims.push(row('goal'));
+  assert.ok(researchOverview(s,[goal]).claims.every(c=>c.kind==='unknown'));
+});

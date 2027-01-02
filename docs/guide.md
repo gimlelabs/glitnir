@@ -161,9 +161,20 @@ the file to remove the report.
 
 ## Follow a research goal
 
-After checking, select a theorem in **Review** and choose **Set as goal**.
-**Work on** opens the next unfinished prerequisite. To guard the statement,
-choose **Protect theorem** separately. Open **Proof queue** to resume a run.
+Run **Check**, then open **Review → Research goals → Add goal**. Search by
+theorem name or line number. Glitnir remembers your list for this notebook
+in the VS Code workspace. **Move to top** chooses the goal shown in Review.
+**Stop tracking** leaves theorem protection in place.
+
+Choose **Set baseline** before editing to see source differences. After the
+next **Check**, select a blocked goal to follow the dependency path to a proof
+gap. Expand a long path to inspect individual claims. **View source** opens
+the corresponding lines. **Open in Review** lets you inspect the full change
+or protect the theorem.
+
+**Saved proof** means Lean checked the proof but project inputs remain
+unverified. A proof of a changed statement can pass the kernel check and
+still fall outside the count of proofs matching your original goals.
 
 **Goal checked** means the saved check covers this theorem and its prerequisites,
 and Glitnir found matching project inputs, theorem name and elaborated type.

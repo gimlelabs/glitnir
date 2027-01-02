@@ -14,7 +14,7 @@ import {setupAgent} from './agent-setup';
 import {sourceCell, sourceTactic, cellAtLine} from './navigation';
 import {validationCommand} from './validation-command';
 import {planSnapshot, planToken, proofPlan} from './proof-plan';
-import {ResearchGoal, researchGoal, researchNext} from './research';
+import {loadGoals, ResearchGoal, researchOverview, updateGoals} from './research';
 import {markReviewed, ProtectedTheorem, ReviewMarks, ReviewPoint, reviewProgress, reviewSource, reviewTokens, updateProtection} from './review';
 import {forgetOdinKey, restoreGimle} from './odin-key';
 import {OdinKeyRejected, verificationPool} from './odin';
@@ -542,17 +542,20 @@ export function activate(context: vscode.ExtensionContext) {
           const previous = stored?.source && stored.history ? {source: stored.source, history: stored.history} : undefined;
           const pinKey = 'protected.v1.' + uri.toString();
           const pins = context.workspaceState.get<ProtectedTheorem[]>(pinKey, []);
-          const goalKey = 'research.v1.' + uri.toString();
-          const focus = context.workspaceState.get<ResearchGoal>(goalKey);
-          const {goalToken, comparisonId, token} = reviewTokens(current, previous, pins, focus);
+          const goalKey = 'research.v2.' + uri.toString();
+          const goals = loadGoals(context.workspaceState.get<ResearchGoal[]>(goalKey),
+            context.workspaceState.get<ResearchGoal>('research.v1.' + uri.toString()));
+          const {goalToken, comparisonId, token} = reviewTokens(current, previous, pins, goals);
           const progress = reviewProgress(current, stored?.marks ?? []);
           let json: object = {};
           if (action === 'read') {
             const session = previous && await readSession(key, previous.source.sha256, current.sha256, previous.history[0]?.at);
-            json = {current, previous, token, pins, goalToken, goal:focus && researchNext(current,focus), plan:proofPlan(current), planToken:planToken(current), hasRuns:history.available, comparisonId, reviewed: progress.names, session};
-          } else if (action === 'goal' || action === 'clearGoal') {
+            const plan = proofPlan(current);
+            const research = researchOverview(current, goals, plan);
+            json = {current, previous, token, pins, goalToken, research, plan, planToken:planToken(current), hasRuns:history.available, comparisonId, reviewed: progress.names, session};
+          } else if (action === 'goal' || action === 'updateGoal' || action === 'prioritizeGoal' || action === 'clearGoal') {
             if (goalToken !== message.body.token) throw new Error('Review changed. Refresh before updating your research goal.');
-            await context.workspaceState.update(goalKey,action === 'goal' ? researchGoal(current,message.body.name) : undefined);
+            await context.workspaceState.update(goalKey, updateGoals(current, goals, action, message.body.name));
           } else if (action === 'mark' || action === 'unmark') {
             if (token !== message.body.token) throw new Error('Comparison changed. Refresh Review before marking this item.');
             const marks = progress.update(action, message.body.name);
@@ -563,6 +566,7 @@ export function activate(context: vscode.ExtensionContext) {
             await context.workspaceState.update(pinKey, updateProtection(current, pins, action, message.body.name));
           } else if (action === 'save' || action === 'clear') {
             if (token !== message.body.token) throw new Error('Notebook or review point changed. Reopen Changes before confirming.');
+            if (action === 'save' && current.preview?.check?.status === 'running') throw new Error('Wait for Check to finish before setting a baseline.');
             const point = action === 'save' ? markReviewed(current, previous) : undefined;
             await context.workspaceState.update(storageKey, point);
           } else throw new Error('Unknown review action.');

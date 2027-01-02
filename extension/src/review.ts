@@ -74,10 +74,10 @@ export function statementIdentity(source: ReviewSource, name: unknown): Protecte
 
 /** Actions bind the entire displayed observation, including freshness and saved selections. */
 export function reviewTokens(current: ReviewSource, previous: ReviewPoint | undefined,
-  pins: ProtectedTheorem[], focus: ProtectedTheorem | undefined) {
+  pins: ProtectedTheorem[], goals: ProtectedTheorem[] = []) {
   const digest = (items: unknown[]) => createHash('sha256').update(JSON.stringify(items)).digest('hex');
   const comparisonId = digest([current, previous?.history]);
-  return {comparisonId, token: digest([comparisonId, pins, focus]), goalToken: digest(['goal', comparisonId, focus])};
+  return {comparisonId, token: digest([comparisonId, pins, goals]), goalToken: digest(['goal', comparisonId, pins, goals])};
 }
 
 export function updateProtection(source: ReviewSource, pins: ProtectedTheorem[],
