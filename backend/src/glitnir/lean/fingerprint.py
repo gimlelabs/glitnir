@@ -355,9 +355,7 @@ def git_state(
     if deadline is None:
         deadline = _clock() + FINGERPRINT_SECONDS
     env = {
-        k: v
-        for k, v in os.environ.items()
-        if not k.startswith("GIT_") and k != "GLITNIR_TASKVALET_TOKEN"
+        k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "GLITNIR_"))
     }
     env.update({"GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"})
     reasons: list[str] = []

@@ -293,6 +293,30 @@ def test_notebook_text_does_not_change_the_fingerprint(tmp_path):
     assert first["sha256"] == second["sha256"]
 
 
+def test_git_state_keeps_editor_and_provider_variables_out_of_git(
+    tmp_path, monkeypatch
+):
+    """Dependency inspection never needs a provider's or server's credentials."""
+    monkeypatch.setenv("GLITNIR_SERVER_TOKEN", "server")
+    monkeypatch.setenv("GLITNIR_EXAMPLE_TOKEN", "provider")
+    monkeypatch.setenv("GIT_DIR", "unrelated")
+    calls = []
+
+    def inspect(command, directory, env, timeout, cancel):
+        calls.append(env)
+        return subprocess.CompletedProcess(
+            command, 0, "abc" if "rev-parse" in command else ""
+        )
+
+    monkeypatch.setattr("glitnir.lean.fingerprint._git_run", inspect)
+    git_state(tmp_path, "abc")
+    assert len(calls) == 2
+    for env in calls:
+        assert not any(key.startswith("GLITNIR_") for key in env)
+        assert "GIT_DIR" not in env
+        assert env["GIT_TERMINAL_PROMPT"] == "0"
+
+
 def test_git_state_reports_head_and_cleanliness(tmp_path):
     env = {
         **os.environ,

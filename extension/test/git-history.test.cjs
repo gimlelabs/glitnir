@@ -4,7 +4,7 @@ const {mkdtempSync, writeFileSync, readFileSync, mkdirSync, rmSync, existsSync, 
 const {tmpdir} = require('node:os');
 const path = require('node:path');
 const {test} = require('node:test');
-const {GitHistory} = require('../../dist/git-history');
+const {GitHistory, gitRead} = require('../../dist/git-history');
 
 function fixture(t, repository = true) {
   const root = mkdtempSync(path.join(tmpdir(), 'glitnir-history-'));
@@ -24,6 +24,17 @@ function fixture(t, repository = true) {
   writeFileSync(file, 'theorem first : True := by trivial\n');
   return {root, file, git, commit(message = 'First theorem') { git('add', '--', '.'); git('commit', '-qm', message); return git('rev-parse', 'HEAD'); }};
 }
+
+test('Git history does not inherit editor or execution tokens', async t => {
+  const {root} = fixture(t, false);
+  const executable = path.join(root, 'git-probe');
+  writeFileSync(executable, '#!/bin/sh\ntest -z "${GLITNIR_EXAMPLE_TOKEN+x}" && test -z "${GLITNIR_SERVER_TOKEN+x}"\n', {mode: 0o700});
+  const prior = process.env;
+  try {
+    process.env = {...prior, GLITNIR_EXAMPLE_TOKEN: 'example', GLITNIR_SERVER_TOKEN: 'server'};
+    await gitRead(root, [], executable);
+  } finally { process.env = prior; }
+});
 
 test('loose files, missing Git, untracked files and unborn branches have distinct states', async t => {
   const loose = fixture(t, false);

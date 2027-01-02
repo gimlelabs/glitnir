@@ -82,15 +82,6 @@ test('the webview rewrites every local tag and inserts the host scripts first', 
   } finally { window.close(); }
 });
 
-test('optional integration scripts share the nonce and load after the workbench', () => {
-  const html = previewPage(media, [{name: 'example', resources: {fsPath: '/private/example'}, scripts: ['example.js'], styles: ['example.css']}]);
-  const {window} = new JSDOM(html);
-  try {
-    const scripts = [...window.document.scripts];
-    const names = scripts.map(script => path.basename(script.src));
-    assert.ok(names.indexOf('example.js') > names.indexOf('workbench.js'));
-    assert.ok(names.indexOf('example.js') < names.indexOf('inspector.js'));
-    assert.equal(new Set(scripts.map(script => script.nonce)).size, 1);
-    assert.ok(window.document.querySelector('link[href$="example.css"]'));
-  } finally { window.close(); }
+test('preview has no script insertion point for external request panels', () => {
+  assert.ok(!readFileSync(path.join(media, 'index.html'), 'utf8').includes('<!-- extension scripts -->'));
 });
