@@ -1126,8 +1126,9 @@
     const local = !staticPage && node.kind === 'local';
     const goal = goalLabel(model.goals, node);
     const withSteps = local && node.hasProofSteps && !linkedPath();
-    const steps = withSteps && HOST?.capabilities?.recording !== false
-      ? `<button type="button" class="primary" data-act="graph-proof-steps">${icon('branch')}View proof steps</button>` : '';
+    const inline = UI.overview && recorded();
+    const steps = withSteps && HOST?.capabilities?.recording !== false && (!inline || HOST?.recordedTrace?.(UI.data.sha256,node.name))
+      ? `<button type="button" class="primary" data-act="graph-proof-steps">${icon('branch')}${inline ? 'Open Derivation' : 'View proof steps'}</button>` : '';
     const actions = expand + steps + action + (withSteps ? explanationLink(node) : '');
     const verification = local ? localVerification(node) : graphStatusHTML(node, staticPage);
     let uses = relationList(node, model, 'uses', staticPage);

@@ -194,13 +194,19 @@
 
   // Source declarations are navigation targets, independently of saved results.
   const sourceRangesByCells = new WeakMap();
-  function sourceClaimRanges(cells) {
+  function sourceClaimRanges(cells, uniqueOnly = false) {
     const cached = sourceRangesByCells.get(cells);
-    if (cached) return cached;
-    const ranges = new Map(cells.filter(cell => cell.claim).map(cell => [cell.claim, cell]));
-    sourceRangesByCells.set(cells, ranges);
+    if (cached) return uniqueOnly ? cached.unique : cached.ranges;
+    const ranges = new Map(), unique = new Map();
+    function add(name, range, explicit) {
+      if (ranges.has(name)) unique.delete(name);
+      else unique.set(name,range);
+      if (explicit || !ranges.has(name)) ranges.set(name,range);
+    }
+    for (const cell of cells) if (cell.claim) add(cell.claim,cell,true);
+    sourceRangesByCells.set(cells, {ranges,unique});
     // The line reader cannot distinguish declarations inside syntax quotations.
-    if (cells.some(cell => cell.kind === 'source' && /`\s*\(/.test(cell.text))) return ranges;
+    if (cells.some(cell => cell.kind === 'source' && /`\s*\(/.test(cell.text))) return uniqueOnly ? unique : ranges;
     const scopes = namespaceScopes(cells);
     for (const cell of cells) {
       const scope = scopes.get(cell.index);
@@ -212,10 +218,10 @@
         if (!match || !['theorem', 'lemma'].includes(match[1]) || !match[2] || match[2].endsWith('.')) continue;
         const name = match[2].startsWith('_root_.') ? match[2].slice(7)
           : [scope.get(start)?.namespace, match[2]].filter(Boolean).join('.');
-        if (!ranges.has(name)) ranges.set(name, {start, end: body.at(-1)[0]});
+        add(name,{start, end: body.at(-1)[0]},false);
       }
     }
-    return ranges;
+    return uniqueOnly ? unique : ranges;
   }
 
   function setupFoldHTML(entries, kind, label) {

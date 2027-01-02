@@ -254,6 +254,8 @@
     }
     const unavailable = content => renderHeader ? renderHeader('') + content : `<div class="insp-section goal-section">${heading()}${content}</div>`;
     if (HOST?.capabilities?.recording === false) return unavailable('<p class="small muted">No proof steps saved for this source. Read the proof in Source.</p>');
+    const saved = recorded() && HOST?.recordedTrace?.(UI.data.sha256,c.name);
+    if (recorded() && HOST?.recordedTrace && !saved) return unavailable('<p class="small muted">No matching steps saved. Read the proof in Source.</p>');
     if (linkedPath()) return unavailable('<p class="small muted">Open this notebook in its own preview to inspect its proof goals.</p>');
     if (leanOff() || walkthroughUnchecked()) return unavailable(`<p class="small muted">${esc(walkthroughUnchecked() ? walkthroughMessage() : UI.data.preview?.lean?.message || `Proof steps need Lean ${leanVersion(UI.data.preview.lean.toolchain)}.`)} The saved proof stays readable.</p>`);
     const goals = UI.goals, trace = goals?.trace;
@@ -301,6 +303,8 @@
       display = previous;
       refresh = true;
     }
+    // Both Derivation and the inspector use only the selected declaration's saved steps.
+    if (display && saved) display = saved;
     const key = display ? goalKey(c.name, display) : '';
     const results = display ? `<div class="goal-results" data-goal-key="${esc(key)}" tabindex="0" role="region" aria-label="Recorded proof goals">${renderSteps(c, display, key, range)}</div>` : '';
     const action = traceRunning(trace) || traceChecking(trace) ? '' : button(refresh);

@@ -17,8 +17,11 @@
   function sectionsFor(data, model) {
     const cached = books.get(data);
     if (cached && cached.report === model.goals?.report) return cached;
-    const ranges = sourceClaimRanges(data.cells);
-    const saved = new Map((data.project_claims || []).map(item => [item.name, item]));
+    const ranges = sourceClaimRanges(data.cells,recorded());
+    const saved = new Map();
+    for (const item of data.project_claims || []) {
+      saved.set(item.name, saved.has(item.name) ? null : item);
+    }
     const lines = new Map(), headings = [];
     for (const cell of data.cells) {
       if (cell.kind === 'source') for (const [line, text] of cellEntries(cell)) lines.set(line, text);
@@ -44,12 +47,17 @@
       const evidence = model.goals?.evidence.get(name);
       const gap = evidence?.kind === 'gap';
       const tracked = target && workbench.trackedGoalLabel(model.goals,target);
+      const admitted = result?.status === 'admitted';
+      const checked = result?.status === 'checked';
       const status = result?.not_rechecked ? 'Earlier check' : result?.current === false ? 'Out of date'
-        : !result ? 'Unchecked' : recorded() || linkedPath() ? 'As recorded'
+        : !result ? 'Unchecked' : linkedPath() ? 'As recorded'
+        : recorded() ? (admitted ? 'Contains sorry' : checked ? 'Saved check' : 'Needs review')
         : tracked || (gap ? 'Proof gap' : evidence?.kind === 'blocked' ? 'Blocked'
-        : result.status === 'admitted' ? 'Contains sorry' : result.status !== 'checked' ? 'Needs review'
+        : admitted ? 'Contains sorry' : !checked ? 'Needs review'
         : result.current === true ? 'Checked' : 'Saved check');
-      const row = {name, range, status, target, gap, group:groups.at(-1), inputs:new Set(), users:new Set(),
+      const foldable = !linkedPath() && range && !result?.not_rechecked && result?.current !== false &&
+        (recorded() ? checked && result.current === true : checked || evidence?.kind === 'blocked');
+      const row = {name, range, status, target, gap, admitted, foldable, group:groups.at(-1), inputs:new Set(), users:new Set(),
         complete:Array.isArray(result?.uses) && !result.uses_truncated};
       rows.set(name, row);
       row.group.items.push(row);
@@ -104,7 +112,9 @@
 
   function tile(row, lines) {
     const gap = row.gap && row.status !== 'Proof gap' ? '<span class="overview-tag" data-tone="red">Proof gap</span>' : '';
-    const label = `<strong>${esc(short(row.name))}</strong>${formula(row, lines)}${badge(row)}${gap}`;
+    const warning = recorded() && row.admitted && row.status !== 'Contains sorry'
+      ? '<span class="overview-tag" data-tone="amber">Contains sorry at last check</span>' : '';
+    const label = `<strong>${esc(short(row.name))}</strong>${formula(row, lines)}${badge(row)}${gap}${warning}`;
     return control('claim', row.name, label, `class="overview-node" title="${esc(row.name)}" data-risk="${row.gap}" data-tracked="${!!row.target}"`);
   }
 
@@ -117,7 +127,7 @@
       const follows = row.inputs.has(items[i-1]);
       const linear = follows && row.complete && row.users.has(items[i+1]) && row.users.size === 1 &&
         row.inputs.size === 1 + shared.length;
-      if (linear && !row.target && !row.gap && ['Checked','Saved check','Blocked'].includes(row.status) &&
+      if (linear && !row.target && !row.gap && row.foldable &&
           !state.revealed.has(row.name)) {
         hidden.push(row);
         continue;
@@ -148,7 +158,7 @@
     const {items, id, label} = group;
     const gaps = items.filter(row => row.gap);
     // An admission can be inherited. Show the checked status without blaming a local proof.
-    const admitted = items.filter(row => row.status === 'Contains sorry');
+    const admitted = items.filter(row => row.admitted && (recorded() || row.status === 'Contains sorry'));
     const targets = items.filter(row => row.target);
     const peek = state.peek === id;
     const sample = targets.at(-1) || items.at(-1);
@@ -235,9 +245,9 @@
   function proofPanel(row, lines, state) {
     const body = sourceFor(row, lines);
     if (!body.length) return '<p>No matching declaration in this source.</p>';
-    const trace = !linkedPath() && !recorded() && currentGoalTrace();
+    const trace = !linkedPath() && (recorded() ? HOST?.recordedTrace?.(UI.data.sha256, row.name) : currentGoalTrace());
     const nodes = trace ? workbench.readingSteps(trace.nodes.filter(node =>
-      node.declaration === row.name && node.range.start.line >= row.range.start && node.range.start.line <= row.range.end)) : [];
+      node.declaration === row.name && node.range.start.line >= row.range.start && node.range.end.line <= row.range.end)) : [];
     // Keep branch markers and empty calc wrappers in the full Derivation only.
     const tactics = nodes.filter(node => node.kind !== 'Lean.cdot' &&
       (node.kind !== 'Lean.calcSteps' || node.before.length || node.after.length))
@@ -255,7 +265,7 @@
     }).join('');
     const transition = selected ? `<div class="overview-transition">
       <section><h4>Before</h4>${goalBlocksHTML(selected.before,'No goals recorded')}</section>
-      <section><h4>After</h4>${goalBlocksHTML(selected.after,emptyAfterGoalsHTML(trace.status))}</section></div>` : '';
+      <section><h4>After</h4>${goalBlocksHTML(selected.after,recorded() ? 'No goals recorded' : emptyAfterGoalsHTML(trace.status))}</section></div>` : '';
     const warning = trace?.status === 'partial' ? '<p class="warn-text">Lean reported errors. Some steps may be missing.</p>' : '';
     const pickerTag = 'select';
     const steps = selected ? `<div class="overview-steps"><h4>Recorded steps · ${tactics.length}</h4>${warning}
@@ -263,7 +273,7 @@
         ${control('previous','','Previous',index === 0 ? 'disabled' : '')}
         <${pickerTag} aria-label="Recorded tactic" data-act="overview-step" data-trace="${esc(trace.id)}">${options}</${pickerTag}>
         ${control('next','','Next',index+1 === tactics.length ? 'disabled' : '')}
-      </div>${transition}</div>` : '';
+      </div>${transition}</div>` : recorded() ? '<p class="muted">No matching steps saved. Read the proof in Source.</p>' : '';
     return `<div class="overview-proof">${listing}</div>${steps}`;
   }
 
@@ -274,6 +284,14 @@
     const {rows, groups, lines} = book;
     const item = rows.get(state.name);
     const group = item?.group || groups[state.group];
+    if (item && state.direct) {
+      state.direct = false;
+      state.revealed.add(item.name);
+      state.trail.push(
+        {name:null,group:null,page:Math.floor(group.id/24),back:{act:'overview-section',id:String(group.id),side:false}},
+        {name:null,group:group.id,page:0,back:{act:'overview-claim',id:item.name,side:false}},
+      );
+    }
     const project = state.project && state.scan;
     const file = lastPart(data.file) || title();
     const path = [];
@@ -297,12 +315,13 @@
       heading = item.name;
       summary = item.range ? 'Lines ' + item.range.start + '–' + item.range.end : 'Saved result';
       content = proofPanel(item, lines, state);
-      detail = (item.gap && !item.target ? badge(item) : '') + workbench.graphDetailHTML(node,model,false);
+      detail = (item.gap && !item.target ? badge(item) : '') + workbench.graphDetailHTML(node,model,false)
+        + (workbench.proofLinks?.(item.name) || '');
     } else {
       const items = group?.items || [...rows.values()];
       heading = group?.label || 'Notebook sections';
       summary = [!group && count(groups.length,'section'),count(items.length,'claim'),
-        count(items.filter(row => row.target).length,'tracked goal')].filter(Boolean).join(' · ');
+        !recorded() && count(items.filter(row => row.target).length,'tracked goal')].filter(Boolean).join(' · ');
       content = group ? chain(items, lines, state) :
         network(groups,state,g => sectionCard(g,lines,state));
       detail = notebookDetails(book,model.goals);
@@ -328,15 +347,33 @@
     state.focus = focus;
     UI.graphSelected = state.name ? 'local:' + state.name : state.origin;
     workbench.renderProofGraph();
+    if (state.name) workbench.onProofSelected?.(state.name);
+  }
+
+  function startOverview() {
+    workbench.leaveImpact(true);
+    UI.graphGoals = UI.graphBranches = UI.graphFocused = false;
+    UI.overview = {key:overviewKey(UI.data), origin:UI.graphSelected, trail:[], page:0, revealed:new Set()};
+  }
+
+  function openRecordedProof(name) {
+    if (!recorded() || UI.data.preview.mode !== 'project') return false;
+    startOverview();
+    Object.assign(UI.overview,{name,direct:true});
+    Object.assign(UI,{mode:'graph',readingMode:false,exploreContract:false,exploreDerivation:false,graphSelected:'local:'+name});
+    render();
+    // The graph is still hidden during setupOverview when arriving from the notebook.
+    const heading = $('graph-view').querySelector('.overview-stage h2');
+    heading?.focus({preventScroll:true});
+    heading?.scrollIntoView?.({block:'nearest'});
+    return true;
   }
 
   async function overviewAction(button) {
     const {act, id, graphId} = button.dataset;
     if (act === 'graph-overview') {
       if (UI.overview) return;
-      workbench.leaveImpact(true);
-      UI.graphGoals = UI.graphBranches = UI.graphFocused = false;
-      UI.overview = {key:overviewKey(UI.data), origin:UI.graphSelected, trail:[], page:0, revealed:new Set()};
+      startOverview();
       show(UI.overview, 'heading');
       return;
     }
@@ -482,5 +519,5 @@
     state.focus = null;
   }
 
-  Object.assign(workbench, {overviewAction, proofOverviewHTML, overviewKey, setupOverview});
+  Object.assign(workbench, {overviewAction, openRecordedProof, proofOverviewHTML, overviewKey, setupOverview});
 })();

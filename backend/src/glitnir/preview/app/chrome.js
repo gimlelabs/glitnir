@@ -1142,6 +1142,7 @@
     UI.outlineTarget = null; revealOutline = true;
     UI.sourceCell = null;
     UI.selected = name;
+    if (UI.overview?.name && UI.overview.name !== name) UI.overview = null;
     UI.graphSelected = `local:${name}`;
     render();
     for (const extension of workbench.inspectorExtensions || []) void extension.select?.(name);
@@ -1442,6 +1443,7 @@
     if (picker.dataset.act === 'graph-detail-picker') { chooseGraphClaim(picker.value); return; }
     if (UI.overview && picker.value) {
       Object.assign(UI.overview,{name:picker.value,project:false,step:null});
+      workbench.onProofSelected?.(picker.value);
     }
     UI.graphSelected = `local:${picker.value}`;
     render();

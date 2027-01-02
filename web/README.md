@@ -28,7 +28,9 @@ To prepare a trusted server shell without a notebook, run `.venv/bin/python web/
 
 ## Share a claim link
 
-Select a claim in a shared notebook and choose **Claim link**. Copy the selected address. Open it in a browser or run **Glitnir: Open Shared Claim…** in a trusted VS Code window and paste it. If you have no saved sign-in, start from an open Glitnir preview. The recipient needs access to that revision.
+Choose **Claim link** in Notebook to share the statement. To share the proof, select **Explore → Claim graph → Overview**, open a claim and choose **Proof link**. Copy the address and open it in a browser or paste it into **Glitnir: Open Shared Claim…** in a trusted VS Code window. If you have no saved sign-in, start from an open Glitnir preview. The recipient needs access to that revision.
+
+Choose a tactic under **Recorded steps** to see how its goals changed. **Open Derivation** shows the full recording. In the browser, **Back to proof** returns from a discussion and **Continue reading** reopens the most recent proof or claim. Both return to the same revision.
 
 Both readers open a read-only copy of the exact snapshot. The final part of the link identifies the claim within that snapshot. If the file matched its committed bytes, the snapshot also contains the full Git commit and repository-relative path shown at confirmation. The reader shows the short commit in its header. Hover for the full ID. The commit describes the shared file, not the state of the entire project or a fresh verification.
 

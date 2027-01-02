@@ -23,9 +23,9 @@ export function projectSite(origin:string) {
 
 export async function downloadClaim(account:{origin:string;key:string}, link:string, send=fetch) {
   const site = projectSite(account.origin);
-  const match = /^\/account\/odin\/projects\/([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})\/notebooks\/([a-f0-9]{64})#claim-(0|[1-9]\d{0,8})$/.exec(link.slice(site.length));
+  const match = /^\/account\/odin\/projects\/([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})\/notebooks\/([a-f0-9]{64})#(claim|proof)-(0|[1-9]\d{0,8})$/.exec(link.slice(site.length));
   if (!link.startsWith(site) || !match) throw new Error('Invalid claim link.');
-  const [,project,revision,position] = match;
+  const [,project,revision,view,position] = match;
   const response = await send(account.origin+'/v1/odin/projects/'+project+'/notebooks/'+revision,{
     headers:{Authorization:'Bearer '+account.key},redirect:'error',signal:AbortSignal.timeout(15000),
   });
@@ -39,5 +39,5 @@ export async function downloadClaim(account:{origin:string;key:string}, link:str
   const name = claims?.[index]?.name;
   if (!body.snapshot?.preview?.recorded || !Array.isArray(claims) || typeof name!=='string' || !name ||
       claims.filter(c=>c?.name===name).length!==1) throw new Error('Claim unavailable.');
-  return {body,name,index,revision,base:link.split('#')[0]};
+  return {body,name,index,revision,base:link.split('#')[0],proof:view==='proof'};
 }
