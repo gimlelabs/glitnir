@@ -10736,3 +10736,157 @@ test('goal scope keeps the dependency between two saved goals after a gap is fix
     assert.match(d.querySelector('.graph-fold').textContent,/2 claims/);
   } finally {w.close();}
 });
+
+test('proof overview expands real sections and retains the gap across a 263-claim chain', async()=>{
+  const snap=projectNotebook();
+  const names=Array.from({length:263},(_,i)=>'sum_'+i);
+  snap.cells=[{kind:'prose',markdown:'## Basics',start:1,end:1,text:'## Basics'}];
+  snap.project_claims=names.map((name,i)=>{
+    if(i===3)snap.cells.push({kind:'prose',markdown:'## Proofs <svg>',start:5,end:5,text:'## Proofs'});
+    const n=i<3?i+2:i+3;
+    snap.cells.push({index:snap.cells.length,kind:'source',start:n,end:n,claim:name,
+      text:'theorem '+name+' : True := by '+(i===23?'sorry':'trivial')+'\n'});
+    return {...snap.project_claims[Number(i>=23)],name,start_line:n,end_line:n,
+      uses:i&&i!==23?[{in_notebook:true,module:'Demo',name:names[i-1]}]:[]};
+  });
+  const research={goals:[{name:'sum_256',state:'blocked'}],gaps:[{name:'sum_23',count:1}],
+    claims:names.map((name,i)=>({name,kind:i===23?'gap':i>23?'blocked':'checked'}))};
+  const calls=[];
+  const w=await renderSnapshot(snap,{onNotebook:()=>({json:snap,research}),onProof:m=>{calls.push(m);return {status:'unavailable'};}});
+  const d=w.document, button=(act,id='')=>d.querySelector('[data-act="overview-'+act+'"]'+(id?'[data-id="'+id+'"]':''));
+  try{
+    d.querySelector('[data-mode=graph]').click();
+    d.querySelector('[data-act=graph-overview]').click();
+    assert.equal(d.querySelectorAll('.overview-section').length,2);
+    const second=d.querySelector('.overview-section[data-card="1"]');
+    assert.match(second.textContent,/Proofs <svg>/);
+    assert.equal(second.querySelector('svg'),null);
+    button('peek','1').click();
+    assert.ok(button('claim','sum_23') && button('claim','sum_256'));
+    assert.equal(calls.length,0);
+    button('section','1').click();
+    assert.ok(button('fold'));
+    assert.ok(d.querySelectorAll('.overview-node').length<12);
+    const mid=button('fold').dataset.id;
+    button('fold').click();
+    assert.ok(button('claim',mid));
+    await w.glitnirPoll();
+    assert.ok(button('claim',mid));
+    button('claim','sum_23').click();
+    assert.match(d.querySelector('.overview-proof').textContent,/sorry/);
+    assert.match(d.querySelector('.overview-detail').textContent,/Proof gap/);
+    assert.ok(d.querySelector('[data-act=graph-proof-steps]'));
+    assert.equal(calls.length,0,'navigation does not check or request tactics');
+    button('back').click();
+    assert.ok(button('claim',mid));
+    assert.equal(d.activeElement.dataset.id,'sum_23');
+    const input=d.querySelector('.graph-search input');
+    input.focus();
+    input.value='259';input.dispatchEvent(new w.Event('input'));
+    input.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+    assert.match(d.querySelector('.overview-proof').textContent,/sum_256/);
+    assert.ok(d.querySelector('#graph-results').hidden);
+    assert.equal(d.activeElement,d.querySelector('.overview-map h2'));
+    d.activeElement.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+    assert.equal(d.activeElement,d.querySelector('.graph-search input'));
+    d.querySelector('[data-act=graph-full]').click();
+    assert.equal(d.querySelector('.overview-proof'),null);
+    assert.ok(d.querySelector('.proof-node'));
+    assert.doesNotMatch(w.glitnirWorkbench.proofGraphHTML(w.glitnirWorkbench.UI.data,{staticPage:true}),/overview-/);
+  }finally{w.close();}
+});
+
+test('proof overview shows admissions even with no tracked goals and no known origin',async()=>{
+  const snap=projectNotebook();
+  const last={...snap.cells[3],index:5,start:18,end:21,claim:'Demo.last',text:snap.cells[3].text.replace('k_pos','last')};
+  Object.assign(snap.cells[5],{index:6,start:22,end:22});
+  snap.cells.splice(5,0,last);
+  snap.project_claims.push({...snap.project_claims[0],name:'Demo.last',start_line:18,end_line:21});
+  const w=await renderSnapshot(snap);
+  const d=w.document;
+  try{
+    d.querySelector('[data-mode=graph]').click();
+    d.querySelector('[data-act=graph-overview]').click();
+    assert.match(d.querySelector('.overview-caption').textContent,/1 with sorry/);
+    d.querySelector('[data-act=overview-peek]').click();
+    assert.match(d.querySelector('.overview-node[data-id="Demo.floor"]').textContent,/Contains sorry/);
+    assert.doesNotMatch(d.querySelector('.overview-map').textContent,/Proof gap/);
+  }finally{w.close();}
+});
+
+test('proof overview does not invent local gaps from unchecked or imported evidence',async()=>{
+  const snap=projectNotebook({current:false});
+  const w=await renderSnapshot(snap);
+  const d=w.document;
+  try{
+    d.querySelector('[data-mode=graph]').click();
+    d.querySelector('[data-act=graph-overview]').click();
+    assert.doesNotMatch(d.querySelector('.overview-map').textContent,/Proof gap/);
+    assert.doesNotMatch(d.querySelector('.overview-caption').textContent,/with sorry/);
+    d.querySelector('[data-act=overview-section]').click();
+    assert.match(d.querySelector('.overview-map').textContent,/Out of date/);
+    assert.ok(d.querySelector('[data-act=overview-claim][data-id="Demo.floor"]'));
+  }finally{w.close();}
+});
+
+test('proof overview distinguishes changed inputs from statements and keeps earlier checks muted',async()=>{
+  const snap=projectNotebook();
+  snap.project_claims[0].not_rechecked=true;
+  const research={goals:[{name:'Demo.floor',state:'changed',reason:'environment'}],
+    gaps:[],claims:[{name:'Demo.floor',kind:'gap'}]};
+  const w=await renderSnapshot(snap,{onNotebook:()=>({json:snap,research})});
+  const d=w.document;
+  try {
+    d.querySelector('[data-mode=graph]').click();
+    d.querySelector('[data-act=graph-overview]').click();
+    d.querySelector('[data-act=overview-section]').click();
+    assert.match(d.querySelector('.overview-detail').textContent,/Inputs changed/);
+    const earlier=d.querySelector('.overview-node[data-id="Demo.k_pos"]');
+    assert.match(earlier.textContent,/Earlier check/);
+    assert.ok(!earlier.querySelector('[data-tone=green]'));
+    assert.match(d.querySelector('.overview-node[data-id="Demo.floor"]').textContent,/Proof gap/);
+  } finally {w.close();}
+});
+
+test('proof overview follows the Derivation selection and shows only matching, qualified recorded steps',async()=>{
+  for (const matched of [true,false]) {
+    const snap=projectNotebook();
+    const trace=goalTrace(snap.sha256,{saved:true,status:'partial',freshness:{status:matched?'matched':'stale'}});
+    trace.nodes.push({...trace.nodes[0],id:5,text:'· unfold k',kind:'Lean.cdot'});
+    trace.nodes.push({...trace.nodes[0],id:6,kind:'Lean.calcSteps',before:[],after:[]});
+    trace.nodes.push({...trace.nodes[0],id:7,kind:'Lean.calcSteps',before:['⊢ retained goal']});
+    const calls=[];
+    const w=await renderSnapshot(snap,{onProof:message=>{calls.push(message.method);return trace;}});
+    const d=w.document;
+    try {
+      const click=act=>d.querySelector('[data-act="'+act+'"]').click();
+      d.querySelector('[data-mode=graph]').click();
+      click('graph-overview');
+      click('overview-section');
+      click('overview-claim');
+      click('graph-proof-steps');
+      await new Promise(resolve=>setTimeout(resolve,70));
+      click('explore-graph');
+      assert.deepEqual(calls,['GET']);
+      if (matched) {
+        const picker=d.querySelector('.overview-steps select');
+        assert.equal(picker.options.length,4);
+        assert.ok(!picker.querySelector('option[value="6"]'));
+        assert.ok(picker.querySelector('option[value="7"]'));
+        assert.match(d.querySelector('.overview-steps').textContent,/errors/);
+        picker.value='0';
+        picker.dispatchEvent(new w.Event('change',{bubbles:true}));
+        assert.match(d.querySelector('.overview-transition').textContent,/⊢ 0 < k.*⊢ 0 < 1 \/ 2/s);
+        assert.ok(d.querySelector('.overview-line.selected [data-start="13"]'));
+        assert.equal(d.querySelectorAll('.overview-line [tabindex="0"]').length,1);
+        click('graph-proof-steps');
+        const other=d.querySelector('[data-act=derivation-claim]');
+        other.value='Demo.floor';
+        other.dispatchEvent(new w.Event('change',{bubbles:true}));
+        click('explore-graph');
+        assert.match(d.querySelector('.overview-proof mark').textContent,/sorry/);
+      }
+      assert.equal(d.querySelector('.overview-steps'),null);
+    } finally {w.close();}
+  }
+});

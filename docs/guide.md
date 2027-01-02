@@ -267,6 +267,15 @@ Open **Explore → Claim graph** and type in **Find a claim**. Search includes
 notebook claims beyond the drawing limit. **Focus** shows the selected claim
 and its direct connections. **Full graph** returns to the notebook graph.
 
+Choose **Overview** to start with the notebook sections. Use **+** to peek
+inside a section or open it to follow the proofs. A number such as **+23**
+stands for 23 intermediate claims. Select it to reveal the middle claim.
+Search by name or source line to jump straight to a proof. **Esc** goes back.
+
+In a trusted local Lake project, select the project name above the sections
+to see which notebooks use results from other files. The arrows come from
+saved checks and may be incomplete. Opening a file does not run Lean.
+
 In the inspector, **Saved result** describes the recorded check. Expand
 **Inputs** to see why a comparison is uncertain. **View proof steps**
 opens the selected theorem in Derivation and loads any saved recording
