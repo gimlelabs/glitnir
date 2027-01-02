@@ -21,7 +21,7 @@ import tempfile
 import threading
 import time
 from collections import OrderedDict, deque
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import ExitStack, closing, contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -526,9 +526,22 @@ class _LibraryHashes:
         with ExitStack() as stack:
             incoming, _ = stack.enter_context(_open_input(source, size, paths))
             future = self._pool.submit(_hash_library, incoming, size, cancel, deadline)
-            self._pending.append(
-                (stack.pop_all(), lambda: publish(incoming, future.result()))
-            )
+
+            def collect() -> None:
+                """Keep pressure checks live while waiting for a goal read."""
+                if goal_resources.GOAL_DEADLINE.get() is not None:
+                    try:
+                        while not future.done():
+                            wait([future], timeout=0.25)
+                            paths._check()
+                    finally:
+                        # Keep this stream open on failure. close() separately
+                        # joins the pool before releasing queued streams.
+                        if not future.done():
+                            wait([future])
+                publish(incoming, future.result())
+
+            self._pending.append((stack.pop_all(), collect))
 
     def _collect(self) -> None:
         """Publish the oldest result or propagate its exception."""
@@ -726,10 +739,14 @@ def _capture(
         deadline = min(deadline, request_deadline)
     with ExitStack() as stack:
         paths = stack.enter_context(closing(_CapturePaths(deadline, cancel)))
-        # Only proof observation uses the reusable library tree.
+        # Goals share the bounded hash workers with proof observation, but
+        # always construct a fresh library tree under their private snapshot.
+        goal = project is None and goal_resources.GOAL_DEADLINE.get() is not None
+        if goal and library_cache is not None:
+            raise SnapshotError("Standalone goals require a fresh library tree.")
         hashes = (
             stack.enter_context(closing(_LibraryHashes()))
-            if library_cache is not None
+            if library_cache is not None or goal
             else None
         )
         snapshot = _capture_inputs(
@@ -745,6 +762,7 @@ def _capture(
             deadline,
             paths,
             library_cache,
+            goal=goal,
             hashes=hashes,
         )
         paths.verify()
@@ -837,6 +855,7 @@ def _capture_inputs(
     paths: _CapturePaths,
     library_cache: Path | None = None,
     *,
+    goal: bool = False,
     hashes: _LibraryHashes | None = None,
 ) -> ProjectSnapshot | str:
     """Capture inputs, or only their observation identity if store is None."""
@@ -863,6 +882,24 @@ def _capture_inputs(
     records: dict[str, str] = {}
     originals: dict[str, Path] = {}
     total = 0
+    budget = (
+        min(MAX_SNAPSHOT_BYTES, goal_resources.SNAPSHOT_BYTES)
+        if goal
+        else MAX_SNAPSHOT_BYTES
+    )
+    library_dirs: set[Path] = set()
+
+    def link(target: Path, blob: Path, library: bool) -> None:
+        """Publish on the owner thread, deferring only reusable tree links."""
+        if library and library_cache is not None:
+            library_links[str(relative_path(target, copied_toolchain / "lib"))] = blob
+            return
+        parent = target.parent
+        if not goal or not library or parent not in library_dirs:
+            parent.mkdir(parents=True, exist_ok=True)
+            if goal and library:
+                library_dirs.add(parent)
+        target.symlink_to(blob)
 
     def copy(
         original: Path,
@@ -911,12 +948,16 @@ def _capture_inputs(
         # Name the aggregate limit when it is the one reached; reading below
         # still enforces both limits on the bytes actually read.
         expected_size = (info if info is not None else original.stat()).st_size
+        if goal and total + expected_size > goal_resources.SNAPSHOT_BYTES:
+            raise goal_resources.ResourceLimit(
+                "Standalone toolchain snapshot exceeds its budget."
+            )
         if total + expected_size > MAX_SNAPSHOT_BYTES:
             raise SnapshotError(
                 "Project snapshot exceeds its byte limit "
                 f"({MAX_SNAPSHOT_BYTES // 1024**3} GiB)."
             )
-        limit = min(MAX_FILE_BYTES, MAX_SNAPSHOT_BYTES - total)
+        limit = min(MAX_FILE_BYTES, budget - total)
         relative = str(relative_path(target, frozen))
         if (
             hashes is not None
@@ -937,8 +978,7 @@ def _capture_inputs(
                             digest,
                             _blocks(incoming, expected_size, cancel, deadline),
                         )
-                    key = str(relative_path(target, copied_toolchain / "lib"))
-                    library_links[key] = store.path(namespace, digest)
+                    link(target, store.path(namespace, digest), library=True)
                 records[relative] = digest
 
             hashes.submit(original, expected_size, paths, cancel, deadline, publish)
@@ -973,14 +1013,7 @@ def _capture_inputs(
                 deadline=deadline,
                 paths=paths,
             )
-            blob = store.path(namespace, digest)
-            if toolchain_library and library_cache is not None:
-                library_links[str(relative_path(target, copied_toolchain / "lib"))] = (
-                    blob
-                )
-            else:
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.symlink_to(blob)
+            link(target, store.path(namespace, digest), toolchain_library)
         total += size
         records[relative] = digest
         originals[relative] = selected if selected is not None else original
@@ -1104,7 +1137,12 @@ def _capture_inputs(
     # The preview and checker both use LF-normalized UTF-8 source.
     if text is None:
         text = read_regular(source, MAX_SOURCE_BYTES).decode().replace("\r\n", "\n")
-    if total + len(text.encode()) > MAX_SNAPSHOT_BYTES:
+    source_size = len(text.encode())
+    if goal and total + source_size > goal_resources.SNAPSHOT_BYTES:
+        raise goal_resources.ResourceLimit(
+            "Standalone toolchain snapshot exceeds its budget."
+        )
+    if total + source_size > MAX_SNAPSHOT_BYTES:
         raise SnapshotError("Project snapshot exceeds its byte limit.")
     if store is not None:
         saved.write_text(text)

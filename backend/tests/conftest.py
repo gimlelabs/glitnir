@@ -18,6 +18,7 @@ from typing import NoReturn
 
 import pytest
 
+from glitnir.lean import goal_resources
 from glitnir.lean.checked_inputs import InputManifest
 from glitnir.lean.project_snapshot import ProjectSnapshot
 from glitnir.preview import snapshot as preview_snapshot
@@ -1016,6 +1017,17 @@ def private_import_project(tmp_path, project_toolchain):
         env={**os.environ, "LEAN_SYSROOT": str(project_toolchain)},
     )
     return root
+
+
+@pytest.fixture
+def goal_capture(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Exercise goal capture under normal simulated memory pressure."""
+    monkeypatch.setattr(goal_resources, "_pressure_level", lambda: 1)
+    token = goal_resources.GOAL_DEADLINE.set(time.monotonic() + 30)
+    try:
+        yield
+    finally:
+        goal_resources.GOAL_DEADLINE.reset(token)
 
 
 @pytest.fixture
